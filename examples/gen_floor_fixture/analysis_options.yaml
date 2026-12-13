@@ -1,0 +1,7 @@
+# The generator writes lib/*.shikkit.dart, which imports shikkit_core.
+# This fixture does not depend on core: core requests annotations from pub.dev
+# while this app uses a path source, and those two sources cannot be solved
+# together. The CI leg checks that build_runner output stays byte-stable.
+analyzer:
+  exclude:
+    - lib/**.shikkit.dart

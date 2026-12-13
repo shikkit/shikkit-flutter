@@ -1,0 +1,4 @@
+# Local development only; resolves shikkit_annotations from the sibling folder and is not published.
+dependency_overrides:
+  shikkit_annotations:
+    path: ../shikkit_annotations

@@ -1,0 +1,21 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+import 'result_view.dart';
+
+final List<AgentTool> resultViewAgentTools = [
+  AgentTool(
+    name: 'lookupRecords',
+    description: 'Look up matching records',
+    params: [ParamSpec.string('query', 'Query', required: true)],
+    risk: Risk.read,
+    resultView: ResultView(
+      fields: ['id', 'name', 'label'],
+      maxItems: 5,
+      itemsKey: 'items',
+      maxChars: 400,
+    ),
+    handler: (args, ctx) => lookupRecords(args['query'] as String),
+  ),
+];

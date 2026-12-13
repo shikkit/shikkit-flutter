@@ -1,0 +1,43 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+import 'optional_params.dart';
+
+final List<AgentTool> optionalParamsAgentTools = [
+  AgentTool(
+    name: 'updateItemNote',
+    description: 'Update an item note',
+    params: [
+      ParamSpec.string('id', 'Item id', required: true),
+      ParamSpec.string(
+        'note',
+        'Optional note',
+        required: false,
+        nullable: true,
+      ),
+      ParamSpec.integer('priority', 'Priority', required: false),
+    ],
+    risk: Risk.write,
+    handler: (args, ctx) => updateItemNote(
+      args['id'] as String,
+      note: args['note'] as String?,
+      priority: args.containsKey('priority') ? (args['priority'] as int) : (1),
+    ),
+  ),
+  AgentTool(
+    name: 'recordMeasurement',
+    description: 'Record a measurement',
+    params: [
+      ParamSpec.number('ratio', 'Ratio', required: true),
+      ParamSpec.number('amount', 'Amount', required: true),
+      ParamSpec.boolean('flag', 'Flag', required: true),
+    ],
+    risk: Risk.read,
+    handler: (args, ctx) => recordMeasurement(
+      ratio: args['ratio'] as double,
+      amount: args['amount'] as num,
+      flag: args['flag'] as bool,
+    ),
+  ),
+];

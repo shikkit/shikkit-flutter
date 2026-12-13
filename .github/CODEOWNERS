@@ -1,0 +1,11 @@
+# Sensitive surfaces need the owner's review: the reference backend, the
+# public contract copies, licensing, and repository and package definitions.
+# `LICENSE*` and `pubspec.yaml` are unanchored on purpose: they match in any
+# folder, not only at the repository root.
+/reference_backend/                             @ahmedyehya92
+/docs/proxy-mode.md                             @ahmedyehya92
+/docs/contracts/                                @ahmedyehya92
+LICENSE*                                        @ahmedyehya92
+/LICENSING.md                                   @ahmedyehya92
+/.github/                                       @ahmedyehya92
+pubspec.yaml                                    @ahmedyehya92

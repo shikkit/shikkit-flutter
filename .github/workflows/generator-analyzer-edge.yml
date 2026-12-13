@@ -1,0 +1,48 @@
+name: Generator analyzer edge
+
+on:
+  pull_request:
+    paths:
+      - packages/shikkit_generator/**
+      - .github/workflows/generator-analyzer-edge.yml
+  push:
+    branches:
+      - main
+    paths:
+      - packages/shikkit_generator/**
+      - .github/workflows/generator-analyzer-edge.yml
+
+permissions:
+  contents: read
+
+jobs:
+  newest-analyzer:
+    name: Generator goldens on newest analyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve generator on newest analyzer 14.x
+        working-directory: packages/shikkit_generator
+        run: |
+          dart pub get
+          # analyzer is already a direct dependency, so `pub add dev:analyzer`
+          # is rejected. Tighten the existing constraint in this checkout only.
+          dart pub add 'analyzer:^14.0.0'
+          dart pub get
+
+      # test/golden/ stores expected text. The suite that asserts it is
+      # test/emitter_test.dart (no *_test.dart lives under test/golden/).
+      - name: Run generator golden suite
+        working-directory: packages/shikkit_generator
+        run: dart test test/emitter_test.dart
+
+      - name: Restore pubspec
+        if: always()
+        working-directory: packages/shikkit_generator
+        run: git checkout -- pubspec.yaml

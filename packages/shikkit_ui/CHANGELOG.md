@@ -1,0 +1,27 @@
+## 0.5.0
+
+- Renamed from agent_kit_ui before the first publish (CR-0012).
+- Adds the Apache-2.0 licence file, the pubspec metadata (repository, homepage, issue tracker) and `example/main.dart` ahead of the first publish (CR-0009).
+- Added: `ChatStopDetails` and `AgentChatController.lastStop` — the typed, immutable record of why the last turn stopped (reason plus classified provider failure, with a derived `resetAt`). Null until the first turn ends or a sign-in check reports signed out; cleared when a send, retry, or quick reply can start a turn (a retry clears it at start, covered by the retry's phase notification). A relay rejection carries the failure while a local sign-out does not, so the two are distinguishable. A failed quick reply (unknown action, invalid arguments, or a handler failure) reports `providerError`, never `completed`; a quick reply cancelled with `stop()` reports `cancelled` with no failure. A quick reply whose sign-in check fails inside the core now ends in the `signedOut` phase (with `lastStop` reporting `unauthenticated`), instead of the generic error phase. No widget reads `lastStop` and no other phase transition changes.
+
+## 0.4.0
+
+- Lowers the SDK floors to Dart 3.8.0 and Flutter 3.32.0 (was Dart 3.11.0 / Flutter 3.41.0). On the floor, the screen-reader announcement path uses `SemanticsService.announce` with the same message and assertiveness (`sendAnnouncement` needs Flutter 3.38); behavior is unchanged and the ignore is dropped when the floor reaches 3.38.
+- Adds the optional `statusForegroundColor` token: foreground for the routine presence row's label and typing dots on the full-tone states (thinking, responding, running action, held action-finished). The awaiting-confirmation row and the confirmation/action card labels are unaffected, and an unset token reproduces the previous appearance exactly.
+- **Visual breaking change (API-compatible).** `AgentChatTheme` defaults now render the ShikKit design system (UI Redesign v1). Hosts relying on the old derived defaults will see visual changes with zero code changes; every explicitly set field is untouched. Re-pointed defaults: user bubble `primary`/`onPrimary`; assistant bubble `surfaceContainerHigh`; cards `surfaceContainerLow` at radius 16 with an `outlineVariant` hairline; `rejectColor` `onSurface`; `thinkingColor` `primary`; directional radius-20 bubbles (tail rule derived per role); stadium chips with an `outlineVariant` hairline; filled radius-28 composer, borderless at rest with a 2 dp `primary` focus border; chat padding `16×8`; transcript gap 12.
+- Adds optional v1 tokens — status/action/avatar/jump color pairs, `tailRadius`, confirmation/status/action shapes, bubble/card/chip/composer/status padding, `tightGap`, `maxContentWidth` 720, `bubbleMaxWidth` 560, floating-surface elevations + `shadowColor`, `titleStyle`/`bodyStyle`/`codeStyle`/`emptyTitleStyle`, and `AgentChatMotion` (fast/base/emphasis durations + enter/exit/standard curves) with `respectDisableAnimations`. Constructing `AgentChatTheme()` with no arguments yields the complete new design system. No API removals, no dependency changes, no new strings.
+
+## 0.2.0
+
+- `ActionPresentation.confirmationText`: per-language user text for the confirmation card. The card line resolves presentation text, then `ConfirmationRequest.confirmationText`, then the description; blank and throwing callbacks fall through.
+- The card line detects its text direction, so Arabic user text reads right-to-left even in a left-to-right app.
+
+## 0.1.0
+
+- Drop-in `AgentChatView` and `AgentChatScreen` with streaming replies and visible `ChatPhase` states.
+- Confirmation card gate: a required action waits until the user accepts.
+- `QuickReply` chips that run an action with no provider call.
+- Custom result cards via `ActionPresentation`, and `AgentChatTheme`.
+- Built-in English and Arabic strings, including right-to-left layout.
+- `onActionCompleted` host refresh callback.
+- Stop, retry, and lifecycle handling when the last view leaves.

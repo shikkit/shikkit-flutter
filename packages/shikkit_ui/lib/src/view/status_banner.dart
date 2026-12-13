@@ -1,0 +1,376 @@
+import 'package:flutter/material.dart';
+
+import '../controller/agent_chat_controller.dart';
+import '../controller/chat_entry.dart';
+import '../controller/chat_phase.dart';
+import '../l10n/shikkit_localizations.dart';
+import '../l10n/shikkit_strings.dart';
+import '../presentation/action_presentation.dart';
+import '../presentation/result_card_registry.dart';
+import '../theme/agent_chat_theme.dart';
+import 'message_bubble.dart';
+
+/// Phase feedback: a slim elevated strip for the exceptional states, and a
+/// quiet inline presence row for the routine ones.
+///
+/// The strip (error, budget exceeded, signed out) is the only elevated status
+/// surface — tonal container pairs, never raw hues, with Retry on error.
+/// Routine phases (thinking, responding, running action, awaiting
+/// confirmation) read as one quiet row at the transcript's foot: typing-dots
+/// glyph plus label on the phase tone, no strip, no slab.
+///
+/// A running action that finishes in the same frame it starts stays visible
+/// for that frame, so the running line is still on screen after the turn
+/// advances.
+class StatusBanner extends StatefulWidget {
+  /// Creates a banner bound to [controller].
+  const StatusBanner({
+    super.key,
+    required this.controller,
+    this.actions = const {},
+  });
+
+  /// Phase, retry, and action name source.
+  final AgentChatController controller;
+
+  /// Labels for the running-action line.
+  final Map<String, ActionPresentation> actions;
+
+  @override
+  State<StatusBanner> createState() => _StatusBannerState();
+}
+
+class _StatusBannerState extends State<StatusBanner> {
+  var _holdRunning = false;
+  String? _heldLabel;
+  var _clearScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onController);
+  }
+
+  @override
+  void didUpdateWidget(StatusBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.controller, widget.controller)) return;
+    if (!oldWidget.controller.isDisposed) {
+      oldWidget.controller.removeListener(_onController);
+    }
+    widget.controller.addListener(_onController);
+    // The new controller may never notify, so a hold armed against the old
+    // one must not outlive the swap.
+    _holdRunning = false;
+    _heldLabel = null;
+  }
+
+  @override
+  void dispose() {
+    if (!widget.controller.isDisposed) {
+      widget.controller.removeListener(_onController);
+    }
+    super.dispose();
+  }
+
+  void _scheduleClear() {
+    if (_clearScheduled) return;
+    _clearScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clearScheduled = false;
+      if (!mounted) return;
+      if (_holdRunning && widget.controller.phase != ChatPhase.runningAction) {
+        setState(() => _holdRunning = false);
+      }
+    });
+  }
+
+  void _onController() {
+    if (!mounted || widget.controller.isDisposed) return;
+    if (widget.controller.phase == ChatPhase.runningAction) {
+      _holdRunning = true;
+      _heldLabel = _latestActionLabel();
+    }
+    // A tool longer than one frame outlives the clear armed when it started,
+    // so every later notification arms a fresh clear. The callback no-ops
+    // until the phase leaves runningAction.
+    if (_holdRunning) {
+      _scheduleClear();
+    }
+    setState(() {});
+  }
+
+  /// Waiting uses a tint of the reject color on the card surface so it stays
+  /// distinct from the error strip, which uses the error container pair.
+  /// The default theme maps both reject and error to the same [ColorScheme] slot.
+  Color _waitingColor(AgentChatTheme theme) {
+    return Color.alphaBlend(
+      theme.rejectColor!.withValues(alpha: 0.22),
+      theme.cardColor!,
+    );
+  }
+
+  String? _latestActionLabel() {
+    for (var i = widget.controller.entries.length - 1; i >= 0; i--) {
+      final entry = widget.controller.entries[i];
+      if (entry is ActionEntry) {
+        return actionDisplayLabel(context, entry.actionName, widget.actions);
+      }
+    }
+    return _heldLabel;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final theme = AgentChatTheme.of(context);
+    final strings = ShikKitLocalizations.of(context);
+    final holding = _holdRunning && _heldLabel != null;
+    final text = holding
+        ? strings.runningAction(_heldLabel!)
+        : switch (controller.phase) {
+            ChatPhase.thinking => strings.thinking,
+            ChatPhase.responding => strings.responding,
+            ChatPhase.runningAction => strings.runningAction(
+              _latestActionLabel() ?? _heldLabel ?? '',
+            ),
+            ChatPhase.awaitingConfirmation => strings.waitingForConfirmation,
+            ChatPhase.error => strings.errorGeneric,
+            ChatPhase.budgetExceeded => strings.budgetExceeded,
+            ChatPhase.signedOut => strings.signInRequired,
+            ChatPhase.idle => null,
+          };
+    if (text == null) return const SizedBox.shrink();
+
+    final isStrip =
+        !holding &&
+        switch (controller.phase) {
+          ChatPhase.error ||
+          ChatPhase.budgetExceeded ||
+          ChatPhase.signedOut => true,
+          _ => false,
+        };
+    // Inherited from the pre-restyle banner: the status surface is a live
+    // region whether it renders as a strip or as an inline presence row.
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: isStrip
+          ? _strip(context, theme, strings, controller.phase, text)
+          : _presenceRow(context, theme, text),
+    );
+  }
+
+  /// The exceptional-state surface: a slim elevated strip in a tonal
+  /// container pair, glyph plus label, with Retry on error. Copy-only for
+  /// signed out — the kit has no sign-in callback to wire.
+  Widget _strip(
+    BuildContext context,
+    AgentChatTheme theme,
+    ShikKitStrings strings,
+    ChatPhase phase,
+    String text,
+  ) {
+    final (surface, on, icon) = switch (phase) {
+      ChatPhase.error => (
+        theme.statusErrorSurface!,
+        theme.statusErrorOn!,
+        Icons.error_outline_rounded,
+      ),
+      ChatPhase.budgetExceeded => (
+        theme.statusBudgetSurface!,
+        theme.statusBudgetOn!,
+        Icons.account_balance_wallet_outlined,
+      ),
+      _ => (
+        theme.statusAuthSurface!,
+        theme.statusAuthOn!,
+        Icons.logout_rounded,
+      ),
+    };
+    final showRetry = phase == ChatPhase.error && widget.controller.canRetry;
+    return Padding(
+      padding: EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 4),
+      // The strip rises in over the motion base duration; it clears
+      // instantly. Under reduced motion it renders at rest.
+      child: EnterMotion(
+        rise: 10,
+        child: Material(
+          color: surface,
+          elevation: theme.statusElevation ?? 1,
+          shadowColor: theme.shadowColor,
+          shape: theme.statusShape,
+          child: Padding(
+            padding: theme.statusPadding!,
+            child: Row(
+              children: [
+                ExcludeSemantics(child: Icon(icon, size: 18, color: on)),
+                SizedBox(width: theme.tightGap! + 6),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: theme.labelStyle?.copyWith(color: on),
+                  ),
+                ),
+                if (showRetry)
+                  TextButton(
+                    onPressed: widget.controller.retry,
+                    style: TextButton.styleFrom(foregroundColor: on),
+                    child: Text(strings.errorRetryLabel),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The routine-phase surface: one quiet inline row — typing-dots glyph and
+  /// label on the phase tone. No strip, no slab, never elevated.
+  Widget _presenceRow(BuildContext context, AgentChatTheme theme, String text) {
+    final controller = widget.controller;
+    final holding = _holdRunning && _heldLabel != null;
+    final color = holding
+        ? theme.acceptColor!
+        : switch (controller.phase) {
+            ChatPhase.thinking || ChatPhase.responding => theme.thinkingColor!,
+            ChatPhase.runningAction => theme.acceptColor!,
+            ChatPhase.awaitingConfirmation => _waitingColor(theme),
+            ChatPhase.idle => theme.thinkingColor!,
+            _ => theme.thinkingColor!,
+          };
+    // The token foreground applies only on the full-tone rows. The
+    // awaiting-confirmation row sits on a light tint (rejectColor @ 22% over
+    // cardColor), so it keeps the labelStyle color — a consumer-set white
+    // would be unreadable there.
+    final onFullTone =
+        holding ||
+        switch (controller.phase) {
+          ChatPhase.awaitingConfirmation => false,
+          _ => true,
+        };
+    final fallback =
+        theme.labelStyle?.color ?? Theme.of(context).colorScheme.onSurface;
+    final foreground = onFullTone
+        ? theme.statusForegroundColor ?? fallback
+        : fallback;
+    return Padding(
+      padding: EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 4),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ColoredBox(
+          color: color,
+          child: Padding(
+            padding: EdgeInsetsDirectional.symmetric(
+              horizontal: 12,
+              vertical: 6,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(child: _PresenceDots(color: foreground)),
+                SizedBox(width: theme.tightGap! + 6),
+                Flexible(
+                  child: Text(
+                    text,
+                    style: theme.labelStyle?.copyWith(color: foreground),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Three pulsing dots for the routine presence row. Static fallback (reduced
+/// motion): the three dots at rest opacities.
+class _PresenceDots extends StatefulWidget {
+  const _PresenceDots({required this.color});
+
+  final Color color;
+
+  @override
+  State<_PresenceDots> createState() => _PresenceDotsState();
+}
+
+class _PresenceDotsState extends State<_PresenceDots>
+    with SingleTickerProviderStateMixin {
+  static const _loop = Duration(milliseconds: 1200);
+  static const _stagger = Duration(milliseconds: 150);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _loop,
+  );
+  var _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (motionEnabled(context, AgentChatTheme.of(context))) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = AgentChatTheme.of(context);
+    final curve = theme.motion!.standardCurve;
+    Widget dot(int index, double opacity) {
+      return Padding(
+        padding: EdgeInsetsDirectional.only(end: index < 2 ? 4 : 0),
+        child: Opacity(
+          opacity: opacity,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (!_controller.isAnimating) {
+      // Static fallback: resting opacities, still three distinct dots.
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (var i = 0; i < 3; i++) dot(i, 0.45 + 0.25 * i)],
+      );
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              dot(i, 0.4 + 0.6 * curve.transform(_phase(i, _controller.value))),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Loop position of dot [index] at loop time [t], staggered so each dot
+  /// fades .4 → 1 in turn.
+  double _phase(int index, double t) {
+    final begin = index * _stagger.inMilliseconds / _loop.inMilliseconds;
+    final raw = ((t - begin) / (1 - begin)).clamp(0.0, 1.0);
+    return raw;
+  }
+}

@@ -1,0 +1,33 @@
+# Brand guard allow-list (CR-0012, plan entries a to i).
+# Format: path-or-glob | optional token | reason
+# - A path-only entry (empty token) allows that path entirely.
+# - A token entry suppresses only that token's matches in the files the
+#   path-glob selects; everything else on the line is still checked.
+# Globs: `**` matches any characters including `/`, `*` matches within one
+# path segment, anything else matches literally.
+
+# a) The rename line CR-0012 requires under the current top entry of each
+#    package CHANGELOG.
+packages/shikkit_annotations/CHANGELOG.md | agent_kit_annotations | Required by CR-0012: rename note under the current top entry
+packages/shikkit_core/CHANGELOG.md | agent_kit_core | Required by CR-0012: rename note under the current top entry
+packages/shikkit_generator/CHANGELOG.md | agent_kit_generator | Required by CR-0012: rename note under the current top entry
+packages/shikkit_ui/CHANGELOG.md | agent_kit_ui | Required by CR-0012: rename note under the current top entry
+packages/shikkit_dio/CHANGELOG.md | agent_kit_dio | Required by CR-0012: rename note under the current top entry
+
+# d) Repository folder and remote stay.
+** | flutter_agent_kit | Repository folder and remote stay (plan F6)
+
+# e) The guard mechanism must name what it checks: the guard's own pattern
+#    list, its test (which builds old names from parts), and this allow-list
+#    (which names the tokens it suppresses).
+tool/brand_guard.dart | | The guard must name the patterns (plan entry e)
+tool/test/brand_guard_test.dart | | The guard test builds old names from parts (plan entry e)
+tool/brand_guard_allowlist.txt | | The allow-list must name the tokens it suppresses (plan entry e)
+
+# f) Retired, already-published package; renaming would falsify history.
+** | agent_kit_commerce | F2: other, retired package; history
+
+
+# i) External workspace folder cited in contract-stamp canonical paths and
+#    the constitution Inherits: line; not renamed by this change.
+** | agent-kit-workspace | F9: external workspace folder in contract-stamp paths; not renamed here

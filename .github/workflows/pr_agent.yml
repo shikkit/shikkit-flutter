@@ -1,0 +1,66 @@
+name: PR Agent
+
+# Self-managed PR-Agent (https://github.com/The-PR-Agent/pr-agent) on
+# GitHub-hosted runners. Quality settings: .pr_agent.toml (read from the default branch).
+# Model access: repo secret ZAI_API_KEY (GLM Coding Plan key, Anthropic-
+# compatible endpoint).
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: pr-agent-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pr_agent:
+    # The repository is public and this job spends the model key (a paid
+    # repository secret): only same-repository pull requests and comments by
+    # the owner, members or collaborators start it.
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      # Pinned image digest of pragent/pr-agent:0.49.0-github_action (SECURITY.md,
+      # "Enhanced Security with Docker Digest"). Bump deliberately, not via @main.
+      - name: PR-Agent 0.49.0
+        uses: docker://pragent/pr-agent@sha256:b1ed6e8de56eb4d6e4169ee0d5c209bb5ed1ef071a01c0c042c64b80192a785c
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GLM Coding Plan via z.ai's Anthropic-compatible endpoint. Verified
+          # working on 2026-10-31 from the VPS CLI with the plan key; the
+          # OpenAI-compatible coding endpoint returned 1113 for the same plan.
+          ANTHROPIC_API_KEY: ${{ secrets.ZAI_API_KEY }}
+          ANTHROPIC_API_BASE: https://api.z.ai/api/anthropic
+          config.model: anthropic/glm-5.3
+          config.fallback_models: '["anthropic/glm-5.3-flash"]'
+          # Model-coupled limits live with the model, not in .pr_agent.toml:
+          # glm-5.3 is not in PR-Agent's model registry, so without
+          # custom_model_max_tokens every tool fails. 200K is the conservative
+          # coding-endpoint figure from https://docs.z.ai/devpack/tool/others.
+          config.custom_model_max_tokens: "200000"
+          # Prompt cap; max_output_tokens is reserved out of it, so it must stay
+          # well above 32000 (default 32000 - 32000 leaves no input capacity).
+          config.max_model_tokens: "120000"
+          config.max_output_tokens: "32000"
+          config.ai_timeout: "600"
+          github_action_config.auto_describe: "true"
+          github_action_config.auto_review: "true"
+          github_action_config.auto_improve: "false"
+          github_action_config.handle_push_trigger: "true"
+          github_action_config.push_commands: '["/review"]'

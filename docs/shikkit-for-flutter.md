@@ -1,0 +1,367 @@
+# ShikKit for Flutter
+
+**Status:** Overview and architecture of the ShikKit for Flutter packages
+**Audience:** Flutter developers and architects evaluating the kit
+
+---
+
+## 1. Summary
+
+A family of Flutter and Dart packages that lets any app add an **AI chat assistant for its users** in a few lines of integration. The assistant can chat with the user and call the app's own functions as tools — in a commerce app, for example, it can **search products, add items to the cart, and submit orders**.
+
+The key idea is an **annotation-based approach**: the host app developer annotates its existing Dart functions, and the package converts them into **actions (tools) the LLM agent can call**. The developer supplies their own LLM provider API key (or a proxy URL). **Cost control is a first-class design goal**, not an afterthought.
+
+---
+
+## 2. Goals and Non-Goals
+
+### Goals
+- Drop-in integration into any Flutter app, regardless of backend, state management, or data models.
+- Turn any Dart function into an agent action using annotations.
+- Support multiple LLM providers; the developer owns the key and the provider choice.
+- Keep LLM spend predictable and capped (budgets, limits, usage tracking).
+- Keep risky actions (such as placing an order) safe behind explicit user confirmation.
+
+### Non-Goals (v1)
+- Voice interface.
+- Hosting an LLM backend as a service (we ship only a reference proxy).
+- Multi-agent orchestration or long-term memory.
+- Replacing the host app's UI or its own flows.
+
+---
+
+## 3. Example: a commerce assistant
+
+The kit is domain-neutral; commerce is one worked example. `examples/b2c_commerce_starter` is the B2C reference template for it (prompts, contracts, and product/cart/order cards to copy into a host app). A typical conversation there:
+
+1. A signed-in user opens the chat widget in the shop app.
+2. The user writes: *"Find a waterproof jacket under $80 in blue, size M."*
+3. The agent calls `searchProducts`, and the chat shows product cards.
+4. The user says: *"Add the second one."* The agent calls `addToCart`.
+5. The user says: *"Order it."* The agent prepares `submitOrder`, and the app shows a **native confirmation card** (items, total, address, payment). Only the user's tap on **Confirm** executes it.
+
+---
+
+## 4. Core Concept: Annotation → Action
+
+Flutter has no runtime reflection (`dart:mirrors` is unavailable), and Dart macros were discontinued. The practical route is **code generation** with `source_gen` and `build_runner`.
+
+The generator reads annotated functions and emits:
+- A **JSON Schema tool definition** (name, description, typed parameters).
+- A **dispatcher** mapping the LLM's tool call (name + JSON args) to the real Dart function.
+
+```dart
+@AgentAction(description: 'Search products by keyword', risk: Risk.read)
+Future<List<Product>> searchProducts(
+  @Param('Search keywords') String query,
+  @Param('Max price in USD, optional') double? maxPrice,
+) => repo.search(query, maxPrice);
+
+@AgentAction(description: 'Add a product to the cart', risk: Risk.write)
+Future<Cart> addToCart(String productId, int quantity) => ...;
+
+@AgentAction(
+  description: 'Place the order',
+  risk: Risk.critical,
+  requiresConfirmation: true,
+)
+Future<Order> submitOrder(String addressId, String paymentMethodId) => ...;
+```
+
+**Notes**
+- The generator scans top-level functions; annotated non-top-level functions are rejected with a clear build error.
+- v1 supported parameter types: primitives, enums, lists, and simple classes with `toJson`/`fromJson`. Unsupported types fail with a clear build error.
+- A **no-codegen fallback** (manual `AgentTool(...)` registration) is provided for developers who avoid `build_runner`.
+
+---
+
+## 5. Architecture
+
+### Package split (federated)
+
+| Package | Purpose | Dependency type |
+|---|---|---|
+| `shikkit_annotations` | `@AgentAction`, `@Param`, `Risk`, etc. Pure Dart, tiny. | runtime |
+| `shikkit_generator` | `source_gen` builder | `dev_dependency` |
+| `shikkit_core` | Agent loop, provider adapters, budget guard, confirmation flow, and safety/commit primitives (untrusted-text sanitization, injection screening, opaque reference registry, two-phase commit store, commit ledger). Headless. | runtime |
+| `shikkit_ui` | Optional chat widget, themable, card builder registry | runtime (optional) |
+| `shikkit_dio` | Opt-in Dio transport adapter (`ShikKitDioClient`) for apps whose networking stack is already Dio. Pure Dart. | runtime (optional) |
+| `examples/b2c_commerce_starter` | B2C reference template: prompts, contracts, and product/cart/order cards to copy into a host app. Not a dependency. | non-published workspace example (`publish_to: none`) |
+
+### Distribution form: packages (not a plugin, not an add-to-app module)
+
+In Flutter, these terms mean different things, so to avoid confusion:
+
+| Term | Meaning in Flutter | Our choice |
+|---|---|---|
+| **Package** | Pure Dart code, or Dart code using Flutter widgets, published on pub.dev and added via `pubspec.yaml` | **Yes, this is what we build** |
+| **Plugin** | A package with native platform code (Kotlin/Swift/etc.) behind a Dart API | No. Nothing here needs native code |
+| **Module** | A Flutter project embedded in an existing native Android/iOS app (add-to-app) | Not in v1 |
+
+**Rationale:**
+- Everything is Dart: annotations, code generator, agent loop, HTTP/SSE provider calls, and the chat widget. A plugin would add platform setup and maintenance cost for no benefit.
+- Pure Dart keeps support for Android, iOS, web, and desktop with no extra effort.
+- The packages live in one monorepo (e.g. managed with Melos) and are published separately, so developers add only what they need. `annotations`, `generator`, `core` and `dio` are pure Dart; `ui` is a Flutter package because it contains widgets.
+
+**Possible future step:** an add-to-app Flutter module could expose the chat assistant to native (Kotlin/Swift) apps. This would be a separate packaging layer on top of the packages, not the primary form.
+
+### Repository layout
+
+The kit lives in its **own repository** (a monorepo using Dart pub workspaces, with Melos on top). It contains the packages, docs, Spec Kit files, and non-published workspace examples. `examples/b2c_commerce_starter` is the B2C reference template, not a published package.
+
+```
+shikkit-flutter/                # kit repo
+├── .specify/                   # Spec Kit (spec-driven workflow)
+├── docs/
+├── examples/
+│   └── b2c_commerce_starter/   # B2C reference template (publish_to: none)
+├── packages/
+│   ├── shikkit_annotations/
+│   ├── shikkit_generator/
+│   ├── shikkit_core/
+│   ├── shikkit_ui/
+│   └── shikkit_dio/
+└── pubspec.yaml                # workspace root + Melos config
+
+my_app/                         # an existing host app, in its original repo
+```
+
+The first integration target is a real host app that stays in its original repo. It consumes the kit like any third-party developer would (see section 13 for how it is linked).
+
+### Two layers
+
+1. **Generic kit layer (domain-agnostic):** annotations, generator, loop, adapters, budget guard, confirmation, and safety/commit primitives. Nothing here mentions products or carts, so non-commerce apps can use it too.
+2. **Domain presets (host-owned):** tuned system prompts, contracts, and ready-made chat cards belong to the host app. `examples/b2c_commerce_starter` is the B2C reference template, copied into the app rather than depended on.
+
+### Agent loop (simplified)
+
+```
+user message
+   → build request (system prompt + tool schemas + trimmed history)
+   → LLM call
+   → if tool call: validate args → (confirm if required) → run action → shrink result → loop
+   → else: stream final answer
+   (stop on max iterations / budget exceeded)
+```
+
+---
+
+## 6. Integration Surface (making it work in any app)
+
+| Host app variation | How the kit absorbs it |
+|---|---|
+| Backend (REST, GraphQL, Firebase, Shopify, WooCommerce, custom) | Annotated functions wrap whatever the app already calls. No backend changes required. |
+| Data models | Small standard DTOs (`id`, `title`, `price`, `image`); host maps its models via a `resultMapper`. |
+| State management (Bloc, Riverpod, Provider, GetX) | Core is headless, exposing a plain `Stream` / `ChangeNotifier`. Thin adapters on request. |
+| Auth | Host provides a token provider / `userId` callback. Actions use the app's existing authenticated services. |
+| Navigation and theming | Chat widget inherits `Theme`; card builders overridable via a `Map<Type, WidgetBuilder>` registry. |
+| Cart behavior (local vs server) | Host decides what `addToCart` means. A hook refreshes app UI after agent actions. |
+| Languages / RTL | All package strings localizable; RTL tested early. |
+| LLM provider and key | Injected by the developer: direct key or proxy URL. |
+
+### Provider support
+Thin adapters using plain HTTP + SSE streaming for **OpenAI, Anthropic, Gemini**, and any **OpenAI-compatible** endpoint (OpenRouter, Groq, DeepSeek, Ollama). Internally, a normalized message/tool format hides provider differences and avoids heavy SDK dependencies.
+
+---
+
+## 7. API Key Handling
+
+Shipping an API key inside a mobile app is risky: keys can be extracted, and a leaked key means someone else spends the developer's money.
+
+| Mode | Description | Use |
+|---|---|---|
+| **Direct mode** | Key stored in the app | Development and demos only; loud documentation warning |
+| **Proxy mode** (recommended) | App calls the developer's backend with the user's auth token; the backend holds the key and enforces per-user quotas | Production |
+
+The kit ships a Dart reference backend in `reference_backend/`. Choosing a mode, deploying it, and moving an app off a direct key are covered in [Proxy mode](proxy-mode.md).
+
+Which backend stack should the reference proxy cover first? **Dart.** The wire contract in that page is stack-neutral, so a compatible backend can be built on another stack.
+
+---
+
+## 8. Cost Control (critical requirement)
+
+Cost is tokens × number of LLM round trips. A request like *"find a cheap blue jacket and order it"* can need 3–5 calls. Levers, roughly ordered by impact:
+
+1. **Cheap models by default.** Small/flash-tier models handle tool-calling over a few well-described tools. Support routing: small model for most turns, larger model on request or on failure.
+2. **Prompt caching.** Order the prompt as: system prompt → tool definitions → history, so provider prefix caching applies.
+3. **Few, lean tools.** Tool schemas are billed on every call. Keep descriptions short; optionally expose only state-relevant tools (e.g. no `submitOrder` with an empty cart).
+4. **Shrink tool results.** Return the top 5 products with 4–5 fields, not full catalog JSON. A `resultMapper` on the annotation controls this. This is often the largest hidden cost.
+5. **History management.** Sliding window, summarization of old turns, dropping old tool results.
+6. **Hard limits.** Max iterations per turn, `max_tokens` cap, per-session and per-user daily budgets, kill switch.
+7. **Skip the LLM when possible.** Quick-reply chips and UI buttons can call actions directly.
+8. **Usage tracking.** Read token usage from each response, estimate cost using a configurable price table, and expose an `onUsage` callback plus a `BudgetGuard`.
+9. **Optional response caching** for repeated FAQ-style questions.
+
+### Conversation cost controls
+
+The runtime knobs live on `AgentConversation.costControls` (`CostControls` / `HistoryPolicy`), on each action's `ResultView`, and on `AgentTool.availableWhen` attached with `copyWith` after generation (availability reads live app state, so it is not an annotation). A starting policy is `HistoryPolicy(maxTokens: 4000, staleResultAfterTurns: 2)` with `defaultResultMaxChars: 8000`: cap replayed history around 16 KB, clear tool payloads after two completed turns, and keep a single result under about two thousand estimated tokens. Add `Pricing.cachedInputPerMillionTokens` when the provider bills cached prompt tokens at a lower rate. `UsageReport.savings` attributes estimated tokens to result shaping, stale-result clearing, history text, and withheld tool definitions; `TurnResult.calls` records, per model call, `offeredActions`, `withheldActions`, `cachedInputTokens`, `prefixReusedTokens`, and that call's `savings`.
+
+Every savings token figure is an estimate (characters ÷ 4). `CostSavings.estimatedUsd` is null unless a `ConversationBudgetGuard` supplies `Pricing`; without that guard, `estimatedCostUsd` stays 0.
+
+**Cache trade-off.** Provider prefix caches match an identical leading request (system text, then tool definitions, then history). Toggling `availableWhen` changes the tool block. Trimming or compacting history rewrites or drops earlier messages. Either change alters the request prefix and therefore breaks provider cache reuse on the next call. Compaction runs once at the start of a turn, so calls inside that turn still share a prefix. `prefixReusedTokens` on `TurnResult.calls` shows how much of the previous request's leading prefix survived.
+
+---
+
+## 9. Safety and Correctness
+
+- **Confirmation gate:** actions marked `requiresConfirmation` render a native confirmation card. The model can never bypass it. The model alone never finalizes payment.
+- **Authorization:** actions run through the app's existing authenticated services, so the agent can do no more than the user could. Arguments are still validated server-side.
+- **Prompt injection:** product descriptions and reviews are untrusted text. Tool results are treated as data, and sensitive actions stay behind confirmation.
+- **Idempotency:** retries or duplicate tool calls must not create duplicate orders; use idempotency keys on `submitOrder`.
+- **Privacy:** send the provider only what is needed (no full profile or payment data).
+
+---
+
+## 10. Risks and Mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Key leakage / cost abuse | Proxy mode, per-user quotas |
+| Latency from multi-step tool loops | Streaming, parallel tool calls, small models |
+| Hallucinated arguments (wrong IDs) | Strict schemas, enums, validation, clear error messages fed back to the model |
+| Codegen edge cases (generics, nested types) | Limit supported types in v1, clear build errors |
+| Provider API differences | Normalized internal format with per-provider adapters |
+| `build_runner` setup friction | Short quick-start, setup command, no-codegen fallback |
+| Support burden from many app architectures | Small, stable public API |
+| Rich results in chat (cards, not just text) | Typed results mapped to UI via the builder registry, decided early to avoid breaking changes |
+| Dependency drift (`analyzer`, `source_gen`, Flutter versions) | Pin supported ranges; test on stable and beta |
+| Backend needed for production | Ship the reference proxy for common stacks |
+
+---
+
+## 11. Competitive Landscape
+
+Partial overlap exists with Firebase AI Logic, `langchain_dart`, and Flutter's own GenUI efforts.
+
+**Differentiators:**
+- Annotation-to-action flow for existing app functions.
+- Built-in cost controls (budget guard, usage tracking, lean tool results).
+- A commerce example with ready-made cards and a safe order flow.
+
+---
+
+## 12. MVP Scope
+
+1. Annotations + generator (top-level functions)
+2. One OpenAI-compatible provider adapter, then Anthropic or Gemini
+3. Agent loop with iteration cap, usage tracking, `BudgetGuard`
+4. Confirmation flow for critical actions
+5. Basic chat widget
+6. Reference proxy
+
+**After MVP:** remaining providers, history summarization, dynamic tool exposure, cost dashboard / debug overlay, more state-management adapters.
+
+---
+
+## 13. Validation Plan
+
+### Primary validation: a real host app (external repo)
+
+An existing app is integrated **from its original repo**, not copied into the kit repo. This is a more honest test of the "easy for any app to adopt" goal, because the app consumes the kit exactly as a third-party developer would.
+
+**New B2C app.** Copy `lib/` from `examples/b2c_commerce_starter` into the app and depend on `shikkit_core` and `shikkit_ui`. The starter is a copy-paste template, not a package dependency; its README is the copy-into-your-app flow. Existing hosts still link the published packages with `pubspec_overrides.yaml` or git dependencies, as below.
+
+**Local development linking.** The app is outside the kit's workspace, so it cannot use workspace linking. Since the kit's packages depend on each other, the app overrides **all** of them with local paths, using a `pubspec_overrides.yaml` placed next to the app's `pubspec.yaml`:
+
+```yaml
+dependency_overrides:
+  shikkit_annotations:
+    path: ../shikkit-flutter/packages/shikkit_annotations
+  shikkit_core:
+    path: ../shikkit-flutter/packages/shikkit_core
+  shikkit_ui:
+    path: ../shikkit-flutter/packages/shikkit_ui
+  shikkit_generator:
+    path: ../shikkit-flutter/packages/shikkit_generator
+```
+
+The app's `pubspec.yaml` lists the packages as normal dependencies (`any` constraint while developing), plus `shikkit_generator` and `build_runner` as dev dependencies. Run `flutter pub get` and `dart run build_runner build` in the app.
+
+**Working agreements**
+- Add `pubspec_overrides.yaml` to the app's `.gitignore`, so machine-specific paths never enter the app's history.
+- Do the integration on a dedicated branch in the app repo (e.g. `feat/ai-agent`) so the original app is easy to roll back.
+- Edit the kit and the app side by side (multi-root workspace). Re-run `build_runner` in the app after changing annotations or the generator.
+- Spec Kit stays in the kit repo only; there is no need to run `specify init` in the app repo.
+
+**Sharing before pub.dev.** Path overrides need an identical folder layout on every machine. To share the app across machines, switch it to **git dependencies** (`git: url + path: packages/<name>`) for each package. After publishing, normal version constraints replace all overrides.
+
+### Secondary validation: other app types
+
+After the first app works, validate the generic claim against deliberately different setups:
+- A Firebase-backed shop
+- A REST or Shopify-backed shop
+- A variant using a different state manager (Bloc vs Riverpod)
+
+If the team wants automated checks, a minimal example app **inside the kit repo, used only by CI**, can cover these. The real app remains the manual validation target.
+
+### Known trade-off
+
+Melos and CI in the kit repo do not build or test the external app, so integration regressions are only caught when the app is built manually or via a separate CI job.
+
+**Success criterion:** integration into each app takes **under one hour**, and a typical purchase conversation stays within the target cost per conversation.
+
+---
+
+## 14. Chat widget (`shikkit_ui`)
+
+`shikkit_ui` is the optional Flutter layer on `AgentConversation`. The host builds the conversation (see `packages/shikkit_core`), then hands it to `AgentChatController`. `AgentChatView` embeds the transcript; `AgentChatScreen` is the same view inside a `Scaffold`. The public types are exported from `package:shikkit_ui/shikkit_ui.dart`. A short integration path is in `packages/shikkit_ui/README.md`.
+
+### Streaming replies
+
+`AgentChatController.send` listens to `AgentConversation.sendStream`. Before any reply text arrives, `ChatPhase` is `thinking` and the status banner shows the thinking line. Each text delta appends to the current `AssistantMessageEntry`. That entry notifies its own bubble; the controller notifies listeners when the phase changes or when a row is added or removed. Once text is arriving, the phase is `responding`.
+
+An approved action moves the phase to `runningAction`. A confirmation waiting for a decision moves it to `awaitingConfirmation`. The banner text for those phases comes from `ShikKitStrings` (`thinking`, `responding`, `runningAction`, `waitingForConfirmation`). A provider error sets `ChatPhase.error` and offers `retry()` when `canRetry` is true. A length-limited reply is marked truncated on the assistant entry.
+
+Deltas are painted as they arrive. A proxy that buffers server-sent events hands the widget the whole reply at once; the transcript still follows the same path.
+
+### Confirmation gate
+
+When the runtime asks for confirmation, the transcript shows a confirmation card. The card is built from `ShikKitStrings` and from `ConfirmationRequest` (the what-will-happen line, the arguments, and the decision controls). It does not render model text or the handler result.
+
+Nothing runs until the user accepts. `AgentChatView` wires the buttons to `AgentChatController.resolveConfirmation`. Accept approves the pending `ConfirmationEntry` and lets the handler run. Reject sets the entry rejected and does not run the handler. `stop()`, disposing the controller, or the last view leaving marks a still-pending card `ConfirmationStatus.notApproved` and rejects the decision, so the handler does not run. Hosts that use the drop-in view do not call `resolveConfirmation` themselves.
+
+A quick reply whose action requires confirmation waits on this same card.
+
+#### Two audiences for the action text
+
+The tool `description` is written for the model: it carries rules such as idempotency flags and status tokens that the model needs and the buyer does not. The confirmation card's what-will-happen line is written for the buyer: one plain sentence. These are two different strings, and the kit keeps them separate.
+
+```dart
+@AgentAction(
+  description: 'Place the prepared order. The shopper must confirm. '
+      'Payment is chosen from saved methods only.',
+  risk: Risk.critical,
+  requiresConfirmation: true,
+  confirmationText: 'Place your order using your saved delivery and payment details.',
+)
+Future<Order> submitOrder(@Param('Draft id') String draftId) async => ...;
+```
+
+Before this split, the card printed the description, so a buyer saw instruction-style content like *"Unless acknowledge_changes=true, a fresh check runs first. Never claim the order was submitted unless status=submitted."* With `confirmationText` set, the buyer sees only the plain sentence, and the model still receives the full description: the buyer text is never added to tool definitions, prompts, or request bodies.
+
+The card line resolves in this order, and the first non-blank candidate wins:
+
+1. `ActionPresentation.confirmationText(context)` — per-language text supplied at render time, so a host localizes with its own mechanism.
+2. `AgentAction.confirmationText` (annotation path) or `AgentTool.confirmationText` (manual path) — the default carried with the action.
+3. `ConfirmationRequest.description` — the model-facing text, which is what hosts that set nothing have always seen.
+
+A headless host (no widgets) reads the default from `ConfirmationRequest.confirmationText`, which `AgentConversation` copies from the tool at every confirmation site. A blank or throwing presentation callback falls through to the next candidate, so a missing translation can never blank the card.
+
+**Accuracy is the host's responsibility.** The buyer sentence must describe exactly what the action does. The kit does not check it against the handler, so a `confirmationText` that understates the action would mislead the buyer.
+
+### Quick replies
+
+Pass `List<QuickReply>` as `quickReplies` on `AgentChatView` or `AgentChatScreen`. Each chip has a `label` (`String` or `String Function(BuildContext)`), an `actionName`, `arguments`, and an optional `isAvailable` callback. A chip whose callback returns false is disabled. Chips are also disabled while a turn or action is in progress.
+
+A tap calls `AgentChatController.runQuickReply`, which listens to `AgentConversation.runActionStream`. That path never calls the provider. Once the action name and arguments validate, the conversation appends two history messages: an assistant message carrying that one tool call, and the tool result. A rejected confirmation and a handler failure still append those two messages. Unknown action names and invalid arguments append nothing. The same confirmation card applies when the action requires it.
+
+The cost of a quick reply is the handler plus that small history record on the next model turn, not an extra provider round trip.
+
+### Arabic and right-to-left layout
+
+Built-in copy is `ShikKitStrings.en` and `ShikKitStrings.ar`. `ShikKitLocalizations.of` resolves strings in this order: the view's `strings:` argument, then a delegate registered with `ShikKitLocalizations.delegate` or `ShikKitLocalizations.withOverrides`, then the built-in table for the ambient language code, then English.
+
+`withOverrides` takes a map of language code to `ShikKitStrings`. A code in the map replaces the built-in strings for that language. A code missing from both the map and the built-in table (`en`, `ar`) resolves to English. `ShikKitStrings.copyWith` is the practical way to start from English or Arabic and replace the lines you translate. Parameterized members take the pattern (`{label}` or `{status}`), not a sentence that is already filled in.
+
+The widgets follow the ambient `Directionality`. They do not set it. An `ar` locale, with Flutter's localization delegates registered, lays the chat out right-to-left: the quick-reply row starts on the end side, and alignment uses directional insets. Message text and confirmation argument values take their direction from the first strong character, so Arabic text still reads right-to-left when the surrounding locale is left-to-right.

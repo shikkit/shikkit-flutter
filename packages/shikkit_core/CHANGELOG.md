@@ -1,0 +1,57 @@
+## 1.7.0
+
+- Renamed from agent_kit_core before the first publish (CR-0012).
+- Added (CR-0008): the `actionNames` parameter on `InjectionScreen.looksLikeInstruction` and `InjectionScreen.screen`. The host passes the names of its own registered actions, and untrusted text containing one of them as a whole token (case-insensitive, not preceded or followed by a letter, digit or underscore) is flagged. Each name is trimmed, lower-cased, and matched literally, so metacharacters in a name are safe. An empty or blank-only list behaves as if no names were given. The screen does not read a tool registry: the names are per call, so an action registered later is flagged with no kit change. Pick distinctive action names — a name that is an ordinary word flags any text containing it.
+- Removed (CR-0008): the seven built-in action names the screen used to carry, which belonged to one kind of app. Migration: an app that relied on the built-in names must pass its registered action names through `actionNames`; with no names the screen keeps the generic patterns only.
+- Unchanged (CR-0008): `place the order`, `total:` and the Arabic `أكد الطلب` remain generic patterns with neutral descriptions, so everything they flagged before is still flagged with no names given.
+- Adds the Apache-2.0 licence file and the pubspec metadata (repository, homepage, issue tracker) ahead of the first publish (CR-0009).
+
+## 1.6.0
+
+- Added (CR-0002): `AgentConversation.observedEvents` — an opt-in, broadcast, synchronous `Stream<AgentEvent>` carrying every event of every run on the conversation (`send`, `sendStream`, `continueTurn`, `runActionStream`), whether or not anyone listens to the run's own stream, with exactly one `ActionFinished` per ended action in all four statuses (`succeeded`, `failed`, `declined`, `invalidArguments`). Observers cannot change the conversation: the `ConfirmationRequested` they receive carries an inert decision copy, and a throwing or slow listener leaves the `TurnResult`, the event order, and the number of model calls unchanged. Events are not buffered without a listener. `actionOutcomes` is unchanged: it still reports `succeeded` and `failed` only, at the same moments as before.
+
+## 1.5.0
+
+- Added (CR-0004): `ModelResponse.relayRequestId` and `ModelCallInfo.relayRequestId` — the relay's `X-ShikKit-Request-Id` for each model call, read case-insensitively from the response headers of both non-streaming and streaming calls, null when the relay sent none or the value was not a usable id. Purely additive: the client sends nothing new, no existing argument changes, and custom providers that never set the field keep working.
+- Changed, breaking for some apps (CR-0004): `ProviderConfig(...)` without an API key now refuses an `http` address on a non-local host, exactly like `ProviderConfig.proxy`. Migration: switch the address to `https`, or pass `allowInsecureHttp: true` if the network is trusted. Local addresses (`localhost`, `127.0.0.1`, `::1`, `10.0.2.2`) are unaffected, and direct mode (`apiKey` set) is unaffected. A common case: an app that points `ProviderConfig(...)` at a plain `http` address on a LAN IP such as `http://192.168.1.20:8080` during development is rejected at construction after this upgrade. Use `https`, or pass `allowInsecureHttp: true` for a network you trust.
+- Changed, breaking for some apps (CR-0006): a proxy configuration whose base URL scheme is not `http` or `https` is now refused at construction, including for local addresses and with `allowInsecureHttp: true`. Migration: use `http` or `https`. No public name is added.
+- Docs (CR-0004): a proxy configuration with no token provider is an open relay — still accepted, used at the operator's own risk, and outside the relay contract.
+
+## 1.4.0
+
+- Added: mid-stream error-frame classification. A decoded SSE payload that is a JSON object with a non-null `error` member now fails the turn with the failure `classifyErrorFrame` names — `usage_limit_reached` maps to `limitReached` with the reset time from `reset_at` or, when absent, from the response's `Retry-After` header measured from when the headers arrived; every other code (including `unauthenticated`) and every malformed frame stays `unavailable` with `statusCode` null and the frame excerpt truncated to 200 characters. `classifyErrorFrame`'s signature is unchanged.
+- Changed: request and idle timeouts now cancel the underlying transport request through a provider-internal abort trigger (the caller's abort is raced, never completed), so a stalled request stops holding its connection open; the surfaced failure is unchanged (`Provider request timed out.`, `unavailable`).
+- Changed: the non-stream path (`complete`) sends through an abortable request under the same single timeout budget; its signature and constructor are unchanged.
+- Changed: quick-reply action streams (`runActionStream`) now end with a `TurnFinished` event carrying the run's outcome as a `TurnResult`: `cancelled` when the cancellation token fired, `unauthenticated` for a signed-out user, `providerError` when the action failed (unknown name, invalid arguments, or a handler failure), and `completed` otherwise — the same stop reason an equivalent send would report. Existing listeners see one trailing event they can ignore.
+- Changed: an abort the caller caused now always ends the stream as a cancel with no error. This was already true while the request was opening; it now also holds when the abort fires while a 401 body is being drained for the token-refresh retry or while a non-2xx error body is being read, which previously surfaced an abort-induced transport error. A core timeout still surfaces `Provider request timed out.` and transport errors with no abort cause keep their classification. Completing the internal abort trigger after a cleanly finished response has no effect on `IOClient` connection reuse.
+
+## 1.3.0
+
+- `UntrustedText` sanitizes untrusted text. `InjectionScreen` screens text for prompt injection.
+- `OpaqueRefRegistry<T>` issues opaque, monotonic, non-recycling references. `register` is additive (keys absent from a later page stay valid). `sync` reconciles the set: absent keys are invalidated and are never reused.
+- `TwoPhaseCommitStore<TSnapshot, TDraft>` prepares, peeks, and submits a draft. It refuses a stale draft until re-prepare, allows one in-flight submit per draft, keeps one idempotency token across retries of that draft, and records an unknown outcome when execution is not definitive.
+- `CommitLedger`, with `MemoryCommitLedger` and a durable file ledger (JSONL, atomic writes) on IO platforms. Web gets a throwing stub through a conditional export. `canonicalFingerprintHash` is the lowercase SHA-256 hex of a canonical fingerprint.
+- Fail-closed result shaping: a throwing result mapper or a view mismatch now yields the constant `{"status":"error","code":"result_shaping_failed"}` payload. Raw host data never reaches the model.
+- Tool handler exceptions produce `{"error":"tool_execution_failed"}` to the model by default. Optional `CostControls.errorSerializer` lets hosts customize that payload. `ActionOutcome.error` still carries the full error for the host.
+- Lowers the Dart SDK floor to 3.8.0 (was 3.11.0), so hosts on Flutter 3.32 can install the package.
+
+## 1.2.0
+
+- `AgentTool.confirmationText`: optional user-facing sentence for the confirmation card. `ConfirmationRequest.confirmationText` carries it to confirmation handlers and `ConfirmationRequested` listeners. It is never sent to the model: tool definitions and request bodies are byte-identical with and without it.
+
+## 1.1.0
+
+- Streaming provider and SSE parsing for OpenAI-compatible endpoints.
+- Event stream entry points (`sendStream`, `continueTurn`), cancellation, and a confirmation handle.
+- `isSignedIn` reports the conversation's authentication callback.
+- New `TurnStopReason.cancelled` value. Exhaustive `switch`es over `TurnStopReason` in host code must add a case.
+- `ProviderConfig.direct` and `ProviderConfig.proxy`, plus `ProviderMode`, so a direct API key and a backend bearer token are separate construction paths.
+- `ProviderFailure` and the `classifyHttpFailure` / `classifyErrorFrame` classifiers for HTTP statuses and SSE error frames.
+- `TurnResult.failure` carries the classified provider failure when a turn stops because the provider failed.
+- New `TurnStopReason.limitReached` value. Exhaustive `switch`es over `TurnStopReason` in host code must add a case.
+- Stronger direct-key warning in release builds: the banner says the key can be extracted from the shipped app.
+- Proxy mode refuses a non-HTTPS `baseUrl` unless the host is loopback, the Android emulator host, or `allowInsecureHttp` is set.
+
+## 1.0.0
+
+- Initial version.

@@ -1,0 +1,343 @@
+# shikkit_core
+
+Provider-agnostic tool runtime for in-app assistants. Register actions by constructing `AgentTool` and `ParamSpec` directly. The generator emits those same constructor calls.
+
+## Quick-start
+
+Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen path, also add `shikkit_generator` and `build_runner` as dev dependencies:
+
+```yaml
+dependencies:
+  shikkit_annotations: ^1.0.0
+  shikkit_core: ^1.0.0
+
+dev_dependencies:
+  shikkit_generator: ^1.0.0
+  build_runner: ^2.15.0
+```
+
+Annotate one `Risk.read` function and one `Risk.critical` function with `requiresConfirmation: true` (see `shikkit_annotations`), then generate the registry list:
+
+```bash
+dart run build_runner build
+```
+
+That writes `<file>.shikkit.dart`, which exports `<file>AgentTools`. Register those tools with `registry.addAll(<file>AgentTools)`, or register the same actions by hand as in the sample below.
+
+> **Direct API-key mode is not for production.** `ProviderConfig.direct` puts the provider key in the app. Use it for development. Production uses `ProviderConfig.proxy`: the app sends the user's token and the backend holds the key. See [Proxy mode](https://github.com/shikkit/shikkit-flutter/blob/main/docs/proxy-mode.md). A turn can stop with `TurnStopReason.limitReached`, `TurnStopReason.unauthenticated`, or `TurnStopReason.providerError` when `failure.kind` is `ProviderFailureKind.unavailable`.
+
+Development:
+
+```dart
+final provider = OpenAiCompatibleProvider(
+  ProviderConfig.direct(
+    baseUrl: Uri.parse('https://api.openai.com/v1'),
+    model: 'demo-model',
+    apiKey: 'sk-example-do-not-use',
+  ),
+);
+```
+
+```dart
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+Future<Map<String, Object?>> getItemStatus(String id) async => {'id': id};
+
+Future<Map<String, Object?>> submitRequest(String id, ActionContext ctx) async {
+  return {'id': id, 'idempotencyKey': ctx.idempotencyKey};
+}
+
+Future<String> readSessionToken() async => 'session-token';
+
+Future<String> refreshSessionToken() async => 'refreshed-session-token';
+
+bool signedIn() => true;
+
+Future<bool> confirm(String actionName, Map<String, Object?> arguments) async {
+  return actionName == 'submitRequest';
+}
+
+Future<void> main() async {
+  final registry = AgentToolRegistry()
+    ..add(
+      AgentTool(
+        name: 'getItemStatus',
+        description: 'Look up the status of an item',
+        params: [ParamSpec.string('id', 'Item id', required: true)],
+        risk: Risk.read,
+        handler: (args, ctx) => getItemStatus(args['id'] as String),
+      ),
+    )
+    ..add(
+      AgentTool(
+        name: 'submitRequest',
+        description: 'Submit a request',
+        params: [ParamSpec.string('id', 'Request id', required: true)],
+        risk: Risk.critical,
+        requiresConfirmation: true,
+        handler: (args, ctx) => submitRequest(args['id'] as String, ctx),
+      ),
+    );
+
+  // Production. tokenProvider supplies the user token. refreshToken runs
+  // once after a 401. See docs/proxy-mode.md.
+  final provider = OpenAiCompatibleProvider(
+    ProviderConfig.proxy(
+      baseUrl: Uri.parse('https://proxy.example/v1'),
+      model: 'demo-model',
+      tokenProvider: readSessionToken,
+      refreshToken: refreshSessionToken,
+    ),
+  );
+
+  final conversation = AgentConversation(
+    provider: provider,
+    tools: registry,
+    isAuthenticated: signedIn,
+    onConfirm: (request) => confirm(request.actionName, request.arguments),
+    onUsage: (turn, total) {},
+    limits: const AgentLimits(maxSteps: 5, maxResponseTokens: 1024),
+    budget: ConversationBudgetGuard(
+      0.50,
+      const Pricing(inputPerMillionTokens: 1, outputPerMillionTokens: 2),
+    ),
+  );
+
+  await conversation.send('What is the status of item abc?');
+}
+```
+
+`getItemStatus`, `submitRequest`, `readSessionToken`, `refreshSessionToken`, `signedIn`, and `confirm` stand in for host code. `onConfirm` returns `Future<bool>`. Omit `refreshToken` and the one retry calls `tokenProvider` again.
+
+## Manual registration
+
+```dart
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+final registry = AgentToolRegistry()
+  ..add(
+    AgentTool(
+      name: 'getItemStatus',
+      description: 'Look up the status of an item',
+      params: [ParamSpec.string('id', 'Item id', required: true)],
+      risk: Risk.read,
+      handler: (args, ctx) => getItemStatus(args['id'] as String),
+    ),
+  )
+  ..add(
+    AgentTool(
+      name: 'submitRequest',
+      description: 'Submit a request',
+      params: [ParamSpec.string('id', 'Request id', required: true)],
+      risk: Risk.critical,
+      requiresConfirmation: true,
+      handler: (args, ctx) => submitRequest(args['id'] as String, ctx),
+    ),
+  );
+```
+
+`risk: Risk.critical` always asks for confirmation, including when `requiresConfirmation` is false.
+
+Pick distinctive action names (`submit_expense_report`, not `send`): `InjectionScreen.looksLikeInstruction`'s `actionNames` flags any untrusted text containing a registered name, so a name that is an ordinary word flags text that merely contains it.
+
+### User-facing confirmation text
+
+`AgentTool.confirmationText` is an optional sentence shown to the user on the confirmation card instead of the model-facing `description`. It is never sent to the model, and it must accurately describe what the action does.
+
+```dart
+AgentTool(
+  name: 'submitRequest',
+  description: 'Submit a request',
+  confirmationText: 'Send your request now.',
+  params: [ParamSpec.string('id', 'Request id', required: true)],
+  risk: Risk.critical,
+  handler: (args, ctx) => submitRequest(args['id'] as String, ctx),
+);
+```
+
+A headless host reads it from the request the conversation hands to `onConfirm`: `ConfirmationRequest.confirmationText` is a copy of the tool's value (null when none was set), while `ConfirmationRequest.description` stays model-facing.
+
+## Supported parameter types
+
+| Dart type | `ParamSpec` | Schema `type` |
+| --- | --- | --- |
+| `String` | `ParamSpec.string` | `string` |
+| `int` | `ParamSpec.integer` | `integer` |
+| `double`, `num` | `ParamSpec.number` | `number` |
+| `bool` | `ParamSpec.boolean` | `boolean` |
+| enum | `ParamSpec.enumeration` | `enum` (`enumValues` are the value names) |
+| `List<T>` of the types above | `ParamSpec.list` | `list` (`itemType` is the item schema type) |
+
+Optional positional and named parameters use `required: false`. Nullable types use `nullable: true`. `ActionContext` is passed by the loop and is not a schema parameter.
+
+## Cost controls
+
+Pass `costControls` on `AgentConversation`. Omitting it leaves the previous request shape in place. A `ResultView` on one action still applies when `costControls` is null. The conversation-wide character ceiling applies only when `costControls` is set.
+
+### ResultView
+
+`ResultView` chooses which parts of an action result are written into history. The handler's return value is unchanged; the host still sees the full object. A handler error or an invalid-arguments message is sent as-is.
+
+Declare it on `@AgentAction(resultView:)` or on `AgentTool(resultView:)`. Every argument is optional. An empty view changes nothing.
+
+| Field | Meaning |
+| --- | --- |
+| `fields` | Top-level keys kept on each map, or on each item of a list. Non-empty when given. |
+| `maxItems` | How many list items to keep (`>= 1`). A truncated list is sent as `{"items": [...], "omittedItems": N}`. |
+| `itemsKey` | List-valued key inside a map result. Other top-level keys stay; the list is shortened and `omittedItems` is added. |
+| `maxChars` | Per-action character ceiling (`>= 1`). Overrides `CostControls.defaultResultMaxChars`. Text past the ceiling is cut and ends with `…[truncated N characters]`. |
+
+Shaping order is `resultMapper`, then the view, then the ceiling. A view that does not match the result (none of `fields` on the first map item, or `itemsKey` missing or not a list) keeps the full result bounded by the ceiling and reports `ViewMismatch` through `CostControls.onDiagnostic`.
+
+```dart
+@AgentAction(
+  description: 'Search records',
+  resultView: ResultView(
+    fields: ['id', 'label'],
+    maxItems: 5,
+    itemsKey: 'entries',
+    maxChars: 2000,
+  ),
+)
+Future<Map<String, Object?>> searchRecords(@Param('Query') String query) =>
+    store.search(query);
+```
+
+### CostControls and HistoryPolicy
+
+```dart
+final conversation = AgentConversation(
+  // ... provider, tools, isAuthenticated ...
+  costControls: CostControls(
+    defaultResultMaxChars: 8000,
+    onDiagnostic: (diagnostic) {},
+    history: const HistoryPolicy(
+      maxTokens: 4000,
+      staleResultAfterTurns: 2,
+      keepRecentTurns: 1,
+      olderTurns: OlderTurns.drop,
+      shortenToChars: 200,
+    ),
+  ),
+);
+```
+
+Starting values:
+
+- `defaultResultMaxChars: 8000` — about two thousand estimated tokens for one result, large enough for a structured payload and the constructor default.
+- `maxTokens: 4000` — history-only ceiling (characters ÷ 4), about 16 KB of replayed turns, so a long chat stops growing with every turn.
+- `staleResultAfterTurns: 2` — tool results older than two completed turns are replaced first, which is where most of the prompt growth sits.
+- `keepRecentTurns: 1` — the latest completed turn stays verbatim; the turn in progress is always left alone.
+- `olderTurns: OlderTurns.drop` — whole unprotected turns are removed after stale results are cleared, which removes more than a shortened recap.
+- `shortenToChars: 200` — used only when `olderTurns` is `OlderTurns.shorten`; two hundred characters is a one-line reminder of that turn (minimum 20).
+- Leave `maxTurns` unset at first — the token ceiling is enough until you want a hard turn window regardless of size.
+
+`HistoryPolicy` with none of `maxTurns`, `maxTokens`, or `staleResultAfterTurns` set changes nothing. Compaction runs once at the start of `send`, after the new user message and before the first model call, so every call inside that turn shares one history prefix. Stale tool results become `[Earlier result omitted to save cost.]` before any user or assistant text is dropped or shortened. The current turn and the last `keepRecentTurns` completed turns are never modified.
+
+`onDiagnostic` receives `ShapingFailed`, `ViewMismatch`, `AvailabilityFailed`, `HistoryLimitUnmet`, and `FixedPartsExceedLimit`. A throw from the callback is ignored.
+
+### availableWhen
+
+Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, or `availableWhen` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`.
+
+```dart
+registry.addAll([
+  for (final tool in fileAgentTools)
+    tool.name == 'submitRequest'
+        ? tool.copyWith(availableWhen: () => readyToSubmit())
+        : tool,
+]);
+```
+
+### Cached-input pricing
+
+`Pricing.cachedInputPerMillionTokens` is the USD price of one million prompt tokens served from the provider cache. When it is null, those tokens are priced at `inputPerMillionTokens`. `UsageReport.cachedInputTokens` is the cached portion of the prompt; it stays null when the provider does not report a cached count.
+
+```dart
+budget: ConversationBudgetGuard(
+  0.50,
+  const Pricing(
+    inputPerMillionTokens: 2.5,
+    outputPerMillionTokens: 10,
+    cachedInputPerMillionTokens: 0.25,
+  ),
+),
+```
+
+### Reading savings and per-call records
+
+`onUsage` still runs once per `send`. `UsageReport.savings` is a `CostSavings` value and does not change `inputTokens`, `outputTokens`, or `estimatedCostUsd`.
+
+| Field | What it counts |
+| --- | --- |
+| `shapingTokens` | Tokens avoided by a smaller action result. |
+| `staleResultTokens` | Tokens avoided by clearing stale tool results. |
+| `historyTextTokens` | Tokens avoided by dropping or shortening older turns. |
+| `withheldActionTokens` | Tokens avoided by leaving tool definitions out of the request. |
+| `withheldActionCalls` | Tool definitions withheld across the calls in this span (a count). |
+| `estimatedUsd` | Input-price estimate of `totalTokens`. |
+| `totalTokens` | Sum of the four token fields. |
+
+`TurnResult.calls` holds one `ModelCallInfo` per model call that returned in the turn:
+
+| Field | Meaning |
+| --- | --- |
+| `step` | Zero-based index of the call within the turn. |
+| `offeredActions` | Tools sent on this call. |
+| `withheldActions` | Registered tools left out of this call. |
+| `inputTokens` | Prompt tokens for this call. |
+| `cachedInputTokens` | Prompt tokens the provider served from cache, or null. |
+| `prefixReusedTokens` | Estimated tokens shared with the previous request's leading prefix. |
+| `savings` | `CostSavings` for this call. |
+
+All savings token figures are estimates (characters ÷ 4), including `prefixReusedTokens`. `CostSavings.estimatedUsd` is null unless a `ConversationBudgetGuard` supplies `Pricing`. Without that guard, `UsageReport.estimatedCostUsd` stays `0`.
+
+## Watching every action
+
+`AgentConversation.observedEvents` is an opt-in broadcast stream of every `AgentEvent` of every run on the conversation — `send`, `sendStream`, `continueTurn`, and `runActionStream` — whether or not anyone listens to the run's own stream. Every ended action produces exactly one `ActionFinished` in one of four statuses: `succeeded`, `failed`, `declined`, and `invalidArguments`.
+
+Attach an observer with `listen` before the run starts and remove it with `await sub.cancel()`. Nothing is buffered: with no listener the events are dropped, and an observer attached mid-run sees only later events.
+
+```dart readme-count
+Future<Map<String, int>> countDeclinedAndInvalidActions(
+  AgentConversation conversation,
+  Future<void> Function() run,
+) async {
+  var declined = 0, invalid = 0;
+  final sub = conversation.observedEvents.listen((event) {
+    if (event is! ActionFinished) return;
+    switch (event.outcome.status) {
+      case ActionStatus.declined:
+        declined++;
+      case ActionStatus.invalidArguments:
+        invalid++;
+      case ActionStatus.succeeded:
+      case ActionStatus.failed:
+        break;
+    }
+  });
+  await run();
+  await sub.cancel();
+  return {'declined': declined, 'invalid': invalid};
+}
+```
+
+Pass any entry point as `run`. A turn that requests one action the host declines and one call with invalid arguments counts one of each:
+
+```dart
+final counts = await countDeclinedAndInvalidActions(
+  conversation,
+  () => conversation.send('Go'),
+);
+// counts == {'declined': 1, 'invalid': 1}
+```
+
+Observers cannot change the conversation. The `ConfirmationRequested` an observer receives carries an inert copy of the decision: calling `approve()` on it does nothing, and the live decision stays on the run's own stream. A faulty observer cannot affect the conversation either: a listener that throws or never returns leaves the `TurnResult`, the event order, and the number of model calls unchanged, and every other listener still receives every event. Listener errors and slowness stay in the listener's own zone.
+
+`actionOutcomes` is unchanged: it still reports `succeeded` and `failed` only, at the same moments as before. Declined and invalid actions appear on `observedEvents`.
+
+## License
+
+Licensed under Apache-2.0. See [LICENSING.md](https://github.com/shikkit/shikkit-flutter/blob/main/LICENSING.md).

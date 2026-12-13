@@ -1,0 +1,67 @@
+/* Mono = hand-rolled host ColorScheme with zero chroma (the "unbranded host" case). Same generator as shikkit-schemes.css, chroma forced to 0; error keeps M3 red. */
+.ak[data-scheme="mono"][data-mode="light"]{
+  --md-primary: #5e5e5e;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #e2e2e2;
+  --md-on-primary-container: #1b1b1b;
+  --md-secondary: #5e5e5e;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #e2e2e2;
+  --md-on-secondary-container: #1b1b1b;
+  --md-tertiary: #5e5e5e;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #e2e2e2;
+  --md-on-tertiary-container: #1b1b1b;
+  --md-error: #ba1a1a;
+  --md-on-error: #ffffff;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #410002;
+  --md-surface: #f9f9f9;
+  --md-on-surface: #1b1b1b;
+  --md-on-surface-variant: #474747;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f3f3f3;
+  --md-surface-container: #eeeeee;
+  --md-surface-container-high: #e8e8e8;
+  --md-surface-container-highest: #e2e2e2;
+  --md-outline: #777777;
+  --md-outline-variant: #c6c6c6;
+  --md-inverse-surface: #303030;
+  --md-on-inverse-surface: #f1f1f1;
+  --md-inverse-primary: #c6c6c6;
+  --md-scrim: #000000;
+  --md-shadow: #000000;
+}
+.ak[data-scheme="mono"][data-mode="dark"]{
+  --md-primary: #c6c6c6;
+  --md-on-primary: #303030;
+  --md-primary-container: #474747;
+  --md-on-primary-container: #e2e2e2;
+  --md-secondary: #c6c6c6;
+  --md-on-secondary: #303030;
+  --md-secondary-container: #474747;
+  --md-on-secondary-container: #e2e2e2;
+  --md-tertiary: #c6c6c6;
+  --md-on-tertiary: #303030;
+  --md-tertiary-container: #474747;
+  --md-on-tertiary-container: #e2e2e2;
+  --md-error: #ffb4ab;
+  --md-on-error: #690005;
+  --md-error-container: #93000a;
+  --md-on-error-container: #ffdad6;
+  --md-surface: #131313;
+  --md-on-surface: #e2e2e2;
+  --md-on-surface-variant: #c6c6c6;
+  --md-surface-container-lowest: #0e0e0e;
+  --md-surface-container-low: #1b1b1b;
+  --md-surface-container: #1f1f1f;
+  --md-surface-container-high: #2a2a2a;
+  --md-surface-container-highest: #353535;
+  --md-outline: #919191;
+  --md-outline-variant: #474747;
+  --md-inverse-surface: #e2e2e2;
+  --md-on-inverse-surface: #303030;
+  --md-inverse-primary: #5e5e5e;
+  --md-scrim: #000000;
+  --md-shadow: #000000;
+}

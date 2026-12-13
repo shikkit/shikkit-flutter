@@ -1,0 +1,22 @@
+name: b2c_commerce_starter
+description: "Copy-paste B2C commerce starter built on shikkit_core. Not a published package."
+version: 0.2.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+resolution: workspace
+
+dependencies:
+  shikkit_core: ^1.2.0
+  shikkit_ui: ^0.5.0
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:

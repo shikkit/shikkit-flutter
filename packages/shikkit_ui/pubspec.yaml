@@ -1,0 +1,23 @@
+name: shikkit_ui
+description: "Drop-in chat interface for ShikKit assistants: streaming replies, confirmation cards, quick replies, theming, translations, and RTL."
+version: 0.5.0
+repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_ui
+homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_ui
+issue_tracker: https://github.com/shikkit/shikkit-flutter/issues
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+resolution: workspace
+
+dependencies:
+  shikkit_core: ^1.4.0
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  shikkit_annotations: ^1.0.0
+  http: ^1.6.0

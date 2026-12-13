@@ -1,0 +1,36 @@
+.dart_tool/
+.packages
+pubspec.lock
+build/
+.idea/
+*.iml
+.serena/
+.codegraph/
+
+# FVM Version Cache
+.fvm/
+# Generated API docs (dart doc)
+doc/api/
+
+# Secrets: environment, key and keystore files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+
+# OS, editor, coverage and log noise
+.DS_Store
+.vscode/
+coverage/
+*.log
+
+# Process files that live outside the public repository (CR-0014).
+# Feature specs live in a separate private repository cloned into specs/.
+/specs/
+/.specify/*
+!/.specify/memory/
+!/.specify/memory/constitution.md
+/.claude/
+/CLAUDE.md

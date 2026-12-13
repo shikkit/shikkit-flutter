@@ -1,0 +1,37 @@
+name: shikkit_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+
+# shikkit_generator is intentionally NOT a workspace member: Flutter 3.32.8's
+# flutter_test pins test_api 0.7.4, which caps the analyzer below 8 for the
+# whole workspace, and the generator needs 8.1.1 or newer (blocker 3,
+# decision of 2026-10-29). It resolves standalone; run `dart pub get`
+# inside packages/shikkit_generator, and use the generator:* melos scripts
+# below to analyze/test it.
+workspace:
+  - packages/shikkit_annotations
+  - packages/shikkit_core
+  - packages/shikkit_dio
+  - packages/shikkit_ui
+  - examples/b2c_commerce_starter
+  - reference_backend
+
+dev_dependencies:
+  melos: ^7.0.0
+  # Root-level test runner for tool/test (brand guard, CR-0012). Resolves
+  # with the workspace: reference_backend already depends on test ^1.25.6.
+  test: ^1.25.6
+
+melos:
+  scripts:
+    analyze:
+      run: melos exec -- dart analyze .
+      description: Analyze all workspace packages
+    generator:analyze:
+      run: cd packages/shikkit_generator && dart analyze .
+      description: Analyze shikkit_generator (resolves standalone, outside the pub workspace)
+    generator:test:
+      run: cd packages/shikkit_generator && dart test
+      description: Run shikkit_generator test suite (includes golden tests), standalone

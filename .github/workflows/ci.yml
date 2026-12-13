@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Formatting gate. Pinned to the capture SDK because dart format output can
+  # change between SDK releases even at the same language version. Resolve
+  # every package root first: the formatter picks tall vs short style from each
+  # package's language version in .dart_tool/package_config.json.
+  format:
+    name: dart format (SDK 3.41.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: 3.41.0
+          channel: stable
+          cache: true
+
+      - name: Resolve workspace and standalone packages
+        run: |
+          dart pub get
+          (cd packages/shikkit_generator && dart pub get)
+          (cd examples/gen_floor_fixture && dart pub get)
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+  # Goldens run only on the capture SDK (test/support/flutter_sdk.dart gates
+  # them, failing closed). CI_EXPECT_GOLDENS=1 makes the sweep fail rather
+  # than silently skip, so "pass" always means the goldens actually executed.
+  # Bumping the capture SDK = re-capture goldens + update
+  # goldenCaptureFlutterVersion + this job's flutter-version together: a newer
+  # Flutter engine rasterizes slightly differently (about 0.06% pixel drift),
+  # so goldens run only on the SDK that captured them.
+  ui-goldens:
+    name: UI goldens (capture SDK 3.41.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.0
+          channel: stable
+          cache: true
+
+      - name: Resolve workspace
+        run: dart pub get
+
+      - name: Run goldens (fail if all skipped)
+        working-directory: packages/shikkit_ui
+        env:
+          CI_EXPECT_GOLDENS: '1'
+        run: flutter test test/goldens
+
+  latest-stable:
+    name: Latest stable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Activate Melos
+        run: dart pub global activate melos 7.0.0
+
+      - name: Add pub global bin to PATH
+        run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+
+      - name: Upgrade workspace
+        run: dart pub upgrade
+
+      # CR-0012: no tracked path or text line may carry the old kit brand
+      # outside tool/brand_guard_allowlist.txt (plan entries a to i).
+      - name: Brand guard (old kit names must be gone)
+        run: dart run tool/brand_guard.dart
+
+      - name: Analyze workspace
+        run: melos analyze
+
+      - name: Test shikkit_annotations
+        working-directory: packages/shikkit_annotations
+        run: dart test
+
+      - name: Test shikkit_core
+        working-directory: packages/shikkit_core
+        run: dart test
+
+      - name: Test reference_backend
+        working-directory: reference_backend
+        run: dart test
+
+      - name: Test shikkit_dio
+        working-directory: packages/shikkit_dio
+        run: dart test
+
+      - name: Test shikkit_ui
+        working-directory: packages/shikkit_ui
+        run: flutter test
+
+      - name: Test b2c_commerce_starter
+        working-directory: examples/b2c_commerce_starter
+        run: flutter test
+
+      - name: Resolve generator
+        working-directory: packages/shikkit_generator
+        run: dart pub get
+
+      - name: Analyze generator
+        run: melos run generator:analyze
+
+      - name: Test generator
+        run: melos run generator:test
+
+      # Informational until publish: no package depends on a sibling through
+      # a path any more, but the shikkit_* siblings are not on pub.dev yet
+      # and the public repository does not exist yet, so the resolution
+      # sections and the URL checks cannot pass. Re-check with a real
+      # threshold post-publish.
+      - name: Activate pana
+        run: dart pub global activate pana
+
+      - name: pana shikkit_annotations
+        working-directory: packages/shikkit_annotations
+        run: pana .
+
+      - name: pana shikkit_core
+        working-directory: packages/shikkit_core
+        run: pana .
+
+      - name: pana shikkit_dio
+        working-directory: packages/shikkit_dio
+        run: pana .
+
+      - name: pana shikkit_generator
+        working-directory: packages/shikkit_generator
+        run: pana .
+
+      - name: pana shikkit_ui
+        working-directory: packages/shikkit_ui
+        run: pana .

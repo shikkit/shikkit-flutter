@@ -1,0 +1,29 @@
+name: shikkit_generator
+description: build_runner generator that turns @AgentAction functions into AgentTool definitions.
+version: 1.2.0
+repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_generator
+homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_generator
+issue_tracker: https://github.com/shikkit/shikkit-flutter/issues
+
+# Resolves standalone, OUTSIDE the pub workspace: the analyzer >=8.1.1
+# toolchain cannot co-resolve with Flutter 3.32.8's flutter_test test_api pin
+# (research.md blocker 3, decision 2026-10-29). Run `dart pub get` in this
+# directory; melos generator:analyze / generator:test drive it from the root.
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  shikkit_annotations: ^1.2.0
+  analyzer: ">=8.1.1 <15.0.0"
+  build: ">=4.0.0 <6.0.0"
+  dart_style: ^3.1.2
+  source_gen: ^4.0.1
+
+dev_dependencies:
+  build_test: ^3.5.16
+  # Floor: pub downgrade's pick (3.2.0) launches the JIT frontend_server
+  # snapshot that Flutter 3.32.8 no longer ships; 4.0.0 stays inside
+  # test_core's constraint (same floor as the workspace members').
+  frontend_server_client: ^4.0.0
+  lints: ^6.0.0
+  test: ^1.28.0

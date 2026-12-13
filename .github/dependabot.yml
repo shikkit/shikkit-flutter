@@ -1,0 +1,11 @@
+# Keeps workflow action pins current (Dependabot updates SHA pins and the
+# trailing "# vX" comment). The pub ecosystem is left out until Dependabot's
+# handling of this pub workspace (and the standalone generator) is verified.
+# Note: the PR-Agent `docker://...@sha256` pin in pr_agent.yml is bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

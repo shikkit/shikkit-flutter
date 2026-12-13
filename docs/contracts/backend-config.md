@@ -1,0 +1,79 @@
+<!-- contract: config@1.1.2 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+# Contract: Reference backend configuration and extension points
+
+Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
+
+## Configuration (environment)
+
+| Variable | Required | Default | Meaning |
+|----------|----------|---------|---------|
+| `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
+| `UPSTREAM_BASE_URL` | no | the provider's standard base | OpenAI-compatible upstream. |
+| `MODEL` | yes | | Model used for every request (client `model` is ignored). |
+| `AUTH_MODE` | yes | | `jwks`, `hs256`, or `custom`. `static` allowed only when `ENVIRONMENT != production`. |
+| `JWKS_URL`, `JWT_ISSUER`, `JWT_AUDIENCE` | with `jwks` | | Verification inputs. Issuer and audience are checked. |
+| `JWT_SUBJECT_CLAIMS` | no | `sub` | Comma-separated claim names the user id is read from; the first non-empty text value wins (for example `nameid,unique_name`). Applies to every JWT mode (`jwks` and `hs256`). |
+| `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
+| `LIMIT_TOKENS` | yes | | Tokens per user per window. |
+| `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
+| `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
+| `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
+| `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
+| `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
+| `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
+| `USAGE_STORE` | no | `memory` | `memory` or `file`. |
+| `USAGE_STORE_PATH` | with `file` | | Persistent file location. |
+| `KILL_SWITCH` | no | `off` | `on` refuses every request. |
+| `KILL_SWITCH_FILE` | no | | When this path exists, every request is refused. |
+| `ENVIRONMENT` | no | `production` | `development` enables `static` auth and verbose startup notes. |
+| `BASE_PATH` | no | empty | Path prefix a gateway or reverse proxy keeps, for example `/prefix/v1`. Chat is served at `{BASE_PATH}/chat/completions`. `/healthz` is served at the root and under the prefix. |
+| `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
+| `PORT` | no | `8080` | Listen port. |
+| `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
+
+### Startup validation
+
+The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer; `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`). The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
+
+## Extension interfaces (Dart)
+
+```dart
+final class VerifiedUser { const VerifiedUser(this.id, {this.claims = const {}}); final String id; final Map<String, Object?> claims; }
+
+abstract interface class TokenVerifier {
+  /// Null: not authenticated. Throw: the verifier itself failed.
+  Future<VerifiedUser?> verify(String bearerToken);
+}
+
+sealed class Admission {}
+final class Admitted extends Admission {}
+final class RefusedLimit extends Admission { RefusedLimit(this.resetAt); final DateTime resetAt; }
+final class RefusedConcurrent extends Admission {}
+
+abstract interface class UsageStore {
+  Future<Admission> admit(String userId, DateTime now, {required int limitTokens, required Duration window, required int maxConcurrent});
+  Future<void> record(String userId, int tokens, DateTime now, {required Duration window});
+  Future<void> release(String userId);
+}
+
+abstract interface class KillSwitch { bool isActive(); }
+```
+
+`startServer(BackendConfig, {TokenVerifier? verifier, UsageStore? store, KillSwitch? killSwitch, http.Client? upstream})` is the embedding and test entry point; `bin/server.dart` builds the defaults from the environment.
+
+## Behavior rules
+
+1. **Pipeline order**: size check, kill switch, authenticate, admit, clamp/validate, forward, relay, record. Each step may end the request with the error in `proxy-wire.md`; nothing after `admit` runs without a matching `record` or `release`.
+2. **Key secrecy**: the key lives only in the upstream client. It is never in a response, a log line, an error, or the startup banner. The user's `Authorization` is never forwarded.
+3. **Clamping**: `model` is replaced; `max_tokens = min(requested ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)`; only allow-listed chat-completion fields are forwarded; streaming requests get `stream_options.include_usage = true`.
+4. **Usage**: tokens recorded are `prompt_tokens + completion_tokens` from the upstream response. If an abort or upstream failure leaves no usage, record the estimate (request characters ÷ 4 + relayed characters ÷ 4) when any output was relayed; record zero and `release` when the provider was never reached.
+5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Documented maximum overshoot: `MAX_CONCURRENT_PER_USER × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+6. **Streaming**: relayed frame by frame without buffering the whole reply; client disconnect aborts the upstream request and records usage per rule 4; upstream failure after the first byte writes one SSE error frame and closes without `[DONE]`.
+7. **Logging**: one line per request containing `RequestOutcome` fields only, written to stdout by the executable, with the same request id as the `X-ShikKit-Request-Id` response header.
+8. **Health**: `GET /healthz` is served at the root and under `BASE_PATH`. It returns `200` with no body details and no authentication, and never reveals configuration.
+9. **Non-goals**: user management, billing, dashboards, per-organization limits, multiple providers, content moderation.
+
+## Store contract tests
+
+`reference_backend` exports a reusable test suite (`usageStoreContractTests(factory)`) that any custom `UsageStore` can run: per-user isolation, window rollover, atomic `admit` under concurrent calls, `record`/`release` pairing, `resetAt` equals window end.

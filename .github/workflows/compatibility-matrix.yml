@@ -1,0 +1,106 @@
+name: Compatibility matrix
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  workspace-floor:
+    name: Workspace floor (Flutter 3.32.8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.32.8
+          channel: stable
+          cache: true
+
+      # Unpinned: melos 7.x releases reject Dart 3.8.1 at runtime; pub picks
+      # the newest version this SDK supports (verified locally on 3.32.8).
+      - name: Activate Melos
+        run: dart pub global activate melos
+
+      - name: Add pub global bin to PATH
+        run: echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+
+      - name: Downgrade workspace
+        run: dart pub downgrade
+
+      - name: Assert dio floor resolution
+        working-directory: .
+        run: test "$(grep -o 'dio-[0-9.]*' .dart_tool/package_config.json | head -1)" = "dio-5.5.0"
+
+      - name: Analyze workspace
+        run: melos analyze
+
+      - name: Test shikkit_annotations
+        working-directory: packages/shikkit_annotations
+        run: dart test
+
+      - name: Test shikkit_core
+        working-directory: packages/shikkit_core
+        run: dart test
+
+      - name: Test reference_backend
+        working-directory: reference_backend
+        run: dart test
+
+      - name: Test shikkit_dio
+        working-directory: packages/shikkit_dio
+        run: dart test
+
+      - name: Test shikkit_ui
+        working-directory: packages/shikkit_ui
+        run: flutter test
+
+      - name: Test b2c_commerce_starter
+        working-directory: examples/b2c_commerce_starter
+        run: flutter test
+
+  generator-floor:
+    name: Generator floor (Dart 3.8.1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.32.8
+          channel: stable
+          cache: true
+
+      - name: Resolve, downgrade, and test generator
+        working-directory: packages/shikkit_generator
+        run: |
+          dart pub get
+          dart pub downgrade
+          dart analyze .
+          dart test
+
+  consumer-fixture:
+    name: Consumer fixture codegen (Flutter 3.32.8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.32.8
+          channel: stable
+          cache: true
+
+      - name: Generate and compare fixture output
+        working-directory: examples/gen_floor_fixture
+        run: |
+          dart pub get
+          dart run build_runner build
+
+      - name: Assert generated output is unchanged
+        run: git diff --exit-code examples/gen_floor_fixture

@@ -1,0 +1,21 @@
+name: shikkit_annotations
+description: Annotations (@AgentAction, @Param, Risk, ActionContext) for exposing app functions as AI assistant actions.
+version: 1.2.0
+repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_annotations
+homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_annotations
+issue_tracker: https://github.com/shikkit/shikkit-flutter/issues
+
+environment:
+  sdk: ^3.8.0
+resolution: workspace
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6
+  # Floor: pub downgrade's pick (watcher 1.0.0) can't compile on Dart 3.8.1
+  # (FileSystemEvent is sealed there); 1.1.1 is the first fixed release.
+  watcher: ^1.1.1
+  # Floor: pub downgrade's pick (3.2.0) launches the JIT frontend_server
+  # snapshot that Flutter 3.32.8 no longer ships; 4.0.0 stays inside
+  # test_core's constraint.
+  frontend_server_client: ^4.0.0

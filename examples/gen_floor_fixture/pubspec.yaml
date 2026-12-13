@@ -1,0 +1,28 @@
+name: gen_floor_fixture
+description: Minimal Flutter 3.32 consumer that runs shikkit_generator.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shikkit_annotations:
+    path: ../../packages/shikkit_annotations
+  shikkit_generator:
+    path: ../../packages/shikkit_generator
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  build_runner: ^2.0.0
+
+dependency_overrides:
+  shikkit_annotations:
+    path: ../../packages/shikkit_annotations
+
+flutter:
+  uses-material-design: true

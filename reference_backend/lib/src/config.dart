@@ -1,0 +1,395 @@
+import 'dart:convert';
+
+/// Operator settings for the reference backend, read from the environment.
+final class BackendConfig {
+  BackendConfig._({
+    required this.providerApiKey,
+    required this.upstreamBaseUrl,
+    required this.model,
+    required this.authMode,
+    required this.jwksUrl,
+    required this.jwtIssuer,
+    required this.jwtAudience,
+    required this.jwtHs256Secret,
+    required this.jwtSubjectClaims,
+    required this.allowlist,
+    required this.maxRequestBytes,
+    required this.maxOutputTokens,
+    required this.maxInputTokens,
+    required this.limitTokens,
+    required this.window,
+    required this.maxConcurrentPerUser,
+    required this.upstreamTimeout,
+    required this.idleTimeout,
+    required this.usageStore,
+    required this.usageStorePath,
+    required this.environment,
+    required this.port,
+    required this.basePath,
+    required Set<String> corsAllowedOrigins,
+    required List<String> validationErrors,
+  }) : _validationErrors = List.unmodifiable(validationErrors),
+       corsAllowedOrigins = Set.unmodifiable(corsAllowedOrigins);
+
+  /// Reads [env] without throwing. Call [validate] for startup failures.
+  factory BackendConfig.fromEnvironment(Map<String, String> env) {
+    final errors = <String>[];
+
+    final providerApiKey = env['PROVIDER_API_KEY'] ?? '';
+    if (providerApiKey.isEmpty) {
+      errors.add('PROVIDER_API_KEY is required.');
+    }
+
+    final model = env['MODEL'] ?? '';
+    if (model.isEmpty) {
+      errors.add('MODEL is required.');
+    }
+
+    final authMode = env['AUTH_MODE'] ?? '';
+    if (authMode.isEmpty) {
+      errors.add('AUTH_MODE is required.');
+    } else {
+      switch (authMode) {
+        case 'jwks':
+          _require(env, 'JWKS_URL', errors);
+          _require(env, 'JWT_ISSUER', errors);
+          _require(env, 'JWT_AUDIENCE', errors);
+        case 'hs256':
+          _require(env, 'JWT_HS256_SECRET', errors);
+          // CR-0015: the fixed jose refuses short secrets at verification
+          // time; refuse at start-up instead, without echoing the value.
+          final secret = env['JWT_HS256_SECRET'];
+          if (secret != null &&
+              secret.isNotEmpty &&
+              utf8.encode(secret).length < 32) {
+            errors.add('JWT_HS256_SECRET must be at least 32 bytes.');
+          }
+        case 'custom':
+          break;
+        case 'static':
+          final environment = _environmentOf(env);
+          if (environment == 'production') {
+            errors.add(
+              'AUTH_MODE static is not allowed when ENVIRONMENT is production.',
+            );
+          }
+        default:
+          errors.add('AUTH_MODE is invalid.');
+      }
+    }
+
+    final environment = _environmentOf(env);
+    final usageStore = env['USAGE_STORE'] ?? 'memory';
+    String? usageStorePath;
+    if (usageStore == 'file') {
+      final path = env['USAGE_STORE_PATH'] ?? '';
+      if (path.isEmpty) {
+        errors.add('USAGE_STORE_PATH is required.');
+      } else {
+        usageStorePath = path;
+      }
+    } else if (usageStore != 'memory') {
+      errors.add('USAGE_STORE is invalid.');
+    }
+
+    final upstreamRaw = env['UPSTREAM_BASE_URL'];
+    var upstreamBaseUrl = Uri.parse('https://api.openai.com/v1');
+    if (upstreamRaw != null && upstreamRaw.isNotEmpty) {
+      final parsed = Uri.tryParse(upstreamRaw);
+      if (parsed == null || !parsed.hasScheme) {
+        errors.add('UPSTREAM_BASE_URL is invalid.');
+      } else {
+        upstreamBaseUrl = parsed;
+      }
+    }
+
+    return BackendConfig._(
+      providerApiKey: providerApiKey,
+      upstreamBaseUrl: upstreamBaseUrl,
+      model: model,
+      authMode: authMode,
+      jwksUrl: _optional(env, 'JWKS_URL'),
+      jwtIssuer: _optional(env, 'JWT_ISSUER'),
+      jwtAudience: _optional(env, 'JWT_AUDIENCE'),
+      jwtHs256Secret: _optional(env, 'JWT_HS256_SECRET'),
+      jwtSubjectClaims: _subjectClaims(env),
+      allowlist: _allowlist(env),
+      maxRequestBytes: _positive(env, 'MAX_REQUEST_BYTES', 262144, errors),
+      maxOutputTokens: _positive(env, 'MAX_OUTPUT_TOKENS', 1024, errors),
+      maxInputTokens: _positive(env, 'MAX_INPUT_TOKENS', 16000, errors),
+      limitTokens: _requiredPositive(env, 'LIMIT_TOKENS', errors),
+      window: Duration(hours: _positive(env, 'LIMIT_WINDOW_HOURS', 24, errors)),
+      maxConcurrentPerUser: _positive(
+        env,
+        'MAX_CONCURRENT_PER_USER',
+        2,
+        errors,
+      ),
+      upstreamTimeout: Duration(
+        seconds: _positive(env, 'UPSTREAM_TIMEOUT_SECONDS', 45, errors),
+      ),
+      idleTimeout: Duration(
+        seconds: _positive(env, 'STREAM_IDLE_TIMEOUT_SECONDS', 30, errors),
+      ),
+      usageStore: usageStore,
+      usageStorePath: usageStorePath,
+      environment: environment,
+      port: _positive(env, 'PORT', 8080, errors),
+      basePath: _basePath(env, errors),
+      corsAllowedOrigins: _corsAllowedOrigins(env, errors),
+      validationErrors: errors,
+    );
+  }
+
+  /// Provider key. Held by the upstream client only; never logged.
+  final String providerApiKey;
+
+  /// OpenAI-compatible origin, including any path prefix.
+  final Uri upstreamBaseUrl;
+
+  /// Model sent upstream. The client's `model` is ignored.
+  final String model;
+
+  /// `jwks`, `hs256`, `custom`, or `static`.
+  final String authMode;
+
+  /// JWKS document URL when [authMode] is `jwks`.
+  final String? jwksUrl;
+
+  /// Expected `iss` claim, when configured.
+  final String? jwtIssuer;
+
+  /// Expected `aud` claim, when configured.
+  final String? jwtAudience;
+
+  /// HS256 shared secret when [authMode] is `hs256`.
+  final String? jwtHs256Secret;
+
+  /// Claims the user id is read from (first non-empty match), from
+  /// `JWT_SUBJECT_CLAIMS` (comma-separated). Null means the default `sub`.
+  final List<String>? jwtSubjectClaims;
+
+  /// Pilot buyer ids from `ALLOWLIST` (comma-separated). Empty means every
+  /// verified buyer is admitted.
+  final Set<String> allowlist;
+
+  /// Body size cap, in bytes.
+  final int maxRequestBytes;
+
+  /// Ceiling for `max_tokens`.
+  final int maxOutputTokens;
+
+  /// Estimated input ceiling (characters ÷ 4).
+  final int maxInputTokens;
+
+  /// Tokens per user per window.
+  final int limitTokens;
+
+  /// UTC-aligned usage window.
+  final Duration window;
+
+  /// In-flight requests allowed per user.
+  final int maxConcurrentPerUser;
+
+  /// Budget for one upstream call.
+  final Duration upstreamTimeout;
+
+  /// Gap allowed between upstream stream frames.
+  final Duration idleTimeout;
+
+  /// `memory` or `file`.
+  final String usageStore;
+
+  /// Persistent file location when [usageStore] is `file`.
+  final String? usageStorePath;
+
+  /// `production` or `development`.
+  final String environment;
+
+  /// Listen port.
+  final int port;
+
+  /// Normalized path prefix from `BASE_PATH`, for example `/prefix/v1`.
+  ///
+  /// Empty when no prefix is configured: paths are served at the root.
+  final String basePath;
+
+  /// Normalized allowed browser origins from `CORS_ALLOWED_ORIGINS`, each
+  /// `scheme://host[:port]`. Empty when no browser origin is allowed.
+  final Set<String> corsAllowedOrigins;
+
+  final List<String> _validationErrors;
+
+  /// Startup problems. Each message names the setting and no secret value.
+  ///
+  /// Empty when the process may start.
+  List<String> validate() => List<String>.from(_validationErrors);
+
+  /// Operator-facing startup text. Never includes [providerApiKey] or other
+  /// secrets. Memory stores state that limits reset on restart and are per
+  /// instance.
+  String startupBanner() {
+    final lines = <String>[
+      'Reference backend on port $port.',
+      'Auth mode $authMode, model $model, usage store $usageStore.',
+    ];
+    if (usageStore == 'memory') {
+      lines.add(
+        'Memory usage store: limits reset on restart and are per instance.',
+      );
+    }
+    if (environment == 'development') {
+      lines.add('Development environment.');
+    }
+    if (basePath.isNotEmpty) {
+      lines.add('Base path $basePath.');
+    }
+    if (corsAllowedOrigins.isNotEmpty) {
+      lines.add('Allowed origins: ${corsAllowedOrigins.length}.');
+    }
+    return lines.join('\n');
+  }
+}
+
+final RegExp _basePathSegment = RegExp(r'^[A-Za-z0-9._~-]+$');
+
+String _basePath(Map<String, String> env, List<String> errors) {
+  final raw = env['BASE_PATH']?.trim() ?? '';
+  if (raw.isEmpty || raw == '/') return '';
+  var value = raw.startsWith('/') ? raw : '/$raw';
+  while (value.endsWith('/')) {
+    value = value.substring(0, value.length - 1);
+  }
+  if (value.isEmpty) return '';
+  final segments = value.substring(1).split('/');
+  final valid = segments.every(
+    (segment) =>
+        segment != '.' && segment != '..' && _basePathSegment.hasMatch(segment),
+  );
+  if (!valid) {
+    errors.add('BASE_PATH must be a plain path such as /prefix/v1.');
+    return '';
+  }
+  return value;
+}
+
+Set<String> _corsAllowedOrigins(Map<String, String> env, List<String> errors) {
+  final raw = env['CORS_ALLOWED_ORIGINS'];
+  if (raw == null || raw.trim().isEmpty) return const {};
+  final origins = <String>{};
+  for (final entry in raw.split(',')) {
+    final trimmed = entry.trim();
+    if (trimmed.isEmpty) continue;
+    final origin = _normalizeOrigin(trimmed);
+    if (origin == null) {
+      var echo = trimmed;
+      if (echo.length > 100) echo = echo.substring(0, 100);
+      errors.add(
+        'CORS_ALLOWED_ORIGINS has an invalid entry: '
+        'use http(s)://host[:port], no wildcard. Entry: $echo',
+      );
+      continue;
+    }
+    origins.add(origin);
+  }
+  return origins;
+}
+
+/// Normalizes one origin entry to `scheme://host[:port]`, or null when the
+/// entry grants nothing (a `*` in the host or a bare `*`, no scheme or host,
+/// a path, query, fragment or userinfo). An IPv6 host is written in square
+/// brackets, the form a browser sends.
+String? _normalizeOrigin(String entry) {
+  final uri = Uri.tryParse(entry);
+  if (uri == null) return null;
+  final scheme = uri.scheme;
+  if (scheme != 'http' && scheme != 'https') return null;
+  final host = uri.host;
+  if (host.isEmpty) return null;
+  // CR-0006: a wildcard host parses and normalizes, then matches no origin
+  // a browser can send. Refuse it at startup instead of starting silently.
+  if (host.contains('*')) return null;
+  final path = uri.path;
+  if (path.isNotEmpty && path != '/') return null;
+  if (uri.hasQuery || uri.hasFragment) return null;
+  if (uri.userInfo.isNotEmpty) return null;
+  final defaultPort = scheme == 'https' ? 443 : 80;
+  final port = uri.hasPort && uri.port != defaultPort ? ':${uri.port}' : '';
+  // `Uri.host` returns an IPv6 address without its brackets.
+  final authority = host.contains(':') ? '[$host]' : host;
+  return '$scheme://$authority$port';
+}
+
+String _environmentOf(Map<String, String> env) {
+  final value = env['ENVIRONMENT'];
+  if (value == null || value.isEmpty) return 'production';
+  return value;
+}
+
+String? _optional(Map<String, String> env, String name) {
+  final value = env[name];
+  if (value == null || value.isEmpty) return null;
+  return value;
+}
+
+List<String>? _subjectClaims(Map<String, String> env) {
+  final raw = env['JWT_SUBJECT_CLAIMS'];
+  if (raw == null || raw.trim().isEmpty) return null;
+  final names = raw
+      .split(',')
+      .map((entry) => entry.trim())
+      .where((entry) => entry.isNotEmpty)
+      .toList();
+  return names.isEmpty ? null : List.unmodifiable(names);
+}
+
+Set<String> _allowlist(Map<String, String> env) {
+  final raw = env['ALLOWLIST'];
+  if (raw == null || raw.trim().isEmpty) return const {};
+  return Set.unmodifiable(
+    raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty),
+  );
+}
+
+void _require(Map<String, String> env, String name, List<String> errors) {
+  final value = env[name];
+  if (value == null || value.isEmpty) {
+    errors.add('$name is required.');
+  }
+}
+
+int _requiredPositive(
+  Map<String, String> env,
+  String name,
+  List<String> errors,
+) {
+  if (!env.containsKey(name)) {
+    errors.add('$name is required.');
+    return 1;
+  }
+  return _parsePositive(env[name]!, name, errors, fallback: 1);
+}
+
+int _positive(
+  Map<String, String> env,
+  String name,
+  int fallback,
+  List<String> errors,
+) {
+  if (!env.containsKey(name)) return fallback;
+  return _parsePositive(env[name]!, name, errors, fallback: fallback);
+}
+
+int _parsePositive(
+  String raw,
+  String name,
+  List<String> errors, {
+  required int fallback,
+}) {
+  final parsed = int.tryParse(raw);
+  if (parsed == null || parsed <= 0) {
+    errors.add('$name must be a positive integer.');
+    return fallback;
+  }
+  return parsed;
+}

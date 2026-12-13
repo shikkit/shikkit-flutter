@@ -1,0 +1,140 @@
+/* ==========================================================================
+   ShikKit UI — tokens (a): CSS custom properties
+   Every --ak-* colour is an alias of a host --md-* ColorScheme role.
+   Nothing in this file is a brand colour. Scheme values arrive from
+   shikkit-schemes.css / shikkit-scheme-mono.css (Flutter ColorScheme).
+   Table (b) — the Flutter mapping — is in the design-system page.
+   ========================================================================== */
+
+.ak {
+  /* ---- AgentChatTheme: colour (existing fields) ---------------------- */
+  --ak-user-bubble:       var(--md-primary);                 /* userBubbleColor */
+  --ak-user-text:         var(--md-on-primary);              /* userTextColor */
+  --ak-assistant-bubble:  var(--md-surface-container-high);  /* assistantBubbleColor */
+  --ak-assistant-text:    var(--md-on-surface);              /* assistantTextColor */
+  --ak-card:              var(--md-surface-container-low);   /* cardColor */
+  --ak-accept:            var(--md-primary);                 /* acceptColor */
+  --ak-on-accept:         var(--md-on-primary);
+  --ak-reject:            var(--md-on-surface);              /* rejectColor (fg + outline) */
+  --ak-reject-outline:    var(--md-outline);
+  --ak-thinking:          var(--md-primary);                 /* thinkingColor */
+  --ak-error:             var(--md-error);                   /* errorColor */
+  --ak-budget:            var(--md-tertiary);                /* budgetColor */
+
+  /* ---- additions: colour -------------------------------------------- */
+  --ak-bg:                var(--md-surface);
+  --ak-fg:                var(--md-on-surface);
+  --ak-fg-muted:          var(--md-on-surface-variant);      /* captionStyle / notices */
+  --ak-hairline:          var(--md-outline-variant);
+  --ak-field:             var(--md-surface-container-high);  /* composer fill */
+  --ak-avatar-bg:         var(--md-surface-container-highest);
+  --ak-avatar-fg:         var(--md-primary);
+  --ak-code-bg:           var(--md-surface-container);
+  --ak-jump-bg:           var(--md-surface-container-highest);
+  --ak-jump-fg:           var(--md-on-surface);
+
+  /* presence row foreground: label + typing dots on the routine full-tone
+     rows (thinking, responding, running action, held action-finished). Not
+     a --ak-status-*-fg strip role — the awaiting-confirmation row renders
+     on a light tint and keeps the label colour. */
+  --ak-presence-fg:       var(--md-on-surface);              /* statusForegroundColor */
+
+  --ak-status-error-bg:   var(--md-error-container);
+  --ak-status-error-fg:   var(--md-on-error-container);
+  --ak-status-budget-bg:  var(--md-tertiary-container);
+  --ak-status-budget-fg:  var(--md-on-tertiary-container);
+  --ak-status-auth-bg:    var(--md-secondary-container);
+  --ak-status-auth-fg:    var(--md-on-secondary-container);
+  --ak-status-info-bg:    var(--md-surface-container-highest);
+  --ak-status-info-fg:    var(--md-on-surface);
+
+  /* action-tile tones: picked by iconCodePoint % 3, so a chain varies
+     without any new API. Mono scheme collapses them — still fine. */
+  --ak-tone-a-bg: var(--md-primary-container);   --ak-tone-a-fg: var(--md-on-primary-container);
+  --ak-tone-b-bg: var(--md-secondary-container); --ak-tone-b-fg: var(--md-on-secondary-container);
+  --ak-tone-c-bg: var(--md-tertiary-container);  --ak-tone-c-fg: var(--md-on-tertiary-container);
+
+  /* M3 state layers */
+  --ak-hover:   .10;
+  --ak-focus:   .12;
+  --ak-press:   .14;
+  --ak-disabled-fg: .38;
+  --ak-disabled-bg: .12;
+
+  /* ---- type (TextTheme mapping; sizes in sp) -------------------------- */
+  --ak-font: Roboto, 'Noto Sans Arabic', system-ui, sans-serif;     /* inherited from host in Flutter */
+  --ak-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --ak-message-size: 16px;  --ak-message-line: 24px;  --ak-message-track: .5px;   /* messageStyle  = bodyLarge   */
+  --ak-body-size:    14px;  --ak-body-line:    20px;  --ak-body-track:    .25px;  /* (new) bodyStyle = bodyMedium */
+  --ak-label-size:   14px;  --ak-label-line:   20px;  --ak-label-track:   .1px;   /* labelStyle    = labelLarge  */
+  --ak-caption-size: 12px;  --ak-caption-line: 16px;  --ak-caption-track: .4px;   /* captionStyle  = bodySmall   */
+  --ak-title-size:   18px;  --ak-title-line:   24px;                              /* (new) titleStyle = titleMedium+ */
+  --ak-hero-size:    24px;  --ak-hero-line:    32px;                              /* (new) emptyTitleStyle = headlineSmall */
+  --ak-code-size:    13px;  --ak-code-line:    20px;                              /* (new) codeStyle */
+
+  /* ---- shape: radius per surface (dp) -------------------------------- */
+  --ak-r-bubble:   20px;    /* bubbleShape */
+  --ak-r-tail:      6px;    /* spine / tail corner, aligned side */
+  --ak-r-card:     16px;    /* cardShape */
+  --ak-r-confirm:  20px;    /* (new) confirmationShape */
+  --ak-r-chip:    999px;    /* chipShape (stadium) */
+  --ak-r-field:    28px;    /* composerDecoration */
+  --ak-r-strip:    16px;    /* (new) statusShape */
+  --ak-r-tile:     10px;    /* (new) actionTileShape */
+  --ak-r-inner:    12px;    /* nested blocks: args, detail */
+
+  /* ---- spacing (4dp grid) -------------------------------------------- */
+  --ak-sp-1: 4px;  --ak-sp-2: 8px;  --ak-sp-3: 12px;  --ak-sp-4: 16px;
+  --ak-sp-5: 20px; --ak-sp-6: 24px; --ak-sp-8: 32px;
+  --ak-gap:        12px;   /* gap: between groups */
+  --ak-gap-tight:   2px;   /* (new) inside a time-group */
+  --ak-pad-transcript: 16px;                /* padding (phone). 24 at >= 600dp */
+  --ak-pad-bubble:     10px 16px;           /* (new) bubblePadding */
+  --ak-pad-card:       12px 16px;           /* (new) cardPadding */
+  --ak-pad-composer:    8px 12px 12px;      /* (new) composerPadding */
+  --ak-content-max:   720px;                /* (new) maxContentWidth */
+  --ak-bubble-max:    560px;                /* (new) bubbleMaxWidth (min with 85% of lane) */
+  --ak-target:         48px;                /* minimum interactive size */
+
+  /* ---- elevation (shadow stack; dark mode leans on tonal fill) ------- */
+  --ak-shadow-0: none;
+  --ak-shadow-1: 0 1px 2px color-mix(in srgb, var(--md-shadow) 22%, transparent),
+                 0 1px 3px 1px color-mix(in srgb, var(--md-shadow) 12%, transparent);
+  --ak-shadow-2: 0 1px 2px color-mix(in srgb, var(--md-shadow) 24%, transparent),
+                 0 2px 6px 2px color-mix(in srgb, var(--md-shadow) 14%, transparent);
+
+  /* ---- motion --------------------------------------------------------- */
+  --ak-d-micro:    100ms;   /* state layers, press */
+  --ak-d-fast:     150ms;   /* send/stop crossfade, chip press, exit */
+  --ak-d-base:     200ms;   /* row entry, strip in */
+  --ak-d-emphasis: 300ms;   /* confirmation resolve, empty-state in */
+  --ak-d-typing:  1200ms;   /* dots loop */
+  --ak-d-caret:   1000ms;   /* caret blend loop */
+  --ak-d-shimmer: 1600ms;   /* running-label shimmer */
+  --ak-d-spin:     900ms;   /* action ring */
+  --ak-ease-standard:    cubic-bezier(.2, 0, 0, 1);          /* Easing.standard */
+  --ak-ease-decel:       cubic-bezier(.05, .7, .1, 1);       /* Easing.emphasizedDecelerate (enter) */
+  --ak-ease-accel:       cubic-bezier(.3, 0, .8, .15);       /* Easing.emphasizedAccelerate (exit) */
+  --ak-ease-linear:      linear;
+  --ak-enter-dy:         10px;                               /* slide distance on row entry */
+
+  /* ---- base --------------------------------------------------------- */
+  font-family: var(--ak-font);
+  color: var(--ak-fg);
+  background: var(--ak-bg);
+  color-scheme: light;
+  accent-color: var(--md-primary);
+}
+.ak[data-mode="dark"] { color-scheme: dark; --ak-shadow-1: 0 1px 2px rgba(0,0,0,.5), 0 1px 3px 1px rgba(0,0,0,.28); --ak-shadow-2: 0 2px 4px rgba(0,0,0,.55), 0 4px 10px 3px rgba(0,0,0,.3); }
+
+/* wide layouts: transcript padding grows */
+.ak .ak-wide { --ak-pad-transcript: 24px; }
+
+/* Reduced motion = MediaQuery.disableAnimations. Durations collapse to 0;
+   loops are replaced by static fallbacks in shikkit-components.css. */
+.ak[data-motion="reduced"] {
+  --ak-d-micro: 0ms; --ak-d-fast: 0ms; --ak-d-base: 0ms; --ak-d-emphasis: 0ms; --ak-enter-dy: 0px;
+}
+
+/* Locale stress: Arabic text uses Noto Sans Arabic via the font stack */
+.ak[dir="rtl"] { font-family: 'Noto Sans Arabic', Roboto, system-ui, sans-serif; --ak-message-track: 0; --ak-body-track: 0; --ak-label-track: 0; --ak-caption-track: 0; }

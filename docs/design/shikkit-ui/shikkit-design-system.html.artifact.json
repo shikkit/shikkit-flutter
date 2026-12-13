@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "shikkit-design-system.html",
+  "entry": "shikkit-design-system.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-24T00:28:19.910Z",
+  "updatedAt": "2026-10-24T00:28:19.910Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

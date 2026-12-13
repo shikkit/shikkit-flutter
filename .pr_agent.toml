@@ -1,0 +1,74 @@
+# PR-Agent repository settings (read from the default branch).
+# Keys verified against PR-Agent v0.49.0 pr_agent/settings/configuration.toml.
+# The model, its token/timeout limits, the API endpoint, and auto-run triggers
+# live in .github/workflows/pr_agent.yml (workflow env overrides this file).
+
+[config]
+repo_context_files = [".github/REVIEW_GUIDE.md", ".specify/memory/constitution.md"]
+repo_context_max_lines = 500
+persistent_inline_comments = true   # do not re-post the same inline comment on later runs
+extract_issue_from_branch = false   # Spec Kit branch prefixes (013-...) are not issue numbers
+
+[ignore]
+glob = [
+  "specs/**",
+  ".specify/extensions/**",
+  ".specify/scripts/**",
+  ".specify/templates/**",
+  ".specify/workflows/**",
+  ".specify/integrations/**",
+  "**/*.g.dart",
+  "**/*.freezed.dart",
+  "**/*.mocks.dart",
+  "**/*.shikkit.dart",
+  "**/test/goldens/**",
+  "**/*.png",
+  "**/*.woff2",
+  "**/pubspec.lock",
+  "**/build/**",
+  "**/.dart_tool/**",
+  "**/*.iml",
+  ".idea/**",
+]
+
+[pr_reviewer]
+require_score_review = false
+require_estimate_effort_to_review = false
+require_ticket_analysis_review = false
+require_tests_review = true
+require_security_review = true
+require_merge_recommendation = true
+enable_review_labels_effort = false
+enable_review_labels_security = true
+inline_key_issues = true
+num_max_findings = 5
+enable_large_pr_chunking = true
+max_number_of_calls = 3
+publish_output_no_suggestions = false
+enable_intro_text = false
+final_update_message = false
+extra_instructions = """\
+Severity: begin every issue_header with exactly one tag:
+- [Critical]: security hole, secret exposure, data loss, crash on a common path, or any bypass of constitution Principle III.
+- [Major]: wrong behavior on a realistic input, leaked resource, or a breaking public-API change without a version bump.
+- [Minor]: an edge-case defect with limited impact.
+Report only defects introduced or worsened by this diff, each with a concrete trigger. If unsure, omit it.
+Never report style, naming, formatting, doc wording, praise, or anything dart analyze or dart format already enforces.
+An empty list is the expected result for a clean PR. Apply .github/REVIEW_GUIDE.md and the constitution.
+"""
+
+[pr_description]
+publish_description_as_comment = true
+generate_ai_title = false
+
+[pr_code_suggestions]
+focus_only_on_problems = true
+suggestions_score_threshold = 7
+score_on_reflection_failure = 6
+max_suggestions_per_file = 2
+dual_publishing_score_threshold = 9
+publish_output_no_suggestions = false
+extra_instructions = """\
+Suggest only fixes for correctness, safety, or security defects in new code.
+Do not suggest broad try/catch, defensive null checks the type system already rules out, logging, renames, or doc edits.
+"""

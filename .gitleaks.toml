@@ -1,0 +1,41 @@
+# Gitleaks configuration (CR-0013).
+#
+# One narrow allowance: the made-up test values that the T003 full-history
+# secret scan flagged in the eleven files below are dropped, and nothing else.
+# A finding is dropped only when all three hold: the rule is
+# generic-api-key, the path is one of the anchored path expressions, and the
+# captured value equals one of the anchored value expressions. A different
+# value in one of those files is still reported. There is no wildcard.
+#
+# The path expressions use `[a-z_]+` for the package folder because the kit
+# files moved between an earlier folder name and the current one.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up test values captured in the T003 files (kit tests, reference backend tests, one historical spec note)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '^packages/[a-z_]+/test/redaction_test\.dart$',
+  '^packages/[a-z_]+/test/history_policy_loop_test\.dart$',
+  '^packages/[a-z_]+/test/proxy_conversation_test\.dart$',
+  '^reference_backend/test/process_logging_test\.dart$',
+  '^reference_backend/test/header_key_test\.dart$',
+  '^reference_backend/test/config_test\.dart$',
+  '^reference_backend/test/e2e_proxy_test\.dart$',
+  '^reference_backend/test/secrecy_test\.dart$',
+  '^reference_backend/test/support/jwt_fixtures\.dart$',
+  '^reference_backend/test/wire_errors_test\.dart$',
+  '^specs/005-backend-proxy-mode/tasks\.md$',
+]
+regexes = [
+  '^DETAIL-OMEGA-7741$',
+  '^sk-sentinel-direct-9f3e2c$',
+  '^secret-api-key-67890-abc$',
+  '^0123456789abcdef0123456789abcdef$',
+  '^sk-e2e-SECRET-5678$',
+  '^attacker-secret-0123456789abcdef0$',
+  '^sk-test-SECRET-1234$',
+]

@@ -1,0 +1,162 @@
+/* Sample host strings for the gallery. In Flutter these come from the host's
+   AppLocalizations — the kit owns no copy except the few chrome labels marked (kit). */
+(function () {
+  const D = {
+    en: {
+      // empty state
+      emptyTitle: 'How can I help today?',
+      emptyBody: 'Ask a question or hand off a task. I’ll ask before I change anything.',
+      st1: 'Summarize my week', st2: 'Find a time to meet Sam', st3: 'Book the cheapest train to Lyon', st4: 'Draft a reply to the last email',
+      // composer / chips
+      placeholder: 'Message', send: 'Send', stop: 'Stop',
+      kbdSend: 'Send', kbdNewline: 'New line',
+      lockedBudget: 'Usage limit reached', lockedAuth: 'Sign in to chat',
+      qr1: 'Book it', qr2: 'Show other times', qr3: 'Cheaper options', qr4: 'Add to calendar',
+      // jump
+      jump: 'Jump to latest', jumpNew: '{n} new',
+      // transcript
+      today: 'Today', t1: '9:41 AM', t2: '9:42 AM',
+      u1: 'Find me a train to Lyon on Friday afternoon.',
+      a1: 'I checked your calendar and compared three options. The 14:12 direct service fits best: it arrives before your 17:30 meeting and costs less than the 13:05.',
+      a2: 'Want me to book it? I’ll ask you to confirm before anything is charged.',
+      a3: 'Just say the word.',
+      u2: 'Yes, go ahead.',
+      streamTxt: 'Booking the 14:12 now. Your seat is 14C, window, and the ticket will land in your wallet as soon as the payment clears.',
+      one: 'H',
+      helloTxt: 'Hi — I’m ready when you are. Where would you like to go?',
+      pgRejected: 'Okay — I won’t do that. Nothing was changed.', pgDone: 'Done. Your ticket is in your wallet.',
+      long1: 'Here’s the full picture so you can decide without opening anything else. Three direct trains leave Paris Gare de Lyon on Friday afternoon, and they differ less than the prices suggest: the 13:05 is the cheapest but arrives at 15:14, which leaves you two hours of slack before your 17:30 meeting; the 14:12 arrives at 16:21 and is the one I’d pick; the 15:20 is the most flexible fare but would put you at the venue with barely any margin.',
+      long2: 'Two things are worth knowing before you book. Flexible fares can be changed up to the departure time without a fee, while the standard fares are refundable only until the day before. And because the venue is a ten-minute walk from Part-Dieu, any delay of more than fifteen minutes on the 14:12 would start to matter.',
+      long3: 'If you tell me which matters more — price or margin — I can narrow this to a single recommendation and prepare the booking for your approval. Nothing is purchased until you confirm.',
+      // markers + notices
+      mStopped: 'You stopped this reply', mIncomplete: 'Reply incomplete — connection lost', mTruncated: 'Reply shortened — length limit reached',
+      nStep: 'Step limit reached. The assistant paused after 8 steps.', nStopped: 'Reply stopped',
+      // actions
+      aCal: 'Check calendar', aSearch: 'Search trains', aFares: 'Compare fares', aHold: 'Hold seat 14C', aMail: 'Send itinerary to Sam',
+      aCalCap: 'Friday is free after 12:00', aFaresDetail: '13:05  €39.00\n14:12  €48.20\n15:20  €61.50',
+      aFailCap: 'The rail service didn’t respond', aDeclCap: 'You declined this action',
+      sRunning: 'Running…', sDone: 'Done', sFailed: 'Failed', sDeclined: 'Declined',
+      chainTitle: '{n} actions', chainSum: '{a} done · {b} failed · {c} declined', chainLive: '{n} actions · running',
+      // confirmation
+      cfPending: 'Needs your approval', cfApproved: 'Approved', cfRejected: 'Rejected', cfNot: 'Not approved', cfFailed: 'Failed',
+      tRead: 'Reads data', tChange: 'Makes changes', tCritical: 'Spends money',
+      ctaAccept: 'Approve', ctaReject: 'Reject',
+      lWhat: 'What will happen', lDetails: 'Details', lFrom: 'Values proposed by the assistant', more: 'Show full values', less: 'Show less',
+      rTitle: 'Read your calendar', rCons: 'The assistant will read events for 12–18 May.', rWhat: 'Nothing is changed or shared. Event titles stay on this device.',
+      cTitle: 'Create calendar event', cCons: 'A new event will appear on your calendar and invite Sam.', cWhat: 'An event called “Lyon meeting prep” is created for Friday and an invitation is emailed to Sam.',
+      xTitle: 'Pay for train ticket', xCons: '€48.20 will be charged to Visa •• 4821.', xWhat: 'A ticket for Paris → Lyon on Friday 15 May is booked and paid. Refunds follow the fare rules.',
+      kRoute: 'Route', kDep: 'Departure', kFare: 'Fare', kPay: 'Payment', kNote: 'Note',
+      vRoute: 'Paris → Lyon', vDep: 'Fri 15 May, 14:12', vFare: '€48.20', vPay: 'Visa •• 4821',
+      vNote: 'Window seat if possible. Please also add the flexible-return option and send the receipt to my work address in case the expense report is due before the trip, as discussed earlier this week.',
+      kTitle: 'Title', kWhen: 'When', kGuest: 'Guest', vTitle: 'Lyon meeting prep', vWhen: 'Fri 15 May, 10:00', vGuest: 'Sam Okafor',
+      kRange: 'Range', kScope: 'Scope', vRange: '12–18 May', vScope: 'Titles and times only',
+      // status
+      pThinking: 'Thinking…', pResponding: 'Responding…', pRunning: 'Running an action…', pAwaiting: 'Waiting for your approval', pIdle: 'Ready',
+      msgError: 'Couldn’t reach the assistant. Check your connection and try again.', retry: 'Retry',
+      msgBudget: 'You’ve reached your usage limit for now.', msgAuth: 'You’re signed out. Sign in to keep chatting.', signIn: 'Sign in',
+      // host custom card
+      hcTitle: 'Trip summary', hcMedia: 'Host media slot', hcOut: 'Outbound', hcOutV: '14:12 → 16:21', hcBack: 'Return', hcBackV: 'Sun 17 May, 18:40', hcSeat: 'Seat', hcSeatV: 'Car 4 · 14C', hcBag: 'Baggage', hcBagV: '1 cabin bag', hcTotal: 'Total', hcTotalV: '€48.20'
+    },
+    ar: {
+      emptyTitle: 'كيف يمكنني مساعدتك اليوم؟',
+      emptyBody: 'اسأل سؤالًا أو كلّفني بمهمة. سأطلب موافقتك قبل إجراء أي تغيير.',
+      st1: 'لخّص أسبوعي', st2: 'ابحث عن وقت للقاء سامي', st3: 'احجز أرخص قطار إلى ليون', st4: 'اكتب ردًا على آخر رسالة',
+      placeholder: 'اكتب رسالة', send: 'إرسال', stop: 'إيقاف',
+      kbdSend: 'إرسال', kbdNewline: 'سطر جديد',
+      lockedBudget: 'تم بلوغ حد الاستخدام', lockedAuth: 'سجّل الدخول للمحادثة',
+      qr1: 'احجزها', qr2: 'أظهر أوقاتًا أخرى', qr3: 'خيارات أرخص', qr4: 'أضف إلى التقويم',
+      jump: 'الانتقال إلى الأحدث', jumpNew: '{n} جديدة',
+      today: 'اليوم', t1: '9:41 ص', t2: '9:42 ص',
+      u1: 'ابحث لي عن قطار إلى ليون بعد ظهر الجمعة.',
+      a1: 'راجعتُ تقويمك وقارنتُ ثلاثة خيارات. أنسبها الرحلة المباشرة 14:12: تصل قبل اجتماعك في 17:30 وتكلّف أقل من رحلة 13:05.',
+      a2: 'هل تريد أن أحجزها؟ سأطلب تأكيدك قبل خصم أي مبلغ.',
+      a3: 'قل لي فقط.',
+      u2: 'نعم، تفضّل.',
+      streamTxt: 'جارٍ حجز رحلة 14:12 الآن. مقعدك 14C بجانب النافذة، وستصلك التذكرة فور إتمام الدفع.',
+      one: 'م',
+      helloTxt: 'مرحبًا! أنا جاهز متى شئت. إلى أين تود الذهاب؟',
+      pgRejected: 'حسنًا — لن أفعل ذلك. لم يتغيّر شيء.', pgDone: 'تم. التذكرة الآن في محفظتك.',
+      long1: 'إليك الصورة كاملة لتقرّر دون الحاجة إلى فتح أي شيء آخر. تغادر ثلاثة قطارات مباشرة من محطة باريس غار دو ليون بعد ظهر الجمعة، والفروق بينها أقل مما توحي به الأسعار: قطار 13:05 هو الأرخص لكنه يصل في 15:14، مما يمنحك ساعتين قبل اجتماعك في 17:30؛ وقطار 14:12 يصل في 16:21 وهو الذي أرشّحه؛ أما قطار 15:20 فأجرته الأكثر مرونة لكنه سيوصلك إلى المكان بهامش ضئيل جدًا.',
+      long2: 'هناك أمران يستحقان الانتباه قبل الحجز. الأجرة المرنة يمكن تغييرها حتى موعد المغادرة دون رسوم، بينما الأجرة العادية قابلة للاسترداد حتى اليوم السابق فقط. ولأن المكان على بُعد عشر دقائق سيرًا من محطة بار ديو، فإن أي تأخير يتجاوز خمس عشرة دقيقة على قطار 14:12 سيبدأ بالتأثير.',
+      long3: 'إذا أخبرتني أيهما أهم لك، السعر أم الهامش، يمكنني حصر الخيارات في توصية واحدة وتجهيز الحجز لموافقتك. لن يُشترى شيء قبل أن تؤكد.',
+      mStopped: 'أوقفتَ هذا الرد', mIncomplete: 'الرد غير مكتمل — انقطع الاتصال', mTruncated: 'تم اختصار الرد — بلغ الحد الأقصى للطول',
+      nStep: 'تم بلوغ حد الخطوات. توقّف المساعد بعد 8 خطوات.', nStopped: 'تم إيقاف الرد',
+      aCal: 'فحص التقويم', aSearch: 'البحث عن قطارات', aFares: 'مقارنة الأجور', aHold: 'حجز المقعد 14C', aMail: 'إرسال خط الرحلة إلى سامي',
+      aCalCap: 'الجمعة متاح بعد 12:00', aFaresDetail: '13:05  €39.00\n14:12  €48.20\n15:20  €61.50',
+      aFailCap: 'لم تستجب خدمة القطارات', aDeclCap: 'رفضتَ هذا الإجراء',
+      sRunning: 'قيد التنفيذ…', sDone: 'تم', sFailed: 'فشل', sDeclined: 'مرفوض',
+      chainTitle: '{n} إجراءات', chainSum: '{a} تمّت · {b} فشلت · {c} مرفوضة', chainLive: '{n} إجراءات · قيد التنفيذ',
+      cfPending: 'بانتظار موافقتك', cfApproved: 'تمت الموافقة', cfRejected: 'مرفوض', cfNot: 'لم تتم الموافقة', cfFailed: 'فشل التنفيذ',
+      tRead: 'قراءة بيانات', tChange: 'يُجري تغييرات', tCritical: 'يُنفق مالًا',
+      ctaAccept: 'موافقة', ctaReject: 'رفض',
+      lWhat: 'ما الذي سيحدث', lDetails: 'التفاصيل', lFrom: 'قيم اقترحها المساعد', more: 'عرض القيم كاملة', less: 'عرض أقل',
+      rTitle: 'قراءة تقويمك', rCons: 'سيقرأ المساعد الأحداث من 12 إلى 18 مايو.', rWhat: 'لن يتغيّر شيء ولن تتم مشاركة أي بيانات. تبقى عناوين الأحداث على هذا الجهاز.',
+      cTitle: 'إنشاء حدث في التقويم', cCons: 'سيظهر حدث جديد في تقويمك وستُرسل دعوة إلى سامي.', cWhat: 'يُنشأ حدث باسم «التحضير لاجتماع ليون» يوم الجمعة وتُرسل دعوة بالبريد إلى سامي.',
+      xTitle: 'دفع ثمن تذكرة القطار', xCons: 'سيُخصم 48.20 € من بطاقة Visa •• 4821.', xWhat: 'تُحجز التذكرة وتُدفع لرحلة باريس ← ليون يوم الجمعة 15 مايو. يخضع الاسترداد لقواعد الأجرة.',
+      kRoute: 'المسار', kDep: 'المغادرة', kFare: 'الأجرة', kPay: 'الدفع', kNote: 'ملاحظة',
+      vRoute: 'باريس ← ليون', vDep: 'الجمعة 15 مايو، 14:12', vFare: '€48.20', vPay: 'Visa •• 4821',
+      vNote: 'مقعد بجانب النافذة إن أمكن. وأضف من فضلك خيار العودة المرنة وأرسل الإيصال إلى بريد عملي تحسبًا لاستحقاق تقرير المصروفات قبل الرحلة، كما ناقشنا في وقت سابق هذا الأسبوع.',
+      kTitle: 'العنوان', kWhen: 'الموعد', kGuest: 'الضيف', vTitle: 'التحضير لاجتماع ليون', vWhen: 'الجمعة 15 مايو، 10:00', vGuest: 'سامي الأحمد',
+      kRange: 'النطاق', kScope: 'المحتوى', vRange: '12–18 مايو', vScope: 'العناوين والأوقات فقط',
+      pThinking: 'جارٍ التفكير…', pResponding: 'جارٍ الرد…', pRunning: 'جارٍ تنفيذ إجراء…', pAwaiting: 'بانتظار موافقتك', pIdle: 'جاهز',
+      msgError: 'تعذّر الوصول إلى المساعد. تحقّق من اتصالك وحاول مرة أخرى.', retry: 'إعادة المحاولة',
+      msgBudget: 'لقد بلغت حد الاستخدام حاليًا.', msgAuth: 'تم تسجيل خروجك. سجّل الدخول لمتابعة المحادثة.', signIn: 'تسجيل الدخول',
+      hcTitle: 'ملخص الرحلة', hcMedia: 'منطقة وسائط من التطبيق المضيف', hcOut: 'الذهاب', hcOutV: '14:12 ← 16:21', hcBack: 'العودة', hcBackV: 'الأحد 17 مايو، 18:40', hcSeat: 'المقعد', hcSeatV: 'العربة 4 · 14C', hcBag: 'الأمتعة', hcBagV: 'حقيبة يد واحدة', hcTotal: 'الإجمالي', hcTotalV: '€48.20'
+    },
+    de: {
+      emptyTitle: 'Wobei kann ich Ihnen heute helfen?',
+      emptyBody: 'Stellen Sie eine Frage oder übergeben Sie mir eine Aufgabe. Bevor ich etwas ändere, frage ich nach.',
+      st1: 'Fasse meine Woche zusammen', st2: 'Finde einen Termin mit Sam', st3: 'Buche den günstigsten Zug nach Lyon', st4: 'Entwirf eine Antwort auf die letzte E-Mail',
+      placeholder: 'Nachricht schreiben', send: 'Senden', stop: 'Stopp',
+      kbdSend: 'Senden', kbdNewline: 'Neue Zeile',
+      lockedBudget: 'Nutzungslimit erreicht', lockedAuth: 'Zum Chatten anmelden',
+      qr1: 'Jetzt buchen', qr2: 'Andere Zeiten zeigen', qr3: 'Günstigere Optionen', qr4: 'Zum Kalender hinzufügen',
+      jump: 'Zum Neuesten springen', jumpNew: '{n} neu',
+      today: 'Heute', t1: '09:41', t2: '09:42',
+      u1: 'Such mir einen Zug nach Lyon für Freitagnachmittag.',
+      a1: 'Ich habe Ihren Kalender geprüft und drei Verbindungen verglichen. Der Direktzug um 14:12 passt am besten: Er kommt vor Ihrem Termin um 17:30 an und ist günstiger als der um 13:05.',
+      a2: 'Soll ich ihn buchen? Bevor etwas abgebucht wird, bitte ich Sie um Bestätigung.',
+      a3: 'Sagen Sie einfach Bescheid.',
+      u2: 'Ja, bitte.',
+      streamTxt: 'Ich buche jetzt den Zug um 14:12. Ihr Platz ist 14C am Fenster, und das Ticket liegt in Ihrer Wallet, sobald die Zahlung durch ist.',
+      one: 'H',
+      helloTxt: 'Hallo! Ich bin bereit, sobald Sie es sind. Wohin möchten Sie fahren?',
+      pgRejected: 'In Ordnung – das mache ich nicht. Es wurde nichts geändert.', pgDone: 'Erledigt. Ihr Ticket liegt in Ihrer Wallet.',
+      long1: 'Hier das Gesamtbild, damit Sie entscheiden können, ohne etwas anderes öffnen zu müssen. Drei Direktzüge fahren am Freitagnachmittag ab Paris Gare de Lyon, und sie unterscheiden sich weniger, als die Preise vermuten lassen: Der Zug um 13:05 ist der günstigste, kommt aber erst um 15:14 an und lässt Ihnen zwei Stunden Puffer vor Ihrem Termin um 17:30; der um 14:12 kommt um 16:21 an und wäre meine Wahl; der um 15:20 hat den flexibelsten Tarif, brächte Sie aber mit kaum noch Spielraum zum Veranstaltungsort.',
+      long2: 'Zwei Dinge sollten Sie vor der Buchung wissen. Flex-Tarife lassen sich bis zur Abfahrt kostenlos ändern, Standardtarife sind nur bis zum Vortag erstattungsfähig. Und weil der Veranstaltungsort zehn Gehminuten von Part-Dieu entfernt liegt, würde jede Verspätung von mehr als fünfzehn Minuten beim Zug um 14:12 ins Gewicht fallen.',
+      long3: 'Sagen Sie mir, was Ihnen wichtiger ist – Preis oder Puffer –, dann reduziere ich die Auswahl auf eine einzige Empfehlung und bereite die Buchung zur Freigabe vor. Gekauft wird erst nach Ihrer Bestätigung.',
+      mStopped: 'Sie haben diese Antwort gestoppt', mIncomplete: 'Antwort unvollständig – Verbindung unterbrochen', mTruncated: 'Antwort gekürzt – Längenlimit erreicht',
+      nStep: 'Schrittlimit erreicht. Der Assistent hat nach 8 Schritten pausiert.', nStopped: 'Antwort gestoppt',
+      aCal: 'Kalender prüfen', aSearch: 'Züge suchen', aFares: 'Tarife vergleichen', aHold: 'Platz 14C reservieren', aMail: 'Reiseplan an Sam senden',
+      aCalCap: 'Freitag ab 12:00 Uhr frei', aFaresDetail: '13:05  €39,00\n14:12  €48,20\n15:20  €61,50',
+      aFailCap: 'Der Bahnservice hat nicht geantwortet', aDeclCap: 'Sie haben diese Aktion abgelehnt',
+      sRunning: 'Läuft …', sDone: 'Fertig', sFailed: 'Fehlgeschlagen', sDeclined: 'Abgelehnt',
+      chainTitle: '{n} Aktionen', chainSum: '{a} erledigt · {b} fehlgeschlagen · {c} abgelehnt', chainLive: '{n} Aktionen · läuft',
+      cfPending: 'Ihre Freigabe erforderlich', cfApproved: 'Genehmigt', cfRejected: 'Abgelehnt', cfNot: 'Nicht genehmigt', cfFailed: 'Fehlgeschlagen',
+      tRead: 'Liest Daten', tChange: 'Nimmt Änderungen vor', tCritical: 'Kostet Geld',
+      ctaAccept: 'Genehmigen', ctaReject: 'Ablehnen',
+      lWhat: 'Was passieren wird', lDetails: 'Details', lFrom: 'Vom Assistenten vorgeschlagene Werte', more: 'Vollständige Werte anzeigen', less: 'Weniger anzeigen',
+      rTitle: 'Kalender lesen', rCons: 'Der Assistent liest Termine vom 12. bis 18. Mai.', rWhat: 'Es wird nichts geändert oder geteilt. Termintitel bleiben auf diesem Gerät.',
+      cTitle: 'Kalendertermin erstellen', cCons: 'Ein neuer Termin erscheint in Ihrem Kalender und Sam wird eingeladen.', cWhat: 'Ein Termin „Vorbereitung Lyon-Meeting“ wird für Freitag angelegt und per E-Mail an Sam gesendet.',
+      xTitle: 'Zugticket bezahlen', xCons: '48,20 € werden von Visa •• 4821 abgebucht.', xWhat: 'Ein Ticket Paris → Lyon für Freitag, 15. Mai, wird gebucht und bezahlt. Erstattungen richten sich nach den Tarifbedingungen.',
+      kRoute: 'Strecke', kDep: 'Abfahrt', kFare: 'Preis', kPay: 'Zahlung', kNote: 'Hinweis',
+      vRoute: 'Paris → Lyon', vDep: 'Fr., 15. Mai, 14:12', vFare: '€48,20', vPay: 'Visa •• 4821',
+      vNote: 'Fensterplatz, wenn möglich. Bitte auch die flexible Rückfahrt hinzufügen und die Quittung an meine Arbeitsadresse senden, falls die Spesenabrechnung vor der Reise fällig ist, wie diese Woche besprochen.',
+      kTitle: 'Titel', kWhen: 'Zeitpunkt', kGuest: 'Gast', vTitle: 'Vorbereitung Lyon-Meeting', vWhen: 'Fr., 15. Mai, 10:00', vGuest: 'Sam Okafor',
+      kRange: 'Zeitraum', kScope: 'Umfang', vRange: '12.–18. Mai', vScope: 'Nur Titel und Zeiten',
+      pThinking: 'Denke nach …', pResponding: 'Antwort wird geschrieben …', pRunning: 'Aktion wird ausgeführt …', pAwaiting: 'Wartet auf Ihre Freigabe', pIdle: 'Bereit',
+      msgError: 'Der Assistent ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.', retry: 'Erneut versuchen',
+      msgBudget: 'Sie haben Ihr Nutzungslimit vorerst erreicht.', msgAuth: 'Sie sind abgemeldet. Melden Sie sich an, um weiterzuchatten.', signIn: 'Anmelden',
+      hcTitle: 'Reiseübersicht', hcMedia: 'Medienbereich der Host-App', hcOut: 'Hinfahrt', hcOutV: '14:12 → 16:21', hcBack: 'Rückfahrt', hcBackV: 'So., 17. Mai, 18:40', hcSeat: 'Platz', hcSeatV: 'Wagen 4 · 14C', hcBag: 'Gepäck', hcBagV: '1 Handgepäckstück', hcTotal: 'Gesamt', hcTotalV: '€48,20'
+    }
+  };
+  const AK = (window.AK = window.AK || {});
+  AK.locales = { en: { dir: 'ltr', name: 'EN' }, ar: { dir: 'rtl', name: 'العربية' }, de: { dir: 'ltr', name: 'DE' } };
+  AK.state = AK.state || { scheme: 'baseline', mode: 'light', locale: 'en', motion: 'full' };
+  AK.t = function (key, vars) {
+    let s = (D[AK.state.locale] && D[AK.state.locale][key]) ?? D.en[key] ?? key;
+    if (vars) for (const k in vars) s = s.replace('{' + k + '}', vars[k]);
+    return s;
+  };
+  AK.esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+})();
