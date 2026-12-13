@@ -38,3 +38,5 @@ publishing, re-run all five packages with a real `--exit-code-threshold`;
 core/generator/ui/dio should then resolve their siblings from pub.dev. Re-run
 pana once the public repository exists as well: until then it cannot verify the
 repository and issue-tracker URLs.
+
+This line was added to check the automation of the public repository; it is not meant to be merged.
