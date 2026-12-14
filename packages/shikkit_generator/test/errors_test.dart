@@ -507,6 +507,37 @@ Future<String> fn({@Param('Remote') Remote? p = const Remote(code: 'x')}) async 
     );
   });
 
+  test('record list default from a prefixed class that is not null', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/prefixed_list_models.dart': actionSource('''
+@ActionObject()
+class Remote {
+  const Remote({@Param('Code') required this.code});
+
+  final String code;
+}
+'''),
+        'shikkit_generator|lib/prefixed_list_defaults.dart': actionSource('''
+import 'prefixed_list_models.dart';
+
+@AgentAction(description: 'Use a default record list')
+Future<String> fn({
+  @Param('Remotes') List<Remote>? p = const [Remote(code: 'x')],
+}) async => p?.first.code ?? 'none';
+'''),
+      },
+      outputs: const {},
+      readerWriter: await annotationsReader(),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a default value that cannot be "
+      'generated.',
+    );
+  });
+
   test('unsupported record field types', () async {
     final result = await _fail(
       'record_bad_fields.dart',

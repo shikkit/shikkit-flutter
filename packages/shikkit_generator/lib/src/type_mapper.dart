@@ -236,7 +236,10 @@ ParameterMapping mapParameter({
     );
   }
   final recordClass = mapping.typeElement;
-  if (mapping.schemaType == 'object' &&
+  final isRecord =
+      mapping.schemaType == 'object' ||
+      (mapping.schemaType == 'list' && mapping.itemType == 'object');
+  if (isRecord &&
       recordClass != null &&
       sourceLibrary != null &&
       !_exportedFrom(sourceLibrary, recordClass) &&
