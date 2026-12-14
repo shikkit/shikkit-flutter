@@ -35,6 +35,8 @@ class ShikKitGenerator extends Generator {
         final mapped = mapParameter(
           parameter: param.element,
           functionName: action.functionName,
+          format: param.format,
+          sourceLibrary: library.element,
         );
         final error = mapped.error;
         if (error != null) {
@@ -92,6 +94,11 @@ class ShikKitGenerator extends Generator {
       sourceImport: fileName,
       toolsName: '${camelCaseFileStem(fileName)}AgentTools',
       actions: emitted,
+      recordImports: resolveRecordImports(
+        actions: emitted,
+        sourceLibrary: library.element,
+        inputPath: buildStep.inputId.path,
+      ),
     );
   }
 }

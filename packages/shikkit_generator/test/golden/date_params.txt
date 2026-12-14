@@ -1,0 +1,105 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+import 'date_params.dart';
+
+final List<AgentTool> dateParamsAgentTools = [
+  AgentTool(
+    name: 'checkCoupon',
+    description: 'Check a coupon',
+    params: [
+      ParamSpec.string(
+        'validFrom',
+        'Valid from',
+        required: true,
+        format: 'date',
+      ),
+      ParamSpec.string(
+        'announcedAt',
+        'Announced at',
+        required: false,
+        nullable: true,
+        format: 'date-time',
+      ),
+    ],
+    risk: Risk.read,
+    handler: (args, ctx) => checkCoupon(
+      validFrom: args['validFrom'] as String,
+      announcedAt: args['announcedAt'] as String?,
+    ),
+  ),
+  AgentTool(
+    name: 'schedulePickup',
+    description: 'Schedule a pickup',
+    params: [
+      ParamSpec.string(
+        'pickupAt',
+        'Pickup time',
+        required: true,
+        format: 'date-time',
+      ),
+      ParamSpec.string('returnBy', 'Return by', required: true, format: 'date'),
+      ParamSpec.string(
+        'doneWhen',
+        'Done when',
+        required: false,
+        nullable: true,
+        format: 'date-time',
+      ),
+      ParamSpec(
+        name: 'alternates',
+        description: 'Alternate times',
+        type: 'list',
+        itemType: 'string',
+        format: 'date-time',
+        required: false,
+        nullable: true,
+      ),
+    ],
+    risk: Risk.write,
+    handler: (args, ctx) => schedulePickup(
+      pickupAt: _parseDateTime(args['pickupAt']),
+      returnBy: _parseDateTime(args['returnBy']),
+      doneWhen: args['doneWhen'] == null
+          ? null
+          : _parseDateTime(args['doneWhen']),
+      alternates: args['alternates'] == null
+          ? null
+          : (args['alternates'] as List<Object?>).map(_parseDateTime).toList(),
+    ),
+  ),
+  AgentTool(
+    name: 'collectBlackouts',
+    description: 'Collect blackout dates',
+    params: [
+      ParamSpec(
+        name: 'dates',
+        description: 'Blackout dates',
+        type: 'list',
+        itemType: 'string',
+        format: 'date',
+        required: true,
+      ),
+      ParamSpec(
+        name: 'times',
+        description: 'Blackout times',
+        type: 'list',
+        itemType: 'string',
+        format: 'date-time',
+        required: false,
+        nullable: true,
+      ),
+    ],
+    risk: Risk.read,
+    handler: (args, ctx) => collectBlackouts(
+      dates: (args['dates'] as List<Object?>).cast<String>(),
+      times: args['times'] == null
+          ? null
+          : (args['times'] as List<Object?>).cast<String>(),
+    ),
+  ),
+];
+
+DateTime _parseDateTime(Object? value) =>
+    DateTime.parse((value as String).toUpperCase());

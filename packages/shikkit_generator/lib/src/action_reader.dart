@@ -23,6 +23,7 @@ class ParsedParam {
     required this.named,
     required this.required,
     required this.defaultValueCode,
+    required this.format,
   });
 
   /// Analyzer element for this parameter.
@@ -42,6 +43,9 @@ class ParsedParam {
 
   /// Source of the default value, when the parameter has one.
   final String? defaultValueCode;
+
+  /// `date` or `date-time` from `@Param`, when the parameter has a format.
+  final String? format;
 }
 
 /// One top-level function annotated with `@AgentAction`.
@@ -238,6 +242,7 @@ ParsedAction? _readAction(
           defaultValueCode: parameter.hasDefaultValue
               ? parameter.defaultValueCode
               : null,
+          format: _paramFormat(parameter),
         ),
     ],
     offset: element.firstFragment.nameOffset ?? element.firstFragment.offset,
@@ -438,6 +443,14 @@ String _paramDescription(FormalParameterElement parameter) {
   final annotation = _param.firstAnnotationOfExact(parameter);
   if (annotation == null) return '';
   return ConstantReader(annotation).read('description').stringValue;
+}
+
+String? _paramFormat(FormalParameterElement parameter) {
+  final annotation = _param.firstAnnotationOfExact(parameter);
+  if (annotation == null) return null;
+  final format = ConstantReader(annotation).read('format');
+  if (format.isNull) return null;
+  return format.objectValue.variable?.name == 'dateTime' ? 'date-time' : 'date';
 }
 
 class _LocalFunctionVisitor extends RecursiveAstVisitor<void> {

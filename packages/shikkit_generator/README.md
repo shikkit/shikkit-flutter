@@ -69,8 +69,45 @@ The argument is emitted after `requiresConfirmation` (or after `risk` when that 
 | `bool` | `ParamSpec.boolean` | |
 | enum | `ParamSpec.enumeration` | `enumValues` are the enum value names; the handler uses `Enum.values.byName` |
 | `List<T>` of the types above | `ParamSpec.list` | `itemType` is `string`, `integer`, `number`, `boolean`, or `enum` |
+| `DateTime` | `ParamSpec.string` with `format: 'date-time'` | the handler receives the UTC instant |
+| `DateTime` marked `@Param(format: ParamFormat.date)` | `ParamSpec.string` with `format: 'date'` | the handler receives local midnight of that day |
+| `String` with `@Param(format:)` | `ParamSpec.string` with `format` | `ParamFormat.date` or `ParamFormat.dateTime` |
+| `List<DateTime>` | `ParamSpec(..., type: 'list', itemType: 'string', format: 'date-time')` | `@Param(format:)` on the list picks `date` |
+| `List<String>` with `@Param(format:)` | `ParamSpec(..., type: 'list', itemType: 'string', format: ...)` | |
+| `@ActionObject` class | `ParamSpec.object` with `properties:` | constructor parameters become the record's fields |
+| `List<@ActionObject class>` | `ParamSpec.list(..., 'object', properties:)` | |
 
 Each of those types may be optional (`required: false`) or nullable (`nullable: true`). A parameter of type `ActionContext` is omitted from `params` and receives the handler `ctx`. `resultMapper` is emitted as a tear-off.
+
+Generated records and formats need `shikkit_core ^1.8.0` and `shikkit_annotations ^1.3.0` (the emitted `ParamSpec` fields and the `@ActionObject` / `ParamFormat` annotations do not exist earlier). Records nest at most three levels deep; a list of records counts as one level. Keep `@Param` descriptions short: each one becomes a schema property that is sent with every request, so long field text is paid for on every call.
+
+A record class is any class annotated `@ActionObject()` whose unnamed generative constructor parameters are the record's fields; each field is described with `@Param`. The class may live in another file — the generated output imports it:
+
+```dart
+@ActionObject()
+class OrderLine {
+  const OrderLine({
+    @Param('Product id') required this.productId,
+    @Param('Quantity') required this.quantity,
+    @Param('Note') this.note,
+  });
+  final String productId;
+  final int quantity;
+  final String? note;
+}
+
+@AgentAction(description: 'Create an order', risk: Risk.critical)
+Future<Map<String, Object?>> createOrder(
+  @Param('The order lines') List<OrderLine> lines,
+  @Param(format: ParamFormat.date) DateTime expiry,
+  ActionContext ctx,
+) async {
+  final first = lines.first.productId; // typed values, decoded for you
+  final day = expiry; // local midnight of that calendar day
+  // ... submit through the host's services.
+  return {'created': true};
+}
+```
 
 `risk: Risk.critical` with `requiresConfirmation: false` is allowed. Confirmation is still required at runtime.
 
@@ -79,9 +116,16 @@ Each of those types may be optional (`required: false`) or nullable (`nullable: 
 If any annotated function in a library fails, that library produces no output file. Each failure is reported at the offending element:
 
 - `shikkit: parameter 'p' of 'fn' has unsupported type 'T'. Supported: String, int, double, num, bool, enums, and List of those (optionally nullable).`
+- `shikkit: parameter 'p' of 'fn' has a record type 'C' that contains itself.`
+- `shikkit: parameter 'p' of 'fn' nests records more than 3 levels deep.`
+- `shikkit: parameter 'p' of 'fn' uses record class 'C', which is generic.` (also: `is abstract.`, `is private.`, `has no unnamed generative constructor.`, `has no fields.`)
+- `shikkit: parameter 'p' of 'fn' has a format on unsupported type 'T'. A format applies to String, DateTime, or a list of either.`
+- `shikkit: parameter 'p' of 'fn' has a default value that cannot be generated.`
 - `shikkit: 'fn' needs a non-empty description.`
 - `shikkit: duplicate action name 'x'.`
 - `shikkit: only top-level functions can be actions in this version.`
+
+When the problem sits inside a record, the message carries the field path instead of stopping at the parameter, like `shikkit: parameter 'order' of 'create_order' at 'order.line.note' has unsupported type 'Uri'. …`. An unannotated class used as a parameter is the plain unsupported-type error above.
 
 ## Development note: standalone resolution
 
@@ -95,7 +139,7 @@ When working on this package:
 - run `dart pub get` inside `packages/shikkit_generator` (it has its own resolution);
 - from the repo root, use `melos run generator:analyze` and `melos run generator:test`
   (the workspace `analyze`/test scripts skip this package);
-- it depends on `shikkit_annotations` with the hosted constraint `^1.2.0`; local
+- it depends on `shikkit_annotations` with the hosted constraint `^1.3.0`; local
   development resolves that sibling through the committed `pubspec_overrides.yaml`
   next to its `pubspec.yaml`, which `pub publish` leaves out of the archive
   (`docs/RELEASE_CHECKLIST.md`).

@@ -8,17 +8,104 @@ const String supportedTypesClause =
     '(optionally nullable).';
 
 /// Parameter [parameterName] of [functionName] is not a supported type.
+///
+/// [path] locates the parameter inside a record, like `'order.line.tag'`.
 InvalidGenerationSourceError unsupportedParameterType({
   required Element element,
   required String parameterName,
   required String functionName,
   required String typeName,
+  String? path,
 }) {
   return InvalidGenerationSourceError(
-    "shikkit: parameter '$parameterName' of '$functionName' has "
+    '${_structuredPrefix(parameterName, functionName, path)} has '
     "unsupported type '$typeName'. $supportedTypesClause",
     element: element,
   );
+}
+
+/// The record class used by [parameterName] of [functionName] has [problem].
+InvalidGenerationSourceError recordClassProblem({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+  required String className,
+  required String problem,
+  String? path,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, path)} uses record '
+    "class '$className', which $problem.",
+    element: element,
+  );
+}
+
+/// The record type used by [parameterName] of [functionName] contains itself.
+InvalidGenerationSourceError recordCycle({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+  required String className,
+  String? path,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, path)} has a record '
+    "type '$className' that contains itself.",
+    element: element,
+  );
+}
+
+/// The records under [parameterName] of [functionName] nest too deeply.
+InvalidGenerationSourceError recordNestingTooDeep({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, null)} nests records '
+    'more than 3 levels deep.',
+    element: element,
+  );
+}
+
+/// [parameterName] of [functionName] carries a format on [typeName].
+InvalidGenerationSourceError formatOnUnsupportedType({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+  required String typeName,
+  String? path,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, path)} has a format on '
+    "unsupported type '$typeName'. A format applies to String, DateTime, or "
+    'a list of either.',
+    element: element,
+  );
+}
+
+/// A default value of [parameterName] of [functionName] cannot be written as
+/// generated code.
+InvalidGenerationSourceError ungeneratableDefault({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+  String? path,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, path)} has a default '
+    'value that cannot be generated.',
+    element: element,
+  );
+}
+
+String _structuredPrefix(
+  String parameterName,
+  String functionName,
+  String? path,
+) {
+  final at = path == null ? '' : " at '$path'";
+  return "shikkit: parameter '$parameterName' of '$functionName'$at";
 }
 
 /// [functionName] has no description for the model.

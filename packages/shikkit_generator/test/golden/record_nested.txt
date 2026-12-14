@@ -1,0 +1,101 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+import 'record_nested.dart';
+
+final List<AgentTool> recordNestedAgentTools = [
+  AgentTool(
+    name: 'scheduleDelivery',
+    description: 'Schedule a delivery',
+    params: [
+      ParamSpec.object('delivery', 'Delivery', [
+        ParamSpec.object('shipment', 'Shipment', [
+          ParamSpec.string('carrier', 'Carrier', required: true),
+          ParamSpec.number('price', 'Price', required: true),
+          ParamSpec.enumeration('currency', 'Currency', [
+            'egp',
+            'usd',
+          ], required: true),
+          ParamSpec.list('tags', 'Tracking tags', 'string', required: false),
+          ParamSpec.string(
+            'note',
+            'Extra note',
+            required: false,
+            nullable: true,
+          ),
+        ], required: true),
+        ParamSpec.list(
+          'lines',
+          'Lines',
+          'object',
+          properties: [
+            ParamSpec.string('label', 'Tag label', required: true),
+            ParamSpec.number('weight', 'Tag weight', required: false),
+          ],
+          required: true,
+        ),
+        ParamSpec.number('discount', 'Discount', required: false),
+      ], required: true),
+    ],
+    risk: Risk.write,
+    handler: (args, ctx) => scheduleDelivery(_decodeDelivery(args['delivery'])),
+  ),
+  AgentTool(
+    name: 'quoteShipment',
+    description: 'Quote a shipment',
+    params: [
+      ParamSpec.list('prices', 'Prices', 'number', required: true),
+      ParamSpec.list(
+        'currencies',
+        'Currencies',
+        'enum',
+        required: true,
+        enumValues: ['egp', 'usd'],
+      ),
+    ],
+    risk: Risk.read,
+    handler: (args, ctx) => quoteShipment(
+      prices: (args['prices'] as List<Object?>).cast<double>(),
+      currencies: (args['currencies'] as List<Object?>)
+          .map((item) => Currency.values.byName(item as String))
+          .toList(),
+    ),
+  ),
+];
+
+Delivery _decodeDelivery(Object? value) {
+  final map = (value as Map).cast<String, Object?>();
+  return Delivery(
+    shipment: _decodeShipment(map['shipment']),
+    lines: (map['lines'] as List<Object?>)
+        .map((item) => _decodeTag(item))
+        .toList(),
+    discount: map.containsKey('discount')
+        ? ((map['discount'] as num).toDouble())
+        : (0.5),
+  );
+}
+
+Shipment _decodeShipment(Object? value) {
+  final map = (value as Map).cast<String, Object?>();
+  return Shipment(
+    carrier: map['carrier'] as String,
+    price: (map['price'] as num).toDouble(),
+    currency: Currency.values.byName(map['currency'] as String),
+    tags: map.containsKey('tags')
+        ? ((map['tags'] as List<Object?>).cast<String>())
+        : ([]),
+    note: map['note'] as String?,
+  );
+}
+
+Tag _decodeTag(Object? value) {
+  final map = (value as Map).cast<String, Object?>();
+  return Tag(
+    label: map['label'] as String,
+    weight: map.containsKey('weight')
+        ? ((map['weight'] as num).toDouble())
+        : (1.0),
+  );
+}
