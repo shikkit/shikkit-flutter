@@ -112,6 +112,8 @@ Future<void> main() async {
 
 ## Manual registration
 
+Manual registration is the path for apps that cannot add `shikkit_generator` — for example, when another code generator in the app cannot share its `source_gen` version. It produces the same tool definitions as the generator.
+
 ```dart
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';

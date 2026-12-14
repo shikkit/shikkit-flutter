@@ -2,6 +2,24 @@
 
 `build_runner` generator that turns top-level `@AgentAction` functions into `AgentTool` definitions. The output is the same `AgentTool` and `ParamSpec` constructor calls you can write by hand with `shikkit_core`.
 
+## Compatibility
+
+`shikkit_generator` accepts these dependency ranges:
+
+| Dependency | Accepted range |
+| --- | --- |
+| `analyzer` | `>=8.1.1 <15.0.0` |
+| `build` | `>=4.0.0 <6.0.0` |
+| `source_gen` | `^4.0.1` |
+
+An app resolves a single version of each of these packages across everything it depends on, so every code generator in the same app must accept the resolved versions. In particular, a generator that does not accept `source_gen` 4 — including any that still requires `source_gen` 1.x — cannot be in the same app as `shikkit_generator`.
+
+The known case is `floor_generator` 1.5.0, its latest release (2024-05-08): it requires `source_gen` 1.x, so it cannot be combined with `shikkit_generator`.
+
+Older releases of other generators can hit the same wall: `freezed` 2.5.2, `injectable_generator` 2.6.2 and `json_serializable` 6.8.0 all require `source_gen` 1.x. Upgrade such a generator first, to a release that accepts `source_gen` 4. A newer release is not by itself enough: some are limited to `source_gen` 2.x or 3.x.
+
+If the generator cannot be added, declare actions by hand instead. `shikkit_core`'s [manual registration](https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_core#manual-registration) produces the same tool definitions as the generator; the generator's build-time checks do not apply to that path.
+
 ## Usage
 
 Add the annotations and generator to the host package, then run `build_runner`:
@@ -68,9 +86,9 @@ If any annotated function in a library fails, that library produces no output fi
 ## Development note: standalone resolution
 
 `shikkit_generator` is **not** a member of the repo's pub workspace. Its analyzer
-toolchain (`>=8.1.1`) cannot co-resolve with Flutter 3.32.8's `flutter_test`, which pins
-`test_api 0.7.4` and caps workspace-wide analyzer below 8 (blocker 3,
-decision of 2026-10-29).
+toolchain (see [Compatibility](#compatibility)) cannot co-resolve with Flutter 3.32.8's
+`flutter_test`, which pins `test_api 0.7.4` and caps workspace-wide analyzer below 8
+(blocker 3, decision of 2026-10-29).
 
 When working on this package:
 
