@@ -16,7 +16,7 @@ exist, so some checks are deferred by design.
 
 `packages/shikkit_generator/pubspec.yaml` resolves standalone (outside the pub
 workspace) and declares a hosted constraint on `shikkit_annotations`
-(`^1.2.0`). Until that package is published, local resolution goes through the
+(`^1.3.0`). Until that package is published, local resolution goes through the
 committed `packages/shikkit_generator/pubspec_overrides.yaml`
 (`dependency_overrides` pointing back at `../shikkit_annotations`). `pub
 publish` never includes `pubspec_overrides.yaml` in the package archive, so
