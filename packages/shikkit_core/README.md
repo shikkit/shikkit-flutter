@@ -161,6 +161,52 @@ AgentTool(
 
 A headless host reads it from the request the conversation hands to `onConfirm`: `ConfirmationRequest.confirmationText` is a copy of the tool's value (null when none was set), while `ConfirmationRequest.description` stays model-facing.
 
+### Records and dates
+
+`ParamSpec.object` declares one record and `ParamSpec.list` with item type `'object'` and `properties` declares a list of records; each field is itself a `ParamSpec`. Text parameters can require a `format` of `'date'` (`YYYY-MM-DD`) or `'date-time'` (RFC 3339). A list of texts takes `format` on the unnamed constructor.
+
+```dart
+final registry = AgentToolRegistry()
+  ..add(
+    AgentTool(
+      name: 'create_order',
+      description: 'Create an order',
+      params: [
+        ParamSpec.list(
+          'lines',
+          'The order lines',
+          'object',
+          properties: [
+            ParamSpec.string('productId', 'Product id'),
+            ParamSpec.integer('quantity', 'Units to order'),
+          ],
+        ),
+        ParamSpec.string('expiry', 'Last valid day', format: 'date'),
+      ],
+      risk: Risk.critical,
+      requiresConfirmation: true,
+      handler: (args, ctx) => createOrder(args, ctx),
+    ),
+  );
+```
+
+Every field is checked at every level before the call runs: a value that is not an object, a missing required property, a null on a non-nullable field, a wrong field type, an unknown property, and a malformed date or date-time each end the call with the exact problem in the `invalidArguments` message, so an invalid call never reaches the handler. The handler receives the validated values as plain maps and lists:
+
+```dart
+Future<Map<String, Object?>> createOrder(
+  Map<String, Object?> args,
+  ActionContext ctx,
+) async {
+  final lines = (args['lines']! as List).cast<Map>();
+  final firstProductId = lines.first['productId'] as String;
+  final expiry = DateTime.parse(args['expiry']! as String);
+  // ... submit through the host's services.
+  return {'created': true};
+}
+```
+
+Records nest at most three levels deep; a list of records counts as one level, and declaring more throws an `ArgumentError` that names the parameter. Keep field descriptions short: each one becomes a schema property that is sent with every request, so long field text is paid for on every call.
+
 ## Supported parameter types
 
 | Dart type | `ParamSpec` | Schema `type` |
@@ -171,8 +217,14 @@ A headless host reads it from the request the conversation hands to `onConfirm`:
 | `bool` | `ParamSpec.boolean` | `boolean` |
 | enum | `ParamSpec.enumeration` | `enum` (`enumValues` are the value names) |
 | `List<T>` of the types above | `ParamSpec.list` | `list` (`itemType` is the item schema type) |
+| record | `ParamSpec.object` with `properties:` | `object` (`properties`, `required`, `additionalProperties: false`) |
+| list of records | `ParamSpec.list(..., 'object', properties:)` | `array` of `object` |
+| `String` date or date-time | `ParamSpec.string(..., format: 'date' \| 'date-time')` | `string` with `format` |
+| list of dates | `ParamSpec(..., type: 'list', itemType: 'string', format: ...)` | `array` of `string` with `format` |
 
 Optional positional and named parameters use `required: false`. Nullable types use `nullable: true`. `ActionContext` is passed by the loop and is not a schema parameter.
+
+Records nest at most three levels deep (a list of records counts as one level); declaring deeper throws an `ArgumentError` at construction. Keep field descriptions short — they are sent with every request.
 
 ## Cost controls
 

@@ -1,0 +1,74 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+import 'package:shikkit_annotations/shikkit_annotations.dart';
+import 'package:shikkit_core/shikkit_core.dart';
+
+import 'record_param.dart';
+
+final List<AgentTool> recordParamAgentTools = [
+  AgentTool(
+    name: 'submitLine',
+    description: 'Submit one order line',
+    params: [
+      ParamSpec.object('line', 'Order line', [
+        ParamSpec.string('productId', 'Product id', required: true),
+        ParamSpec.integer('quantity', 'Quantity', required: true),
+        ParamSpec.string('note', 'Note', required: false, nullable: true),
+      ], required: true),
+    ],
+    risk: Risk.write,
+    handler: (args, ctx) => submitLine(_decodeOrderLine(args['line'])),
+  ),
+  AgentTool(
+    name: 'createOrder',
+    description: 'Create an order',
+    params: [
+      ParamSpec.list(
+        'lines',
+        'Order lines',
+        'object',
+        properties: [
+          ParamSpec.string('productId', 'Product id', required: true),
+          ParamSpec.integer('quantity', 'Quantity', required: true),
+          ParamSpec.string('note', 'Note', required: false, nullable: true),
+        ],
+        required: true,
+      ),
+    ],
+    risk: Risk.write,
+    handler: (args, ctx) => createOrder(
+      (args['lines'] as List<Object?>)
+          .map((item) => _decodeOrderLine(item))
+          .toList(),
+    ),
+  ),
+  AgentTool(
+    name: 'attachLine',
+    description: 'Attach an optional order line',
+    params: [
+      ParamSpec.object(
+        'line',
+        'Order line',
+        [
+          ParamSpec.string('productId', 'Product id', required: true),
+          ParamSpec.integer('quantity', 'Quantity', required: true),
+          ParamSpec.string('note', 'Note', required: false, nullable: true),
+        ],
+        required: false,
+        nullable: true,
+      ),
+    ],
+    risk: Risk.read,
+    handler: (args, ctx) => attachLine(
+      line: args['line'] == null ? null : _decodeOrderLine(args['line']),
+    ),
+  ),
+];
+
+OrderLine _decodeOrderLine(Object? value) {
+  final map = (value as Map).cast<String, Object?>();
+  return OrderLine(
+    productId: map['productId'] as String,
+    quantity: map['quantity'] as int,
+    note: map['note'] as String?,
+  );
+}

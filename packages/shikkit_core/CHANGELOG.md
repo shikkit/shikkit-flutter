@@ -1,3 +1,7 @@
+## 1.8.0
+
+- Added (CR-0019): structured action parameters. `ParamSpec.object` declares a record and `ParamSpec.list` with item type `object` and `properties` declares a list of records; `ParamSpec.string`, and the unnamed `ParamSpec` constructor for a list of text, take `format: 'date'` or `'date-time'`. Records nest at most three levels deep (a list of records counts as one level); deeper throws an `ArgumentError` naming the parameter. Arguments are validated recursively before the handler runs: a non-object value, a missing required property, a null on a non-nullable field, a wrong field type, an unknown property, and a malformed date or date-time each end the call with status `invalidArguments` and a fixed English message, so an invalid call never reaches the handler or a confirmation prompt. Schemas and validation messages for previously supported declarations are unchanged.
+
 ## 1.7.0
 
 - Renamed from agent_kit_core before the first publish (CR-0012).

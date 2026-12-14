@@ -1,3 +1,7 @@
+## 1.3.0
+
+- Added (CR-0019): `ActionObject`, which marks a class as a record type for an action parameter, and `ParamFormat` (`date`, `dateTime`) with `@Param(format:)`, which restricts a `String`, `DateTime`, or list of either to that form (`DateTime` is `date-time` unless marked). This package still defines no behavior: `shikkit_generator` 1.3.0 and `shikkit_core` 1.8.0 turn these annotations into schemas and checks.
+
 ## 1.2.0
 
 - Renamed from agent_kit_annotations before the first publish (CR-0012).

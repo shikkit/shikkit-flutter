@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/element/element.dart';
+
 import 'action_reader.dart';
 import 'type_mapper.dart';
 
@@ -75,6 +77,113 @@ class EmittedAction {
   final List<EmittedParam> params;
 }
 
+/// Imports and prefixes for record classes, and record-field enums, that the
+/// source library does not export.
+class RecordImports {
+  const RecordImports._(this.lines, this._qualified);
+
+  /// No record import is needed.
+  const RecordImports.none() : lines = const [], _qualified = const {};
+
+  /// Import lines written after the source import.
+  final List<String> lines;
+
+  final Map<InterfaceElement, String> _qualified;
+
+  /// Reference text for [element] in generated code.
+  String qualify(InterfaceElement element) =>
+      _qualified[element] ?? element.name ?? '_';
+}
+
+/// Collects the record types used by [actions] and builds one prefixed import
+/// per type that [sourceLibrary] does not export. [inputPath] is the path of
+/// the file being built, used for relative import URIs.
+RecordImports resolveRecordImports({
+  required List<EmittedAction> actions,
+  required LibraryElement sourceLibrary,
+  required String inputPath,
+}) {
+  final needed = <InterfaceElement>[];
+  void collect(TypeMapping type, {required bool insideRecord}) {
+    final isRecordClass =
+        type.schemaType == 'object' ||
+        (type.schemaType == 'list' && type.itemType == 'object');
+    final element = type.typeElement;
+    if ((isRecordClass || (insideRecord && type.isEnum)) &&
+        element != null &&
+        !needed.contains(element)) {
+      needed.add(element);
+    }
+    for (final field in type.fields ?? const <FieldMapping>[]) {
+      collect(field.mapping, insideRecord: true);
+    }
+  }
+
+  for (final action in actions) {
+    for (final param in action.params) {
+      if (!param.type.isContext) collect(param.type, insideRecord: false);
+    }
+  }
+
+  final lines = <String>[];
+  final qualified = <InterfaceElement, String>{};
+  for (final element in needed) {
+    if (exportedFrom(sourceLibrary, element)) continue;
+    final name = element.name ?? '_';
+    final prefix = 'record${qualified.length}';
+    qualified[element] = '$prefix.$name';
+    lines.add(
+      "import '${_importUri(element, inputPath)}' as $prefix show $name;",
+    );
+  }
+  if (lines.isEmpty) return const RecordImports.none();
+  return RecordImports._(lines, qualified);
+}
+
+/// `package:` URI for a library under `lib/`, otherwise a path relative to
+/// the directory of the file being built.
+String _importUri(InterfaceElement element, String inputPath) {
+  final uri = _libraryUri(element);
+  if (uri.scheme == 'package') return uri.toString();
+  var path = uri.toString();
+  if (uri.scheme == 'asset') {
+    // asset://<package>/<path from the package root>
+    path = uri.pathSegments.skip(1).join('/');
+  }
+  return _relativeToInput(path, inputPath);
+}
+
+/// URI of the library declaring [element], with `asset:` URIs under `lib/`
+/// normalized to `package:` URIs.
+Uri _libraryUri(InterfaceElement element) {
+  final uri = element.library.uri;
+  if (uri.scheme == 'asset' &&
+      uri.pathSegments.length > 1 &&
+      uri.pathSegments[1] == 'lib') {
+    return Uri(
+      scheme: 'package',
+      pathSegments: [uri.pathSegments.first, ...uri.pathSegments.skip(2)],
+    );
+  }
+  return uri;
+}
+
+String _relativeToInput(String targetPath, String inputPath) {
+  final from = inputPath.split('/')..removeLast();
+  final to = targetPath.split('/');
+  var common = 0;
+  while (common < from.length &&
+      common < to.length &&
+      from[common] == to[common]) {
+    common++;
+  }
+  final parts = [
+    for (var i = common; i < from.length; i++) '..',
+    ...to.skip(common),
+  ];
+  return parts.isEmpty ? '.' : parts.join('/');
+}
+
 /// Emits the body of a `<file>.shikkit.dart` library.
 ///
 /// The builder adds the generated-code header and formats the result.
@@ -82,18 +191,25 @@ String emitLibrary({
   required String sourceImport,
   required String toolsName,
   required List<EmittedAction> actions,
+  RecordImports recordImports = const RecordImports.none(),
 }) {
+  final helpers = _Helpers.build(actions);
   final buffer = StringBuffer()
     ..writeln("import 'package:shikkit_annotations/shikkit_annotations.dart';")
     ..writeln("import 'package:shikkit_core/shikkit_core.dart';")
     ..writeln()
-    ..writeln("import '$sourceImport';")
+    ..writeln("import '$sourceImport';");
+  for (final line in recordImports.lines) {
+    buffer.writeln(line);
+  }
+  buffer
     ..writeln()
     ..writeln('final List<AgentTool> $toolsName = [');
   for (final action in actions) {
-    _writeAction(buffer, action);
+    _writeAction(buffer, action, helpers, recordImports);
   }
   buffer.writeln('];');
+  _writeHelpers(buffer, helpers, recordImports);
   return buffer.toString();
 }
 
@@ -123,7 +239,213 @@ String camelCaseFileStem(String fileName) {
   return name.isEmpty ? 'library' : name;
 }
 
-void _writeAction(StringBuffer buffer, EmittedAction action) {
+/// Record classes used by the emitted actions, with helper names.
+class _Helpers {
+  _Helpers._(
+    this._classes,
+    this._fieldsByClass,
+    this._decodeNames,
+    this.usesDateTime,
+  );
+
+  final List<InterfaceElement> _classes;
+  final Map<InterfaceElement, List<FieldMapping>> _fieldsByClass;
+  final Map<InterfaceElement, String> _decodeNames;
+
+  /// True when any parameter or field carries a `DateTime`.
+  final bool usesDateTime;
+
+  static _Helpers build(List<EmittedAction> actions) {
+    final classes = <InterfaceElement>[];
+    final fieldsByClass = <InterfaceElement, List<FieldMapping>>{};
+    var usesDateTime = false;
+
+    void walk(TypeMapping type) {
+      if (type.isDateTime) usesDateTime = true;
+      final isRecordClass =
+          type.schemaType == 'object' ||
+          (type.schemaType == 'list' && type.itemType == 'object');
+      final element = type.typeElement;
+      if (isRecordClass &&
+          element != null &&
+          !fieldsByClass.containsKey(element)) {
+        classes.add(element);
+        fieldsByClass[element] = type.fields ?? const [];
+      }
+      for (final field in type.fields ?? const <FieldMapping>[]) {
+        walk(field.mapping);
+      }
+    }
+
+    for (final action in actions) {
+      for (final param in action.params) {
+        if (!param.type.isContext) walk(param.type);
+      }
+    }
+
+    final decodeNames = <InterfaceElement, String>{};
+    final used = <String>{};
+    for (final element in classes) {
+      final base = '_decode${element.name ?? '_'}';
+      var name = base;
+      var suffix = 2;
+      while (!used.add(name)) {
+        name = '$base$suffix';
+        suffix++;
+      }
+      decodeNames[element] = name;
+    }
+    return _Helpers._(classes, fieldsByClass, decodeNames, usesDateTime);
+  }
+
+  /// The decode helper for a record class used at [access].
+  String decodeCall(TypeMapping type, String access) {
+    final decode = _decodeNames[type.typeElement]!;
+    return type.nullable
+        ? '$access == null ? null : $decode($access)'
+        : '$decode($access)';
+  }
+
+  /// The decode helper name for the record items of a list.
+  String decodeMap(TypeMapping type, String access) {
+    final decode = _decodeNames[type.typeElement]!;
+    return '($access as List<Object?>).map((item) => $decode(item)).toList()';
+  }
+}
+
+void _writeHelpers(
+  StringBuffer buffer,
+  _Helpers helpers,
+  RecordImports imports,
+) {
+  if (helpers._classes.isEmpty && !helpers.usesDateTime) return;
+  buffer.writeln();
+  if (helpers.usesDateTime) {
+    buffer
+      ..writeln('DateTime _parseDateTime(Object? value) =>')
+      ..writeln('    DateTime.parse((value as String).toUpperCase());');
+  }
+  for (final element in helpers._classes) {
+    final className = imports.qualify(element);
+    buffer
+      ..writeln()
+      ..writeln('$className ${helpers._decodeNames[element]}(Object? value) {')
+      ..writeln("  final map = (value as Map).cast<String, Object?>();")
+      ..writeln('  return $className(');
+    for (final field in helpers._fieldsByClass[element] ?? const []) {
+      final label = field.named ? '${field.name}: ' : '';
+      buffer.writeln('    $label${_fieldValue(field, helpers, imports)},');
+    }
+    buffer
+      ..writeln('  );')
+      ..writeln('}');
+  }
+}
+
+/// Value expression for one record field, read from `map`.
+String _fieldValue(
+  FieldMapping field,
+  _Helpers helpers,
+  RecordImports imports,
+) {
+  final access = "map['${field.name}']";
+  var value = _fieldExpr(access, field.mapping, helpers, imports);
+  final defaultValue = field.defaultValue;
+  if (defaultValue != null) {
+    value =
+        "map.containsKey('${field.name}') ? ($value) : "
+        '(${_defaultCode(defaultValue, imports)})';
+  }
+  return value;
+}
+
+/// Value expression for a field of a record: casts differ from top-level
+/// emission because a whole number arrives as `int`.
+String _fieldExpr(
+  String access,
+  TypeMapping type,
+  _Helpers helpers,
+  RecordImports imports,
+) {
+  if (type.schemaType == 'list') {
+    var list = '($access as List<Object?>)';
+    if (type.itemType == 'object') {
+      return _wrapNullable(type, access, helpers.decodeMap(type, access));
+    }
+    if (type.isDateTime) {
+      final map = type.itemNullable
+          ? '(item) => item == null ? null : _parseDateTime(item)'
+          : '_parseDateTime';
+      list = '$list.map($map).toList()';
+    } else if (type.itemType == 'enum') {
+      final byName =
+          '${imports.qualify(type.typeElement!)}.values.byName(item as String)';
+      final map = type.itemNullable ? 'item == null ? null : $byName' : byName;
+      list = '$list.map((item) => $map).toList()';
+    } else if (type.dartType == 'double') {
+      list = '$list.map((item) => (item as num).toDouble()).toList()';
+    } else {
+      list = '$list.cast<${_castType(type.dartType, type.itemNullable)}>()';
+    }
+    return _wrapNullable(type, access, list);
+  }
+  if (type.schemaType == 'object') {
+    return helpers.decodeCall(type, access);
+  }
+  if (type.isDateTime) {
+    return _wrapNullable(
+      type,
+      access,
+      '_parseDateTime($access)',
+      nullableByValue: true,
+    );
+  }
+  if (type.schemaType == 'enum') {
+    final byName =
+        '${imports.qualify(type.typeElement!)}.values.byName($access as String)';
+    return _wrapNullable(type, access, byName, nullableByValue: true);
+  }
+  if (type.dartType == 'double') {
+    return _wrapNullable(
+      type,
+      access,
+      '($access as num).toDouble()',
+      nullableByValue: true,
+    );
+  }
+  return '$access as ${_castType(type.dartType, type.nullable)}';
+}
+
+/// Wraps [inner] in a null check when [type] is nullable. When
+/// [nullableByValue] is set the inner expression already reads [access], so
+/// the check compares the same access expression.
+String _wrapNullable(
+  TypeMapping type,
+  String access,
+  String inner, {
+  bool nullableByValue = false,
+}) {
+  if (!type.nullable) return inner;
+  if (nullableByValue) return '$access == null ? null : ($inner)';
+  return '$access == null ? null : $inner';
+}
+
+String _defaultCode(FieldDefault value, RecordImports imports) {
+  final code = value.code;
+  if (code != null) return code;
+  final items = value.items;
+  if (items != null) {
+    return '[${items.map((item) => _defaultCode(item, imports)).join(', ')}]';
+  }
+  return '${imports.qualify(value.element!)}.${value.constantName}';
+}
+
+void _writeAction(
+  StringBuffer buffer,
+  EmittedAction action,
+  _Helpers helpers,
+  RecordImports imports,
+) {
   buffer
     ..writeln('  AgentTool(')
     ..writeln('    name: ${_quote(action.toolName)},')
@@ -131,7 +453,9 @@ void _writeAction(StringBuffer buffer, EmittedAction action) {
     ..writeln('    params: [');
   for (final param in action.params) {
     if (param.type.isContext) continue;
-    buffer.writeln('      ${_paramSpec(param)},');
+    buffer.writeln(
+      '      ${_spec(_quote(param.name), _quote(param.description), param.type, param.required)},',
+    );
   }
   buffer
     ..writeln('    ],')
@@ -151,7 +475,9 @@ void _writeAction(StringBuffer buffer, EmittedAction action) {
   if (view != null) {
     buffer.writeln('    resultView: ${_resultView(view)},');
   }
-  final arguments = action.params.map(_argument).join(', ');
+  final arguments = [
+    for (final param in action.params) _argument(param, helpers),
+  ].join(', ');
   buffer
     ..writeln('    handler: (args, ctx) => ${action.functionName}($arguments),')
     ..writeln('  ),');
@@ -167,20 +493,32 @@ String _resultView(ParsedResultView view) {
   return 'ResultView(${arguments.join(', ')})';
 }
 
-String _paramSpec(EmittedParam param) {
-  final type = param.type;
-  final name = _quote(param.name);
-  final description = _quote(param.description);
+/// `ParamSpec` expression for one property, action parameter or record field.
+String _spec(String name, String description, TypeMapping type, bool required) {
   final tail = <String>[
-    'required: ${param.required}',
+    'required: $required',
     if (type.nullable) 'nullable: true',
   ];
   if (type.schemaType == 'list') {
+    if (type.itemType == 'object') {
+      return 'ParamSpec.list($name, $description, \'object\', '
+          'properties: ${_properties(type.fields!)}, ${tail.join(', ')})';
+    }
+    if (type.format != null) {
+      // A list of dates takes the named-argument form.
+      return 'ParamSpec(name: $name, description: $description, '
+          "type: 'list', itemType: 'string', format: ${_quote(type.format!)}, "
+          '${tail.join(', ')})';
+    }
     if (type.itemType == 'enum') {
       tail.add('enumValues: ${_stringList(type.enumValues ?? const [])}');
     }
     return 'ParamSpec.list($name, $description, '
         "'${type.itemType}', ${tail.join(', ')})";
+  }
+  if (type.schemaType == 'object') {
+    return 'ParamSpec.object($name, $description, '
+        '${_properties(type.fields!)}, ${tail.join(', ')})';
   }
   if (type.schemaType == 'enum') {
     return 'ParamSpec.enumeration($name, $description, '
@@ -192,27 +530,50 @@ String _paramSpec(EmittedParam param) {
     'boolean' => 'boolean',
     _ => 'string',
   };
+  if (type.format != null) {
+    tail.add('format: ${_quote(type.format!)}');
+  }
   return 'ParamSpec.$ctor($name, $description, ${tail.join(', ')})';
 }
 
-String _argument(EmittedParam param) {
-  final expression = param.type.isContext ? 'ctx' : _value(param);
+String _properties(List<FieldMapping> fields) {
+  return '[${fields.map((field) => _spec(_quote(field.name), _quote(field.description), field.mapping, field.required)).join(', ')}]';
+}
+
+String _argument(EmittedParam param, _Helpers helpers) {
+  final expression = param.type.isContext ? 'ctx' : _value(param, helpers);
   if (param.named) return '${param.name}: $expression';
   return expression;
 }
 
-String _value(EmittedParam param) {
+String _value(EmittedParam param, _Helpers helpers) {
   final type = param.type;
   final access = "args['${param.name}']";
   final String raw;
   if (type.schemaType == 'list') {
-    final list = type.itemType == 'enum'
-        ? '($access as List<Object?>).map((item) => ${_enumItem(type)}).toList()'
-        : '($access as List<Object?>).cast<${_castType(type.dartType, type.itemNullable)}>()';
-    raw = type.nullable ? '$access == null ? null : $list' : list;
+    if (type.itemType == 'object') {
+      raw = _wrapNullable(type, access, helpers.decodeMap(type, access));
+    } else if (type.isDateTime) {
+      final list = '($access as List<Object?>).map(_parseDateTime).toList()';
+      raw = type.nullable ? '$access == null ? null : $list' : list;
+    } else if (type.itemType == 'enum') {
+      final list =
+          '($access as List<Object?>).map((item) => ${_enumItem(type)}).toList()';
+      raw = type.nullable ? '$access == null ? null : $list' : list;
+    } else {
+      final list =
+          '($access as List<Object?>).cast<${_castType(type.dartType, type.itemNullable)}>()';
+      raw = type.nullable ? '$access == null ? null : $list' : list;
+    }
   } else if (type.schemaType == 'enum') {
     final byName = '${type.dartType}.values.byName($access as String)';
     raw = type.nullable ? '$access == null ? null : $byName' : byName;
+  } else if (type.schemaType == 'object') {
+    raw = helpers.decodeCall(type, access);
+  } else if (type.isDateTime) {
+    raw = type.nullable
+        ? '$access == null ? null : _parseDateTime($access)'
+        : '_parseDateTime($access)';
   } else {
     raw = '$access as ${_castType(type.dartType, type.nullable)}';
   }

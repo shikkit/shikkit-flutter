@@ -8,6 +8,7 @@ Future<TestReaderWriter> annotationsReader() async {
   const paths = [
     'lib/shikkit_annotations.dart',
     'lib/src/action_context.dart',
+    'lib/src/action_object.dart',
     'lib/src/agent_action.dart',
     'lib/src/param.dart',
     'lib/src/result_view.dart',

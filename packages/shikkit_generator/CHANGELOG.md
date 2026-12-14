@@ -1,6 +1,7 @@
-## Unreleased
+## 1.3.0
 
 - Documents the accepted `analyzer`, `build` and `source_gen` ranges, the `source_gen` 1.x conflict (`floor_generator` 1.5.0) and manual registration as the alternative (CR-0018).
+- Added (CR-0019): records, lists of records, and date / date-time parameters on the generated path. A class annotated `@ActionObject()` becomes a record parameter (the parameters of its unnamed generative constructor are the fields, each read with `@Param`), `DateTime` maps to `string` + `date-time` (or `date` when marked `@Param(format: ParamFormat.date)`), and `List<DateTime>` and a formatted `List<String>` map to formatted text lists. Handlers receive typed values through private decode helpers emitted after the tool list; record classes declared in another file are imported with a prefixed `show`. New build errors name the action, the parameter, and the field path for generic, abstract, private, or field-less record classes, a missing unnamed generative constructor, cycles, nesting past three levels, a format on an unsupported type, and a default value that cannot be generated. Output for previously supported declarations is byte-identical. Needs `shikkit_core ^1.8.0` and `shikkit_annotations ^1.3.0` (the annotations constraint is raised to `^1.3.0`).
 
 ## 1.2.0
 

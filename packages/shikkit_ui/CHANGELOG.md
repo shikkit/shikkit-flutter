@@ -1,3 +1,7 @@
+## 0.5.1
+
+- Added (CR-0019): the confirmation card renders record arguments (maps) and lists of records as one line per field — a label line, numbered items, and indented field lines that mirror in RTL — instead of raw map or list text. Nested records indent further, long field values collapse and expand per line, absent fields are not shown, and a null shows empty. Scalar and scalar-list arguments, empty lists, and a host `confirmationDetail` behave as before. No new public API.
+
 ## 0.5.0
 
 - Renamed from agent_kit_ui before the first publish (CR-0012).

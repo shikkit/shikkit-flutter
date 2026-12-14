@@ -256,6 +256,233 @@ Future<String> getItemStatus(@Param('Item id') String id) async => id;
     );
   });
 
+  test('record parameter, list of records, nullable record', () async {
+    await _expect(
+      'record_param.dart',
+      actionSource(r'''
+@ActionObject()
+class OrderLine {
+  const OrderLine({
+    @Param('Product id') required this.productId,
+    @Param('Quantity') required this.quantity,
+    @Param('Note') this.note,
+  });
+
+  final String productId;
+  final int quantity;
+  final String? note;
+}
+
+@AgentAction(description: 'Submit one order line', risk: Risk.write)
+Future<String> submitLine(@Param('Order line') OrderLine line) async =>
+    '${line.productId}:${line.quantity}';
+
+@AgentAction(description: 'Create an order', risk: Risk.write)
+Future<String> createOrder(@Param('Order lines') List<OrderLine> lines) async =>
+    lines.length.toString();
+
+@AgentAction(description: 'Attach an optional order line')
+Future<String> attachLine({@Param('Order line') OrderLine? line}) async =>
+    line?.productId ?? 'none';
+'''),
+    );
+  });
+
+  test('nested records, doubles, enums, defaults', () async {
+    await _expect(
+      'record_nested.dart',
+      actionSource(r'''
+enum Currency { egp, usd }
+
+@ActionObject()
+class Tag {
+  const Tag({
+    @Param('Tag label') required this.label,
+    @Param('Tag weight') this.weight = 1.0,
+  });
+
+  final String label;
+  final double weight;
+}
+
+@ActionObject()
+class Shipment {
+  const Shipment({
+    @Param('Carrier') required this.carrier,
+    @Param('Price') required this.price,
+    @Param('Currency') required this.currency,
+    @Param('Tracking tags') this.tags = const [],
+    @Param('Extra note') this.note,
+  });
+
+  final String carrier;
+  final double price;
+  final Currency currency;
+  final List<String> tags;
+  final String? note;
+}
+
+@ActionObject()
+class Delivery {
+  const Delivery({
+    @Param('Shipment') required this.shipment,
+    @Param('Lines') required this.lines,
+    @Param('Discount') this.discount = 0.5,
+  });
+
+  final Shipment shipment;
+  final List<Tag> lines;
+  final double discount;
+}
+
+@AgentAction(description: 'Schedule a delivery', risk: Risk.write)
+Future<String> scheduleDelivery(@Param('Delivery') Delivery delivery) async =>
+    delivery.shipment.carrier;
+
+@AgentAction(description: 'Quote a shipment')
+Future<String> quoteShipment({
+  @Param('Prices') required List<double> prices,
+  @Param('Currencies') required List<Currency> currencies,
+}) async =>
+    (prices.length + currencies.length).toString();
+'''),
+    );
+  });
+
+  test('date and date-time parameters on every shape', () async {
+    await _expect(
+      'date_params.dart',
+      actionSource(r'''
+@ActionObject()
+class ScheduleSlot {
+  const ScheduleSlot({
+    @Param('Opens at') required this.opensAt,
+    @Param('Closes at') this.closesAt,
+    @Param('Plan date', format: ParamFormat.date) this.planDate,
+    @Param('Reminder times') this.reminders,
+  });
+
+  final DateTime opensAt;
+  final DateTime? closesAt;
+  final String? planDate;
+  final List<DateTime>? reminders;
+}
+
+@AgentAction(description: 'Check a coupon')
+Future<String> checkCoupon({
+  @Param('Valid from', format: ParamFormat.date) required String validFrom,
+  @Param('Announced at', format: ParamFormat.dateTime) String? announcedAt,
+}) async => validFrom;
+
+@AgentAction(description: 'Schedule a pickup', risk: Risk.write)
+Future<String> schedulePickup({
+  @Param('Pickup time') required DateTime pickupAt,
+  @Param('Return by', format: ParamFormat.date) required DateTime returnBy,
+  @Param('Done when') DateTime? doneWhen,
+  @Param('Alternate times') List<DateTime>? alternates,
+}) async => pickupAt.toIso8601String();
+
+@AgentAction(description: 'Collect blackout dates')
+Future<String> collectBlackouts({
+  @Param('Blackout dates', format: ParamFormat.date) required List<String> dates,
+  @Param('Blackout times', format: ParamFormat.dateTime) List<String>? times,
+}) async => dates.length.toString();
+'''),
+    );
+  });
+
+  test('a record class from another file gets a prefixed import', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/remote_models.dart': actionSource('''
+enum RemoteKind { a, b }
+
+@ActionObject()
+class RemoteLine {
+  const RemoteLine({
+    @Param('Sku') required this.sku,
+    @Param('Kind') this.kind = RemoteKind.a,
+  });
+
+  final String sku;
+  final RemoteKind kind;
+}
+'''),
+        'shikkit_generator|lib/remote_actions.dart': actionSource('''
+import 'remote_models.dart';
+
+@AgentAction(description: 'Submit a remote line', risk: Risk.write)
+Future<String> submitRemoteLine(@Param('Remote line') RemoteLine line) async =>
+    line.sku;
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_generator', 'lib/remote_actions.shikkit.dart'),
+    );
+    expect(
+      actual,
+      contains("import 'package:shikkit_generator/remote_models.dart'"),
+    );
+    // dart_style wraps the long import; assert the pieces it cannot reorder.
+    expect(actual, contains('as record0'));
+    expect(actual, contains('show RemoteLine;'));
+    expect(
+      actual,
+      contains('record0.RemoteLine _decodeRemoteLine(Object? value)'),
+    );
+    // A record-field enum from another file is imported and prefixed too.
+    expect(actual, contains('show RemoteKind;'));
+    expect(
+      actual,
+      contains('record1.RemoteKind.values.byName(map[\'kind\'] as String)'),
+    );
+    expect(actual, contains(': (record1.RemoteKind.a)'));
+  });
+
+  test('a record class in a part file imports its library', () async {
+    final readerWriter = await annotationsReader();
+    readerWriter.testing.writeString(
+      AssetId('shikkit_generator', 'lib/part_models.dart'),
+      "import 'package:shikkit_annotations/shikkit_annotations.dart';\n"
+      "part 'part_line.dart';\n",
+    );
+    readerWriter.testing.writeString(
+      AssetId('shikkit_generator', 'lib/part_line.dart'),
+      "part of 'part_models.dart';\n"
+      '@ActionObject()\n'
+      'class PartLine {\n'
+      "  const PartLine({@Param('Id') required this.id});\n"
+      '  final String id;\n'
+      '}\n',
+    );
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/part_actions.dart': actionSource('''
+import 'part_models.dart';
+
+@AgentAction(description: 'Submit one line')
+Future<String> submitLine(@Param('Line') PartLine line) async => line.id;
+'''),
+      },
+      generateFor: {'shikkit_generator|lib/part_actions.dart'},
+      rootPackage: 'shikkit_generator',
+      flattenOutput: true,
+      readerWriter: readerWriter,
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_generator', 'lib/part_actions.shikkit.dart'),
+    );
+    expect(actual, contains('package:shikkit_generator/part_models.dart'));
+    expect(actual, isNot(contains('part_line.dart')));
+  });
+
   test('checked-in equivalence fixture matches generator output', () async {
     final source = _readRepoFile(
       'packages/shikkit_core/test/equivalence_actions.dart',

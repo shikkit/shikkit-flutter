@@ -70,8 +70,58 @@ Future<Order> submitOrder(String addressId, String paymentMethodId) => ...;
 
 **Notes**
 - The generator scans top-level functions; annotated non-top-level functions are rejected with a clear build error.
-- v1 supported parameter types: primitives, enums, lists, and simple classes with `toJson`/`fromJson`. Unsupported types fail with a clear build error.
+- Supported parameter types: primitives, enums, lists, `DateTime` (`date`/`date-time` formats via `@Param(format: ParamFormat.date)`), and records — a class annotated `@ActionObject()` used directly or as `List<Record>`. Records nest at most three levels deep (a list of records counts as one level); lists of lists are not supported. Enums and record classes must be public: the generated file is a separate library, so a private one fails with a clear build error. Unsupported types fail with a clear build error.
 - A **no-codegen fallback** (manual `AgentTool(...)` registration) is provided for developers who avoid `build_runner`.
+
+A record parameter, generated path:
+
+```dart
+@ActionObject()
+class OrderLine {
+  const OrderLine({
+    @Param('Product id') required this.productId,
+    @Param('Quantity') required this.quantity,
+  });
+  final String productId;
+  final int quantity;
+}
+
+@AgentAction(
+  description: 'Place the order',
+  risk: Risk.critical,
+  requiresConfirmation: true,
+)
+Future<Order> submitOrder(
+  @Param('The order lines') List<OrderLine> lines,
+  @Param(format: ParamFormat.date) DateTime expiry,
+) => ...;
+```
+
+The same action by hand, on the no-codegen path:
+
+```dart
+AgentTool(
+  name: 'submitOrder',
+  description: 'Place the order',
+  risk: Risk.critical,
+  requiresConfirmation: true,
+  params: [
+    ParamSpec.list(
+      'lines',
+      'The order lines',
+      'object',
+      properties: [
+        ParamSpec.string('productId', 'Product id'),
+        ParamSpec.integer('quantity', 'Quantity'),
+      ],
+    ),
+    ParamSpec.string('expiry', 'Last valid day', format: 'date'),
+  ],
+  handler: (args, ctx) => ...,
+);
+```
+
+Both produce the same tool definition; on the generated path the handler receives typed values (`List<OrderLine>`, `DateTime`), on the manual path plain maps and lists. Every field of a record is validated before the handler runs, and the confirmation card shows one line per field. Field descriptions are sent with every request — keep them short.
 
 ---
 

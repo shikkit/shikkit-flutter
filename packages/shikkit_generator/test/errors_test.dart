@@ -5,8 +5,12 @@ import 'package:test/test.dart';
 
 import 'harness.dart';
 
+const _supportedClause =
+    'Supported: String, int, double, num, bool, enums, and List of those '
+    '(optionally nullable).';
+
 const _unsupported =
-    "shikkit: parameter 'p' of 'fn' has unsupported type 'DateTime'. "
+    "shikkit: parameter 'p' of 'fn' has unsupported type 'Duration'. "
     'Supported: String, int, double, num, bool, enums, and List of those '
     '(optionally nullable).';
 
@@ -16,11 +20,11 @@ void main() {
       'bad_type.dart',
       actionSource('''
 @AgentAction(description: 'Schedule an item')
-Future<String> fn(@Param('When') DateTime p) async => p.toString();
+Future<String> fn(@Param('For how long') Duration p) async => p.toString();
 '''),
     );
     _expectMessage(result, _unsupported);
-    expect(result.errors.single, contains('DateTime p'));
+    expect(result.errors.single, contains('Duration p'));
   });
 
   test('empty description', () async {
@@ -88,7 +92,7 @@ void host() {
 Future<String> getItemStatus(@Param('Item id') String id) async => id;
 
 @AgentAction(description: '')
-Future<String> fn(@Param('When') DateTime p) async => p.toString();
+Future<String> fn(@Param('For how long') Duration p) async => p.toString();
 '''),
     );
     expect(result.succeeded, isFalse);
@@ -159,7 +163,7 @@ Future<String> fn(@Param('Item id') String id) async => id;
 Future<String> getItemStatus(@Param('Item id') String id) async => id;
 
 @AgentAction(description: '')
-Future<String> fn(@Param('When') DateTime p) async => p.toString();
+Future<String> fn(@Param('For how long') Duration p) async => p.toString();
 '''),
     );
     expect(result.succeeded, isFalse);
@@ -167,6 +171,524 @@ Future<String> fn(@Param('When') DateTime p) async => p.toString();
     for (final error in result.errors) {
       expect(error.split('\n').first, startsWith('shikkit:'));
     }
+  });
+
+  test('record class is generic', () async {
+    final result = await _fail(
+      'record_generic.dart',
+      actionSource('''
+@ActionObject()
+class Box<T> {
+  const Box({@Param('Value') required this.value});
+
+  final T value;
+}
+
+@AgentAction(description: 'Hold a box')
+Future<String> fn(@Param('Box') Box p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses record class 'Box', which is "
+      'generic.',
+    );
+  });
+
+  test('record class is abstract', () async {
+    final result = await _fail(
+      'record_abstract.dart',
+      actionSource('''
+@ActionObject()
+abstract class Line {
+  const Line({@Param('Label') required this.label});
+
+  final String label;
+}
+
+@AgentAction(description: 'Hold a line')
+Future<String> fn(@Param('Line') Line p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses record class 'Line', which is "
+      'abstract.',
+    );
+  });
+
+  test('record class is private', () async {
+    final result = await _fail(
+      'record_private.dart',
+      actionSource('''
+@ActionObject()
+class _Line {
+  const _Line({@Param('Label') required this.label});
+
+  final String label;
+}
+
+@AgentAction(description: 'Hold a line')
+Future<String> fn(@Param('Line') _Line p) async => p.label;
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses record class '_Line', which is "
+      'private.',
+    );
+  });
+
+  test('record field enum is private', () async {
+    final result = await _fail(
+      'record_enum_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priority') required this.priority});
+
+  final _Priority priority;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priority' uses enum '_Priority', "
+      'which is private.',
+    );
+    expect(result.errors.single, contains('enum _Priority'));
+  });
+
+  test('record field list of a private enum', () async {
+    final result = await _fail(
+      'record_enum_list_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priorities') required this.priorities});
+
+  final List<_Priority> priorities;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priorities' uses enum "
+      "'_Priority', which is private.",
+    );
+  });
+
+  test('record field default of a private enum', () async {
+    final result = await _fail(
+      'record_enum_default_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priority') this.priority = _Priority.low});
+
+  final _Priority priority;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priority' uses enum '_Priority', "
+      'which is private.',
+    );
+  });
+
+  test('top-level private enum parameter', () async {
+    final result = await _fail(
+      'enum_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@AgentAction(description: 'Pick a priority')
+Future<String> fn(@Param('Priority') _Priority p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses enum '_Priority', which is "
+      'private.',
+    );
+  });
+
+  test('record class has no unnamed generative constructor', () async {
+    final result = await _fail(
+      'record_named_ctor.dart',
+      actionSource('''
+@ActionObject()
+class Line {
+  const Line.named({@Param('Label') required this.label});
+
+  final String label;
+}
+
+@AgentAction(description: 'Hold a line')
+Future<String> fn(@Param('Line') Line p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses record class 'Line', which has no "
+      'unnamed generative constructor.',
+    );
+  });
+
+  test('record class has no fields', () async {
+    final result = await _fail(
+      'record_no_fields.dart',
+      actionSource('''
+@ActionObject()
+class Line {
+  const Line();
+}
+
+@AgentAction(description: 'Hold a line')
+Future<String> fn(@Param('Line') Line p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses record class 'Line', which has no "
+      'fields.',
+    );
+  });
+
+  test('record type directly contains itself', () async {
+    final result = await _fail(
+      'record_cycle_direct.dart',
+      actionSource('''
+@ActionObject()
+class Node {
+  const Node({@Param('Child') required this.child});
+
+  final Node child;
+}
+
+@AgentAction(description: 'Hold a node')
+Future<String> fn(@Param('Root') Node p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.child' has a record type 'Node' "
+      'that contains itself.',
+    );
+  });
+
+  test('record type contains itself through a second class', () async {
+    final result = await _fail(
+      'record_cycle_pair.dart',
+      actionSource('''
+@ActionObject()
+class First {
+  const First({@Param('Second') required this.second});
+
+  final Second second;
+}
+
+@ActionObject()
+class Second {
+  const Second({@Param('First') required this.first});
+
+  final First first;
+}
+
+@AgentAction(description: 'Hold a pair')
+Future<String> fn(@Param('Start') First p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.second.first' has a record type "
+      "'First' that contains itself.",
+    );
+  });
+
+  test('records nest more than three levels deep', () async {
+    final result = await _fail(
+      'record_too_deep.dart',
+      actionSource('''
+@ActionObject()
+class L1 {
+  const L1({@Param('Level two') required this.two});
+
+  final L2 two;
+}
+
+@ActionObject()
+class L2 {
+  const L2({@Param('Level three') required this.three});
+
+  final L3 three;
+}
+
+@ActionObject()
+class L3 {
+  const L3({@Param('Level four') required this.four});
+
+  final L4 four;
+}
+
+@ActionObject()
+class L4 {
+  const L4({@Param('Name') required this.name});
+
+  final String name;
+}
+
+@AgentAction(description: 'Go deep')
+Future<String> fn(@Param('Deep') L1 p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' nests records more than 3 levels deep.",
+    );
+  });
+
+  test('format on an int parameter', () async {
+    final result = await _fail(
+      'format_int.dart',
+      actionSource('''
+@AgentAction(description: 'Count items')
+Future<String> fn({@Param('Count', format: ParamFormat.date) int p}) async =>
+    'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a format on unsupported type 'int'. "
+      'A format applies to String, DateTime, or a list of either.',
+    );
+  });
+
+  test('format on an enum parameter', () async {
+    final result = await _fail(
+      'format_enum.dart',
+      actionSource('''
+enum Kind { a, b }
+
+@AgentAction(description: 'Pick a kind')
+Future<String> fn(@Param('Kind', format: ParamFormat.date) Kind p) async =>
+    'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a format on unsupported type "
+      "'Kind'. A format applies to String, DateTime, or a list of either.",
+    );
+  });
+
+  test('format on a record parameter', () async {
+    final result = await _fail(
+      'format_record.dart',
+      actionSource('''
+@ActionObject()
+class Line {
+  const Line({@Param('Label') required this.label});
+
+  final String label;
+}
+
+@AgentAction(description: 'Hold a line')
+Future<String> fn(@Param('Line', format: ParamFormat.date) Line p) async =>
+    'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a format on unsupported type "
+      "'Line'. A format applies to String, DateTime, or a list of either.",
+    );
+  });
+
+  test('format on an ActionContext parameter', () async {
+    final result = await _fail(
+      'format_context.dart',
+      actionSource('''
+@AgentAction(description: 'Hold a context')
+Future<String> fn(@Param('Ctx', format: ParamFormat.date) ActionContext p) async =>
+    'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a format on unsupported type "
+      "'ActionContext'. A format applies to String, DateTime, or a list of "
+      'either.',
+    );
+  });
+
+  test('record field default that is a const object', () async {
+    final result = await _fail(
+      'record_const_default.dart',
+      actionSource('''
+@ActionObject()
+class Tag {
+  const Tag({@Param('Label') required this.label});
+
+  final String label;
+}
+
+@ActionObject()
+class Order {
+  const Order({@Param('Fallback') this.fallback = const Tag('x')});
+
+  final Tag? fallback;
+}
+
+@AgentAction(description: 'Hold an order')
+Future<String> fn(@Param('Order') Order p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.fallback' has a default value "
+      'that cannot be generated.',
+    );
+  });
+
+  test('record default from a prefixed class that is not null', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/prefixed_models.dart': actionSource('''
+@ActionObject()
+class Remote {
+  const Remote({@Param('Code') required this.code});
+
+  final String code;
+}
+'''),
+        'shikkit_generator|lib/prefixed_defaults.dart': actionSource('''
+import 'prefixed_models.dart';
+
+@AgentAction(description: 'Use a default record')
+Future<String> fn({@Param('Remote') Remote? p = const Remote(code: 'x')}) async =>
+    p?.code ?? 'none';
+'''),
+      },
+      outputs: const {},
+      readerWriter: await annotationsReader(),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a default value that cannot be "
+      'generated.',
+    );
+  });
+
+  test('record list default from a prefixed class that is not null', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/prefixed_list_models.dart': actionSource('''
+@ActionObject()
+class Remote {
+  const Remote({@Param('Code') required this.code});
+
+  final String code;
+}
+'''),
+        'shikkit_generator|lib/prefixed_list_defaults.dart': actionSource('''
+import 'prefixed_list_models.dart';
+
+@AgentAction(description: 'Use a default record list')
+Future<String> fn({
+  @Param('Remotes') List<Remote>? p = const [Remote(code: 'x')],
+}) async => p?.first.code ?? 'none';
+'''),
+      },
+      outputs: const {},
+      readerWriter: await annotationsReader(),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a default value that cannot be "
+      'generated.',
+    );
+  });
+
+  test('unsupported record field types', () async {
+    final result = await _fail(
+      'record_bad_fields.dart',
+      actionSource('''
+class Plain {
+  const Plain();
+}
+
+@ActionObject()
+class Holder {
+  const Holder({@Param('Holder') required this.holder});
+
+  final Plain holder;
+}
+
+@ActionObject()
+class Grid {
+  const Grid({@Param('Matrix') required this.matrix});
+
+  final List<List<String>> matrix;
+}
+
+@ActionObject()
+class CtxBox {
+  const CtxBox({@Param('Context') required this.context});
+
+  final ActionContext context;
+}
+
+@AgentAction(description: 'Hold things')
+Future<String> fn({
+  @Param('Holder') required Holder order,
+  @Param('Grid') required Grid grid,
+  @Param('Ctx box') required CtxBox ctxBox,
+}) async => 'x';
+'''),
+    );
+    expect(result.succeeded, isFalse);
+    final messages = result.errors.map((error) => error.split('\n').first);
+    expect(
+      messages,
+      contains(
+        "shikkit: parameter 'order' of 'fn' at 'order.holder' has "
+        "unsupported type 'Plain'. $_supportedClause",
+      ),
+    );
+    expect(
+      messages,
+      contains(
+        "shikkit: parameter 'grid' of 'fn' at 'grid.matrix' has unsupported "
+        "type 'List<List<String>>'. $_supportedClause",
+      ),
+    );
+    expect(
+      messages,
+      contains(
+        "shikkit: parameter 'ctxBox' of 'fn' at 'ctxBox.context' has "
+        "unsupported type 'ActionContext'. $_supportedClause",
+      ),
+    );
+    expect(messages, hasLength(3));
   });
 
   test('critical with requiresConfirmation false is allowed', () async {
