@@ -119,6 +119,7 @@ If any annotated function in a library fails, that library produces no output fi
 - `shikkit: parameter 'p' of 'fn' has a record type 'C' that contains itself.`
 - `shikkit: parameter 'p' of 'fn' nests records more than 3 levels deep.`
 - `shikkit: parameter 'p' of 'fn' uses record class 'C', which is generic.` (also: `is abstract.`, `is private.`, `has no unnamed generative constructor.`, `has no fields.`)
+- `shikkit: parameter 'p' of 'fn' uses enum 'E', which is private.`
 - `shikkit: parameter 'p' of 'fn' has a format on unsupported type 'T'. A format applies to String, DateTime, or a list of either.`
 - `shikkit: parameter 'p' of 'fn' has a default value that cannot be generated.`
 - `shikkit: 'fn' needs a non-empty description.`

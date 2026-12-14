@@ -239,6 +239,96 @@ Future<String> fn(@Param('Line') _Line p) async => p.label;
     );
   });
 
+  test('record field enum is private', () async {
+    final result = await _fail(
+      'record_enum_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priority') required this.priority});
+
+  final _Priority priority;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priority' uses enum '_Priority', "
+      'which is private.',
+    );
+    expect(result.errors.single, contains('enum _Priority'));
+  });
+
+  test('record field list of a private enum', () async {
+    final result = await _fail(
+      'record_enum_list_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priorities') required this.priorities});
+
+  final List<_Priority> priorities;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priorities' uses enum "
+      "'_Priority', which is private.",
+    );
+  });
+
+  test('record field default of a private enum', () async {
+    final result = await _fail(
+      'record_enum_default_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@ActionObject()
+class Task {
+  const Task({@Param('Priority') this.priority = _Priority.low});
+
+  final _Priority priority;
+}
+
+@AgentAction(description: 'Hold a task')
+Future<String> fn(@Param('Task') Task p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' at 'p.priority' uses enum '_Priority', "
+      'which is private.',
+    );
+  });
+
+  test('top-level private enum parameter', () async {
+    final result = await _fail(
+      'enum_private.dart',
+      actionSource('''
+enum _Priority { low, high }
+
+@AgentAction(description: 'Pick a priority')
+Future<String> fn(@Param('Priority') _Priority p) async => 'x';
+'''),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' uses enum '_Priority', which is "
+      'private.',
+    );
+  });
+
   test('record class has no unnamed generative constructor', () async {
     final result = await _fail(
       'record_named_ctor.dart',

@@ -70,7 +70,7 @@ Future<Order> submitOrder(String addressId, String paymentMethodId) => ...;
 
 **Notes**
 - The generator scans top-level functions; annotated non-top-level functions are rejected with a clear build error.
-- Supported parameter types: primitives, enums, lists, `DateTime` (`date`/`date-time` formats via `@Param(format: ParamFormat.date)`), and records — a class annotated `@ActionObject()` used directly or as `List<Record>`. Records nest at most three levels deep (a list of records counts as one level); lists of lists are not supported. Unsupported types fail with a clear build error.
+- Supported parameter types: primitives, enums, lists, `DateTime` (`date`/`date-time` formats via `@Param(format: ParamFormat.date)`), and records — a class annotated `@ActionObject()` used directly or as `List<Record>`. Records nest at most three levels deep (a list of records counts as one level); lists of lists are not supported. Enums and record classes must be public: the generated file is a separate library, so a private one fails with a clear build error. Unsupported types fail with a clear build error.
 - A **no-codegen fallback** (manual `AgentTool(...)` registration) is provided for developers who avoid `build_runner`.
 
 A record parameter, generated path:

@@ -40,6 +40,24 @@ InvalidGenerationSourceError recordClassProblem({
   );
 }
 
+/// The enum used by [parameterName] of [functionName] is private.
+///
+/// The generated file is a separate library, so it can never name the enum:
+/// not through an import, not bare. Reject it here with a clear build error.
+InvalidGenerationSourceError privateEnum({
+  required Element element,
+  required String parameterName,
+  required String functionName,
+  required String enumName,
+  String? path,
+}) {
+  return InvalidGenerationSourceError(
+    '${_structuredPrefix(parameterName, functionName, path)} uses enum '
+    "'$enumName', which is private.",
+    element: element,
+  );
+}
+
 /// The record type used by [parameterName] of [functionName] contains itself.
 InvalidGenerationSourceError recordCycle({
   required Element element,

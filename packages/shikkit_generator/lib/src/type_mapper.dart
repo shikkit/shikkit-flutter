@@ -322,7 +322,7 @@ class _RecordMapper {
         typeElement: recordClass,
       );
     }
-    final scalar = _scalar(type);
+    final scalar = _scalarOrError(type, path: path);
     if (scalar == null) return null;
     return TypeMapping(
       schemaType: scalar.schemaType,
@@ -368,7 +368,7 @@ class _RecordMapper {
         format: format ?? 'date-time',
       );
     }
-    final scalar = _scalar(item);
+    final scalar = _scalarOrError(item, path: path);
     if (scalar == null) return null;
     return TypeMapping(
       schemaType: 'list',
@@ -380,6 +380,29 @@ class _RecordMapper {
       format: scalar.schemaType == 'string' ? format : null,
       typeElement: scalar.typeElement,
     );
+  }
+
+  /// The scalar for [type], or null after recording an error. A private enum
+  /// is rejected like a private record class: the generated file is a
+  /// separate library and can never name it, so a decode reference or default
+  /// written into it would not resolve.
+  _Scalar? _scalarOrError(DartType type, {required String? path}) {
+    final scalar = _scalar(type);
+    if (scalar == null) return null;
+    final element = scalar.typeElement;
+    if (element != null && element.isPrivate) {
+      errors.add(
+        privateEnum(
+          element: element,
+          parameterName: parameterName,
+          functionName: functionName,
+          path: path,
+          enumName: element.name ?? '_',
+        ),
+      );
+      return null;
+    }
+    return scalar;
   }
 
   /// Reads the fields of a record class, or null after recording an error.
