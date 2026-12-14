@@ -507,6 +507,24 @@ Future<String> submitLine(@Param('Line') PartLine line) async => line.id;
     expect(withoutNote, actual);
   });
 
+  test('checked-in decimal reading fixture matches generator output', () async {
+    await _expectFixture('reading_decimal_actions.dart');
+  });
+
+  test('checked-in enum reading fixture matches generator output', () async {
+    await _expectFixture(
+      'reading_enum_actions.dart',
+      extraFiles: ['reading_enums.dart'],
+    );
+  });
+
+  test('checked-in names reading fixture matches generator output', () async {
+    await _expectFixture(
+      'reading_names_actions.dart',
+      extraFiles: ['reading_enums.dart'],
+    );
+  });
+
   test('a library with no actions writes nothing', () async {
     final result = await _build('plain.dart', 'int value = 1;\n', outputs: {});
     expect(result.succeeded, isTrue);
@@ -524,6 +542,44 @@ Future<void> _expect(String fileName, String source) async {
   final goldenName = output.replaceFirst('.shikkit.dart', '.txt');
   _capture(goldenName, actual);
   expect(actual, _golden(goldenName));
+}
+
+/// Builds the checked-in fixture [actionsFile] (plus [extraFiles] it imports)
+/// from `shikkit_core/test` and expects the output to equal the checked-in
+/// `<stem>.shikkit.dart`. Inputs are placed under `test/`, so imports between
+/// fixture files are generated as relative paths.
+Future<void> _expectFixture(
+  String actionsFile, {
+  List<String> extraFiles = const [],
+}) async {
+  final inputs = <String, String>{
+    for (final file in [actionsFile, ...extraFiles])
+      'shikkit_generator|test/$file': _readRepoFile(
+        'packages/shikkit_core/test/$file',
+      ),
+  };
+  final result = await testBuilder(
+    shikKitBuilder(BuilderOptions.empty),
+    inputs,
+    flattenOutput: true,
+    readerWriter: await annotationsReader(),
+  );
+  expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+  final stem = actionsFile.replaceFirst(RegExp(r'\.dart$'), '');
+  final actual = result.readerWriter.testing.readString(
+    AssetId('shikkit_generator', 'test/$stem.shikkit.dart'),
+  );
+  // Capture before reading the checked-in fixture, so a new fixture can be
+  // captured while it does not exist yet.
+  _capture('$stem.txt', actual);
+  final checkedIn = _readRepoFile(
+    'packages/shikkit_core/test/$stem.shikkit.dart',
+  );
+  final withoutNote = checkedIn.replaceFirst(
+    '// Checked-in generator output for equivalence tests.\n',
+    '',
+  );
+  expect(withoutNote, actual);
 }
 
 /// Writes generated output when [GOLDEN_CAPTURE_DIR] is set (parity runner).

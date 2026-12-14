@@ -235,14 +235,19 @@ ParameterMapping mapParameter({
       ),
     );
   }
-  final recordClass = mapping.typeElement;
+  final element = mapping.typeElement;
   final isRecord =
       mapping.schemaType == 'object' ||
       (mapping.schemaType == 'list' && mapping.itemType == 'object');
-  if (isRecord &&
-      recordClass != null &&
+  // A top-level default is copied as source text, which names an imported-only
+  // record class or enum bare; the generated file cannot resolve it. Kit enums
+  // are always imported there, so they keep their defaults.
+  final unnameable =
+      isRecord || (mapping.isEnum && element != null && !isKitEnum(element));
+  if (unnameable &&
+      element != null &&
       sourceLibrary != null &&
-      !_exportedFrom(sourceLibrary, recordClass) &&
+      !_exportedFrom(sourceLibrary, element) &&
       parameter.hasDefaultValue &&
       (parameter.defaultValueCode ?? '').trim() != 'null') {
     return ParameterMapping.fail(
@@ -260,6 +265,21 @@ ParameterMapping mapParameter({
 /// an extra import in the generated file.
 bool exportedFrom(LibraryElement sourceLibrary, InterfaceElement element) =>
     _exportedFrom(sourceLibrary, element);
+
+/// True when [element] is an enum declared under `lib/` of one of the kit
+/// packages.
+///
+/// The generated file always imports `shikkit_annotations` and
+/// `shikkit_core`, so such an enum is named bare, including in a default.
+/// Libraries under `lib/` have `package:` URIs; anything else, such as a test
+/// folder, is not reachable through those imports.
+bool isKitEnum(InterfaceElement element) {
+  if (element is! EnumElement) return false;
+  final uri = element.library.uri;
+  if (uri.scheme != 'package') return false;
+  final package = uri.pathSegments.first;
+  return package == 'shikkit_annotations' || package == 'shikkit_core';
+}
 
 bool _exportedFrom(LibraryElement sourceLibrary, InterfaceElement element) {
   final name = element.name;
