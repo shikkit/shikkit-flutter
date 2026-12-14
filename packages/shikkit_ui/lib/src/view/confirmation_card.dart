@@ -12,6 +12,12 @@ import 'message_bubble.dart';
 /// Values longer than this collapse behind a show-more control.
 const int _collapseAfter = 80;
 
+/// Joins the segments of one record field path into an expansion key.
+///
+/// NUL cannot occur in a parameter name, so a field path can never collide
+/// with a top-level argument key or with another field's path.
+const String _recordPathSep = '\u0000';
+
 /// Detail widget built once per [ConfirmationEntry].
 ///
 /// A null [widget] means the builder was absent, returned null, or threw, so
@@ -324,6 +330,9 @@ class _ConfirmationCardState extends State<ConfirmationCard> {
     Object? raw,
     double gap,
   ) {
+    if (raw is Map || _holdsRecords(raw)) {
+      return _structuredArgument(key, raw, gap);
+    }
     final theme = AgentChatTheme.of(context);
     final value = raw == null ? '' : '$raw';
     final long = value.length > _collapseAfter;
@@ -364,6 +373,178 @@ class _ConfirmationCardState extends State<ConfirmationCard> {
       ),
     );
   }
+
+  /// Whether [value] is a list that contains a record.
+  bool _holdsRecords(Object? value) {
+    return value is List && value.any((item) => item is Map);
+  }
+
+  /// One record or list-of-records argument: a label line, then one line per
+  /// field, one theme gap of start indentation per nesting depth. Numbered
+  /// lines mark the items of a record list. Records never render as raw data.
+  Widget _structuredArgument(String key, Object? raw, double gap) {
+    return Padding(
+      padding: EdgeInsetsDirectional.only(top: gap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _structuredLine(
+            '${argumentDisplayLabel(context, widget.entry.request.actionName, key, widget.actions)}:',
+            depth: 0,
+            gap: gap,
+          ),
+          ..._structuredChildren(key, raw, 1, gap),
+        ],
+      ),
+    );
+  }
+
+  /// Lines below a record or record-list label: the map's fields at [depth],
+  /// or one numbered line per list item with the item's lines one depth
+  /// deeper. Absent fields produce no line; a null value shows empty.
+  List<Widget> _structuredChildren(
+    String path,
+    Object? value,
+    int depth,
+    double gap,
+  ) {
+    if (value is Map) {
+      return [
+        // Host-built maps need not be typed by String keys.
+        for (final field in value.entries)
+          if (field.value is Map || _holdsRecords(field.value))
+            ..._nestedRecord(path, '${field.key}', field.value, depth, gap)
+          else
+            _fieldLine(path, '${field.key}', field.value, depth, gap),
+      ];
+    }
+    if (value is List) {
+      return [
+        for (var i = 0; i < value.length; i++) ...[
+          _structuredLine('${i + 1}.', depth: depth, gap: gap),
+          ..._structuredChildren(
+            _childPath(path, '$i'),
+            value[i],
+            depth + 1,
+            gap,
+          ),
+        ],
+      ];
+    }
+    // A lone value under a numbered line; validation rules these out, but a
+    // null item still shows empty rather than nothing.
+    return [
+      _structuredLine(value == null ? '' : '$value', depth: depth, gap: gap),
+    ];
+  }
+
+  /// A field holding a nested record (or record list): its own label line at
+  /// [depth], then its children one depth deeper.
+  List<Widget> _nestedRecord(
+    String path,
+    String name,
+    Object? value,
+    int depth,
+    double gap,
+  ) {
+    return [
+      _structuredLine('$name:', depth: depth, gap: gap),
+      ..._structuredChildren(_childPath(path, name), value, depth + 1, gap),
+    ];
+  }
+
+  /// One label or numbered line, indented [depth] theme gaps from the start
+  /// side, aligned to the layout's start side.
+  Widget _structuredLine(
+    String text, {
+    required int depth,
+    required double gap,
+  }) {
+    final theme = AgentChatTheme.of(context);
+    final direction = detectTextDirection(text, Directionality.of(context));
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: depth * gap),
+      child: Text(
+        text,
+        style: theme.messageStyle,
+        textAlign: _recordLineAlign(direction),
+        textDirection: direction,
+      ),
+    );
+  }
+
+  /// One `name: value` field line, collapsing past [_collapseAfter] like a
+  /// scalar argument. The expansion key is the field's full path, so two
+  /// items with the same field expand independently.
+  Widget _fieldLine(
+    String path,
+    String name,
+    Object? value,
+    int depth,
+    double gap,
+  ) {
+    final theme = AgentChatTheme.of(context);
+    final strings = ShikKitLocalizations.of(context);
+    final valueText = value == null ? '' : '$value';
+    final text = '$name: $valueText';
+    final fieldPath = _childPath(path, name);
+    final long = valueText.length > _collapseAfter;
+    final expanded = _expanded.contains(fieldPath);
+    final direction = detectTextDirection(
+      valueText,
+      Directionality.of(context),
+    );
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: depth * gap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            text,
+            style: theme.messageStyle,
+            textAlign: _recordLineAlign(direction),
+            textDirection: direction,
+            maxLines: long && !expanded ? 2 : null,
+            overflow: long && !expanded ? TextOverflow.ellipsis : null,
+          ),
+          if (long)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: () {
+                  setState(() {
+                    if (expanded) {
+                      _expanded.remove(fieldPath);
+                    } else {
+                      _expanded.add(fieldPath);
+                    }
+                  });
+                },
+                child: Text(expanded ? strings.showLess : strings.showMore),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Alignment of every line inside a record or record list: the layout's
+  /// start side, right in an RTL layout and left otherwise.
+  ///
+  /// [TextAlign.start] resolves against the line's own [TextDirection], which
+  /// comes from the line's value — so a left-to-right value in an RTL layout
+  /// would drift to the far side, away from the indentation, and the nesting
+  /// would stop being visible. Such a line aligns with [TextAlign.end]
+  /// instead, which against its own direction lands on the layout's start
+  /// side.
+  TextAlign _recordLineAlign(TextDirection lineDirection) {
+    return lineDirection == Directionality.of(context)
+        ? TextAlign.start
+        : TextAlign.end;
+  }
+
+  String _childPath(String parent, String child) =>
+      '$parent$_recordPathSep$child';
 
   /// One decision control. [color] is the button's foreground token; the
   /// rendered ink can differ — the filled Approve labels itself with the
