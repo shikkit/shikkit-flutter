@@ -1,3 +1,7 @@
+## Unreleased
+
+- Documents the accepted `analyzer`, `build` and `source_gen` ranges, the `source_gen` 1.x conflict (`floor_generator` 1.5.0) and manual registration as the alternative (CR-0018).
+
 ## 1.2.0
 
 - Renamed from agent_kit_generator before the first publish (CR-0012).
