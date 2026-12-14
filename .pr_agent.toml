@@ -22,6 +22,7 @@ glob = [
   "**/*.mocks.dart",
   "**/*.shikkit.dart",
   "**/test/goldens/**",
+  "**/test/golden/**",
   "**/*.png",
   "**/*.woff2",
   "**/pubspec.lock",

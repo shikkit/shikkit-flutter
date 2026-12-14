@@ -30,7 +30,9 @@ jobs:
           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A large-diff review with reasoning can legitimately run 10-15 minutes
+    # (describe ~3 min + review + fallback); 20 cut it too close (PR #6).
+    timeout-minutes: 30
     permissions:
       contents: read
       issues: write
@@ -54,11 +56,18 @@ jobs:
           # custom_model_max_tokens every tool fails. 200K is the conservative
           # coding-endpoint figure from https://docs.z.ai/devpack/tool/others.
           config.custom_model_max_tokens: "200000"
-          # Prompt cap; max_output_tokens is reserved out of it, so it must stay
-          # well above 32000 (default 32000 - 32000 leaves no input capacity).
-          config.max_model_tokens: "120000"
-          config.max_output_tokens: "32000"
-          config.ai_timeout: "600"
+          # Prompt cap; max_output_tokens is reserved out of it, so it must keep
+          # enough input capacity for this repo's largest full diffs
+          # (180000 - 96000 = 84000; PR #6 reviewed a 62K-token diff).
+          config.max_model_tokens: "180000"
+          # glm-5.3 reasons by default on this endpoint and reasoning counts
+          # against max_tokens: with 32000 a large review spent the whole budget
+          # thinking and returned an empty answer (PR #6, run 49336733966).
+          # 96000 gives thinking room; verified accepted by both models.
+          config.max_output_tokens: "96000"
+          # 62K-token diffs think for many minutes; 600 was nearly exhausted by
+          # the truncated PR #6 calls before any answer could start.
+          config.ai_timeout: "900"
           github_action_config.auto_describe: "true"
           github_action_config.auto_review: "true"
           github_action_config.auto_improve: "false"
