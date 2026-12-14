@@ -77,8 +77,8 @@ class EmittedAction {
   final List<EmittedParam> params;
 }
 
-/// Imports and prefixes for record classes, and record-field enums, that the
-/// source library does not export.
+/// Imports and prefixes for record classes and enums, at the top level and
+/// inside records, that the source library does not export.
 class RecordImports {
   const RecordImports._(this.lines, this._qualified);
 
@@ -95,9 +95,11 @@ class RecordImports {
       _qualified[element] ?? element.name ?? '_';
 }
 
-/// Collects the record types used by [actions] and builds one prefixed import
-/// per type that [sourceLibrary] does not export. [inputPath] is the path of
-/// the file being built, used for relative import URIs.
+/// Collects the record types and enums used by [actions] and builds one
+/// prefixed import per type that [sourceLibrary] does not export. Top-level
+/// enums declared in the kit packages stay bare, because the generated file
+/// always imports both kit packages. [inputPath] is the path of the file being
+/// built, used for relative import URIs.
 RecordImports resolveRecordImports({
   required List<EmittedAction> actions,
   required LibraryElement sourceLibrary,
@@ -109,7 +111,9 @@ RecordImports resolveRecordImports({
         type.schemaType == 'object' ||
         (type.schemaType == 'list' && type.itemType == 'object');
     final element = type.typeElement;
-    if ((isRecordClass || (insideRecord && type.isEnum)) &&
+    final isTopLevelEnum =
+        !insideRecord && type.isEnum && element != null && !isKitEnum(element);
+    if ((isRecordClass || (insideRecord && type.isEnum) || isTopLevelEnum) &&
         element != null &&
         !needed.contains(element)) {
       needed.add(element);
@@ -140,11 +144,11 @@ RecordImports resolveRecordImports({
   return RecordImports._(lines, qualified);
 }
 
-/// `package:` URI for a library under `lib/`, otherwise a path relative to
-/// the directory of the file being built.
+/// `package:` or `dart:` URI as written, otherwise a path relative to the
+/// directory of the file being built.
 String _importUri(InterfaceElement element, String inputPath) {
   final uri = _libraryUri(element);
-  if (uri.scheme == 'package') return uri.toString();
+  if (uri.scheme == 'package' || uri.scheme == 'dart') return uri.toString();
   var path = uri.toString();
   if (uri.scheme == 'asset') {
     // asset://<package>/<path from the package root>
@@ -348,12 +352,13 @@ String _fieldValue(
   _Helpers helpers,
   RecordImports imports,
 ) {
-  final access = "map['${field.name}']";
+  final key = _quote(field.name);
+  final access = 'map[$key]';
   var value = _fieldExpr(access, field.mapping, helpers, imports);
   final defaultValue = field.defaultValue;
   if (defaultValue != null) {
     value =
-        "map.containsKey('${field.name}') ? ($value) : "
+        'map.containsKey($key) ? ($value) : '
         '(${_defaultCode(defaultValue, imports)})';
   }
   return value;
@@ -383,7 +388,7 @@ String _fieldExpr(
       final map = type.itemNullable ? 'item == null ? null : $byName' : byName;
       list = '$list.map((item) => $map).toList()';
     } else if (type.dartType == 'double') {
-      list = '$list.map((item) => (item as num).toDouble()).toList()';
+      list = _decimalList(access, itemNullable: type.itemNullable);
     } else {
       list = '$list.cast<${_castType(type.dartType, type.itemNullable)}>()';
     }
@@ -414,6 +419,16 @@ String _fieldExpr(
     );
   }
   return '$access as ${_castType(type.dartType, type.nullable)}';
+}
+
+/// List expression that converts each decimal item through `num`, because a
+/// whole number arrives as `int` and an `as double` cast would throw. A null
+/// item is kept when [itemNullable] is set.
+String _decimalList(String access, {required bool itemNullable}) {
+  final convert = itemNullable
+      ? 'item == null ? null : (item as num).toDouble()'
+      : '(item as num).toDouble()';
+  return '($access as List<Object?>).map((item) => $convert).toList()';
 }
 
 /// Wraps [inner] in a null check when [type] is nullable. When
@@ -476,7 +491,7 @@ void _writeAction(
     buffer.writeln('    resultView: ${_resultView(view)},');
   }
   final arguments = [
-    for (final param in action.params) _argument(param, helpers),
+    for (final param in action.params) _argument(param, helpers, imports),
   ].join(', ');
   buffer
     ..writeln('    handler: (args, ctx) => ${action.functionName}($arguments),')
@@ -540,15 +555,18 @@ String _properties(List<FieldMapping> fields) {
   return '[${fields.map((field) => _spec(_quote(field.name), _quote(field.description), field.mapping, field.required)).join(', ')}]';
 }
 
-String _argument(EmittedParam param, _Helpers helpers) {
-  final expression = param.type.isContext ? 'ctx' : _value(param, helpers);
+String _argument(EmittedParam param, _Helpers helpers, RecordImports imports) {
+  final expression = param.type.isContext
+      ? 'ctx'
+      : _value(param, helpers, imports);
   if (param.named) return '${param.name}: $expression';
   return expression;
 }
 
-String _value(EmittedParam param, _Helpers helpers) {
+String _value(EmittedParam param, _Helpers helpers, RecordImports imports) {
   final type = param.type;
-  final access = "args['${param.name}']";
+  final key = _quote(param.name);
+  final access = 'args[$key]';
   final String raw;
   if (type.schemaType == 'list') {
     if (type.itemType == 'object') {
@@ -558,7 +576,11 @@ String _value(EmittedParam param, _Helpers helpers) {
       raw = type.nullable ? '$access == null ? null : $list' : list;
     } else if (type.itemType == 'enum') {
       final list =
-          '($access as List<Object?>).map((item) => ${_enumItem(type)}).toList()';
+          '($access as List<Object?>)'
+          '.map((item) => ${_enumItem(type, imports)}).toList()';
+      raw = type.nullable ? '$access == null ? null : $list' : list;
+    } else if (type.dartType == 'double') {
+      final list = _decimalList(access, itemNullable: type.itemNullable);
       raw = type.nullable ? '$access == null ? null : $list' : list;
     } else {
       final list =
@@ -566,7 +588,8 @@ String _value(EmittedParam param, _Helpers helpers) {
       raw = type.nullable ? '$access == null ? null : $list' : list;
     }
   } else if (type.schemaType == 'enum') {
-    final byName = '${type.dartType}.values.byName($access as String)';
+    final byName =
+        '${imports.qualify(type.typeElement!)}.values.byName($access as String)';
     raw = type.nullable ? '$access == null ? null : $byName' : byName;
   } else if (type.schemaType == 'object') {
     raw = helpers.decodeCall(type, access);
@@ -574,18 +597,23 @@ String _value(EmittedParam param, _Helpers helpers) {
     raw = type.nullable
         ? '$access == null ? null : _parseDateTime($access)'
         : '_parseDateTime($access)';
+  } else if (type.dartType == 'double') {
+    // A whole number arrives as `int`; read it through `num` and convert.
+    final convert = '($access as num).toDouble()';
+    raw = type.nullable ? '$access == null ? null : $convert' : convert;
   } else {
     raw = '$access as ${_castType(type.dartType, type.nullable)}';
   }
   final defaultValue = param.defaultValueCode;
   if (!param.required && defaultValue != null) {
-    return "args.containsKey('${param.name}') ? ($raw) : ($defaultValue)";
+    return 'args.containsKey($key) ? ($raw) : ($defaultValue)';
   }
   return raw;
 }
 
-String _enumItem(TypeMapping type) {
-  final byName = '${type.dartType}.values.byName(item as String)';
+String _enumItem(TypeMapping type, RecordImports imports) {
+  final byName =
+      '${imports.qualify(type.typeElement!)}.values.byName(item as String)';
   if (!type.itemNullable) return byName;
   return 'item == null ? null : $byName';
 }

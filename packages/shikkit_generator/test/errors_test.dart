@@ -628,6 +628,204 @@ Future<String> fn({
     );
   });
 
+  test('imported-only enum default is refused', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/enum_default_models.dart': actionSource('''
+enum Mode { a, b }
+'''),
+        'shikkit_generator|lib/enum_default.dart': actionSource('''
+import 'enum_default_models.dart';
+
+@AgentAction(description: 'Pick a mode')
+Future<String> fn({@Param('Mode') Mode p = Mode.a}) async => p.name;
+'''),
+      },
+      outputs: const {},
+      readerWriter: await annotationsReader(),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a default value that cannot be "
+      'generated.',
+    );
+  });
+
+  test('imported-only enum list default is refused', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/enum_list_default_models.dart': actionSource('''
+enum Mode { a, b }
+'''),
+        'shikkit_generator|lib/enum_list_default.dart': actionSource('''
+import 'enum_list_default_models.dart';
+
+@AgentAction(description: 'Pick modes')
+Future<String> fn({
+  @Param('Modes') List<Mode> p = const [Mode.a],
+}) async => p.first.name;
+'''),
+      },
+      outputs: const {},
+      readerWriter: await annotationsReader(),
+    );
+    _expectMessage(
+      result,
+      "shikkit: parameter 'p' of 'fn' has a default value that cannot be "
+      'generated.',
+    );
+  });
+
+  test('null default on a nullable imported-only enum is allowed', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/enum_null_default_models.dart': actionSource('''
+enum Mode { a, b }
+'''),
+        'shikkit_generator|lib/enum_null_default.dart': actionSource('''
+import 'enum_null_default_models.dart';
+
+@AgentAction(description: 'Pick a mode')
+Future<String> fn({@Param('Mode') Mode? p = null}) async => p?.name ?? 'none';
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    expect(result.errors, isEmpty);
+  });
+
+  test('default on an enum declared in the action file is allowed', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/local_enum_default.dart': actionSource('''
+enum Kind { a, b }
+
+@AgentAction(description: 'Pick a kind')
+Future<String> fn({@Param('Kind') Kind p = Kind.a}) async => p.name;
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    expect(result.errors, isEmpty);
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_generator', 'lib/local_enum_default.shikkit.dart'),
+    );
+    expect(actual, contains('Kind.values.byName'));
+    expect(actual, isNot(contains('as record')));
+  });
+
+  test('default on a re-exported enum is allowed', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/exported_enum_models.dart': actionSource('''
+enum Mode { a, b }
+'''),
+        'shikkit_generator|lib/exported_enum_default.dart': actionSource('''
+import 'exported_enum_models.dart';
+export 'exported_enum_models.dart';
+
+@AgentAction(description: 'Pick a mode')
+Future<String> fn({@Param('Mode') Mode p = Mode.a}) async => p.name;
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    expect(result.errors, isEmpty);
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_generator', 'lib/exported_enum_default.shikkit.dart'),
+    );
+    expect(actual, contains('Mode.values.byName'));
+    expect(actual, isNot(contains('as record')));
+  });
+
+  test('enum outside the lib folder of a kit package is imported', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_core|test/outside_lib_models.dart': actionSource('''
+enum Mode { a, b }
+'''),
+        'shikkit_core|test/outside_lib.dart': actionSource('''
+import 'outside_lib_models.dart';
+
+@AgentAction(description: 'Pick a mode')
+Future<String> fn({@Param('Mode') required Mode p}) async => p.name;
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_core', 'test/outside_lib.shikkit.dart'),
+    );
+    expect(actual, contains('record0.Mode.values.byName'));
+  });
+
+  test('default on the kit enum Risk is allowed and stays bare', () async {
+    final result = await testBuilder(
+      shikKitBuilder(BuilderOptions.empty),
+      {
+        'shikkit_generator|lib/kit_enum_default.dart': actionSource('''
+@AgentAction(description: 'Pick a risk')
+Future<String> fn({@Param('Risk') Risk p = Risk.read}) async => p.name;
+'''),
+      },
+      flattenOutput: true,
+      readerWriter: await annotationsReader(),
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    expect(result.errors, isEmpty);
+    final actual = result.readerWriter.testing.readString(
+      AssetId('shikkit_generator', 'lib/kit_enum_default.shikkit.dart'),
+    );
+    expect(actual, contains('Risk.values.byName'));
+    expect(actual, isNot(contains('as record0')));
+  });
+
+  test(
+    'record-field default on an enum from another file is allowed',
+    () async {
+      final result = await testBuilder(
+        shikKitBuilder(BuilderOptions.empty),
+        {
+          'shikkit_generator|lib/field_enum_models.dart': actionSource('''
+enum Mode { a, b }
+
+@ActionObject()
+class Settings {
+  const Settings({@Param('Mode') this.mode = Mode.a});
+
+  final Mode mode;
+}
+'''),
+          'shikkit_generator|lib/field_enum_default.dart': actionSource('''
+import 'field_enum_models.dart';
+
+@AgentAction(description: 'Read settings')
+Future<String> fn({@Param('Settings') required Settings p}) async =>
+    p.mode.name;
+'''),
+        },
+        flattenOutput: true,
+        readerWriter: await annotationsReader(),
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      expect(result.errors, isEmpty);
+    },
+  );
+
   test('unsupported record field types', () async {
     final result = await _fail(
       'record_bad_fields.dart',

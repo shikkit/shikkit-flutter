@@ -56,7 +56,9 @@ final List<AgentTool> recordNestedAgentTools = [
     ],
     risk: Risk.read,
     handler: (args, ctx) => quoteShipment(
-      prices: (args['prices'] as List<Object?>).cast<double>(),
+      prices: (args['prices'] as List<Object?>)
+          .map((item) => (item as num).toDouble())
+          .toList(),
       currencies: (args['currencies'] as List<Object?>)
           .map((item) => Currency.values.byName(item as String))
           .toList(),

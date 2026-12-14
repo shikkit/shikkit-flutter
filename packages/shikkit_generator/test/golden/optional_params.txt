@@ -35,7 +35,7 @@ final List<AgentTool> optionalParamsAgentTools = [
     ],
     risk: Risk.read,
     handler: (args, ctx) => recordMeasurement(
-      ratio: args['ratio'] as double,
+      ratio: (args['ratio'] as num).toDouble(),
       amount: args['amount'] as num,
       flag: args['flag'] as bool,
     ),
