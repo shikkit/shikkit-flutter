@@ -1,3 +1,7 @@
+## 1.3.1
+
+- Generated code now compiles when the app declares or re-exports a name the kit also uses, such as `Risk`, `AgentTool`, `ParamSpec` or `ResultView`. The generated file imports the two kit libraries with private prefixes and writes every kit name through them, and imports record classes from other files with private `_record` prefixes, so a matching app name can never be ambiguous. Tool definitions, handler calls and build errors are unchanged; a default on a kit enum parameter is now written through the kit prefix. Regenerate with `build_runner` to get the fix.
+
 ## 1.3.0
 
 - Fixes generated reading code (CR-0020): a `double` or `List<double>` parameter now receives decimals even when the model sends whole numbers (and null items are kept in record decimal lists), an enum the action file imports but does not re-export now works as a parameter or list item, and parameters and record fields whose names contain `$` are read under their exact names. A non-null default on such an imported-only enum, or a list of one, now stops generation with a build error that names the action and parameter. Regenerate with `build_runner` to get the fix.

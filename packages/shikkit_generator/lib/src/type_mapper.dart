@@ -241,7 +241,7 @@ ParameterMapping mapParameter({
       (mapping.schemaType == 'list' && mapping.itemType == 'object');
   // A top-level default is copied as source text, which names an imported-only
   // record class or enum bare; the generated file cannot resolve it. Kit enums
-  // are always imported there, so they keep their defaults.
+  // are excluded: their defaults are rendered through the kit import prefix.
   final unnameable =
       isRecord || (mapping.isEnum && element != null && !isKitEnum(element));
   if (unnameable &&
@@ -258,6 +258,25 @@ ParameterMapping mapParameter({
       ),
     );
   }
+  // A kit-enum default is rendered through the kit prefix from its constant,
+  // not copied as source text; when the constant cannot be read, the default
+  // cannot be generated.
+  if (mapping.isEnum &&
+      element != null &&
+      isKitEnum(element) &&
+      parameter.hasDefaultValue &&
+      (parameter.defaultValueCode ?? '').trim() != 'null') {
+    final object = parameter.computeConstantValue();
+    if (object == null || _renderDefault(object) == null) {
+      return ParameterMapping.fail(
+        ungeneratableDefault(
+          element: parameter,
+          parameterName: parameterName,
+          functionName: functionName,
+        ),
+      );
+    }
+  }
   return ParameterMapping.ok(mapping);
 }
 
@@ -269,16 +288,39 @@ bool exportedFrom(LibraryElement sourceLibrary, InterfaceElement element) =>
 /// True when [element] is an enum declared under `lib/` of one of the kit
 /// packages.
 ///
-/// The generated file always imports `shikkit_annotations` and
-/// `shikkit_core`, so such an enum is named bare, including in a default.
-/// Libraries under `lib/` have `package:` URIs; anything else, such as a test
-/// folder, is not reachable through those imports.
+/// The generated file imports `shikkit_annotations` and `shikkit_core` with
+/// private prefixes, so such an enum is always written through its prefix,
+/// including in a default. Libraries under `lib/` have `package:` URIs;
+/// anything else, such as a test folder, is not reachable through those
+/// imports.
 bool isKitEnum(InterfaceElement element) {
   if (element is! EnumElement) return false;
   final uri = element.library.uri;
   if (uri.scheme != 'package') return false;
   final package = uri.pathSegments.first;
   return package == 'shikkit_annotations' || package == 'shikkit_core';
+}
+
+/// Default of [parameter] when its type is a kit enum, or a list of them,
+/// rendered as a [FieldDefault] the generated file writes through the kit
+/// import prefix; copied source text would not resolve there. Null when the
+/// parameter is neither or has no default.
+FieldDefault? kitEnumDefault(FormalParameterElement parameter) {
+  if (!parameter.hasDefaultValue) return null;
+  if (_kitEnumOf(parameter.type) == null) return null;
+  return _renderDefault(parameter.computeConstantValue());
+}
+
+/// The kit enum behind [type], looking through a list's item type.
+InterfaceElement? _kitEnumOf(DartType type) {
+  if (type is InterfaceType &&
+      type.isDartCoreList &&
+      type.typeArguments.length == 1) {
+    type = type.typeArguments.single;
+  }
+  final element = _typeElement(type);
+  if (element != null && isKitEnum(element)) return element;
+  return null;
 }
 
 bool _exportedFrom(LibraryElement sourceLibrary, InterfaceElement element) {

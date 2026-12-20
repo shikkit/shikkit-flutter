@@ -5,6 +5,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:source_gen/source_gen.dart';
 
 import 'errors.dart';
+import 'type_mapper.dart';
 
 const _agentAction = TypeChecker.typeNamed(
   AgentAction,
@@ -23,6 +24,7 @@ class ParsedParam {
     required this.named,
     required this.required,
     required this.defaultValueCode,
+    required this.kitDefault,
     required this.format,
   });
 
@@ -43,6 +45,10 @@ class ParsedParam {
 
   /// Source of the default value, when the parameter has one.
   final String? defaultValueCode;
+
+  /// Kit-enum default rendered for generated code, when the parameter type is
+  /// a kit enum, or a list of them, and it has a default.
+  final FieldDefault? kitDefault;
 
   /// `date` or `date-time` from `@Param`, when the parameter has a format.
   final String? format;
@@ -242,6 +248,7 @@ ParsedAction? _readAction(
           defaultValueCode: parameter.hasDefaultValue
               ? parameter.defaultValueCode
               : null,
+          kitDefault: kitEnumDefault(parameter),
           format: _paramFormat(parameter),
         ),
     ],

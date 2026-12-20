@@ -770,29 +770,35 @@ Future<String> fn({@Param('Mode') required Mode p}) async => p.name;
     final actual = result.readerWriter.testing.readString(
       AssetId('shikkit_core', 'test/outside_lib.shikkit.dart'),
     );
-    expect(actual, contains('record0.Mode.values.byName'));
+    expect(actual, contains('_record0.Mode.values.byName'));
   });
 
-  test('default on the kit enum Risk is allowed and stays bare', () async {
-    final result = await testBuilder(
-      shikKitBuilder(BuilderOptions.empty),
-      {
-        'shikkit_generator|lib/kit_enum_default.dart': actionSource('''
+  test(
+    'default on the kit enum Risk is written through the kit prefix',
+    () async {
+      final result = await testBuilder(
+        shikKitBuilder(BuilderOptions.empty),
+        {
+          'shikkit_generator|lib/kit_enum_default.dart': actionSource('''
 @AgentAction(description: 'Pick a risk')
 Future<String> fn({@Param('Risk') Risk p = Risk.read}) async => p.name;
 '''),
-      },
-      flattenOutput: true,
-      readerWriter: await annotationsReader(),
-    );
-    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
-    expect(result.errors, isEmpty);
-    final actual = result.readerWriter.testing.readString(
-      AssetId('shikkit_generator', 'lib/kit_enum_default.shikkit.dart'),
-    );
-    expect(actual, contains('Risk.values.byName'));
-    expect(actual, isNot(contains('as record0')));
-  });
+        },
+        flattenOutput: true,
+        readerWriter: await annotationsReader(),
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      expect(result.errors, isEmpty);
+      final actual = result.readerWriter.testing.readString(
+        AssetId('shikkit_generator', 'lib/kit_enum_default.shikkit.dart'),
+      );
+      expect(actual, contains('_annotations.Risk.values.byName'));
+      // The default renders from the constant, not the bare source text.
+      expect(actual, contains(': (_annotations.Risk.read)'));
+      expect(actual, isNot(contains(': (Risk.read)')));
+      expect(actual, isNot(contains('as _record0')));
+    },
+  );
 
   test(
     'record-field default on an enum from another file is allowed',
@@ -910,7 +916,7 @@ Future<String> dropItem(@Param('Item id') String id) async => id;
     final actual = result.readerWriter.testing.readString(
       AssetId('shikkit_generator', 'lib/drop_item.shikkit.dart'),
     );
-    expect(actual, contains('risk: Risk.critical'));
+    expect(actual, contains('risk: _annotations.Risk.critical'));
     expect(actual, isNot(contains('requiresConfirmation')));
     expect(actual, isNot(contains('shikkit:')));
   });

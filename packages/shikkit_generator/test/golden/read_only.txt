@@ -1,15 +1,15 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'read_only.dart';
 
-final List<AgentTool> readOnlyAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> readOnlyAgentTools = [
+  _core.AgentTool(
     name: 'getItemStatus',
     description: 'Look up the status of an item',
-    params: [ParamSpec.string('id', 'Item id', required: true)],
-    risk: Risk.read,
+    params: [_core.ParamSpec.string('id', 'Item id', required: true)],
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => getItemStatus(args['id'] as String),
   ),
 ];

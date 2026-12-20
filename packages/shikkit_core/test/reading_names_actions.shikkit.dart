@@ -1,41 +1,41 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // Checked-in generator output for equivalence tests.
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'reading_names_actions.dart';
-import 'reading_enums.dart' as record0 show ReadingTone;
+import 'reading_enums.dart' as _record0 show ReadingTone;
 
-final List<AgentTool> readingNamesActionsAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> readingNamesActionsAgentTools = [
+  _core.AgentTool(
     name: 'readDollarNames',
     description: 'Read dollar names',
     params: [
-      ParamSpec.string('a\$b', 'First name', required: true),
-      ParamSpec.string('\$id', 'Identifier', required: true),
-      ParamSpec.string('x\$\$y', 'Double dollar', required: true),
+      _core.ParamSpec.string('a\$b', 'First name', required: true),
+      _core.ParamSpec.string('\$id', 'Identifier', required: true),
+      _core.ParamSpec.string('x\$\$y', 'Double dollar', required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readDollarNames(
       a$b: args['a\$b'] as String,
       $id: args['\$id'] as String,
       x$$y: args['x\$\$y'] as String,
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readOptionalDollarName',
     description: 'Read an optional dollar name',
-    params: [ParamSpec.integer('d\$', 'Suffix', required: false)],
-    risk: Risk.read,
+    params: [_core.ParamSpec.integer('d\$', 'Suffix', required: false)],
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readOptionalDollarName(
       d$: args.containsKey('d\$') ? (args['d\$'] as int) : (7),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readDollarScores',
     description: 'Read dollar scores',
     params: [
-      ParamSpec.list(
+      _core.ParamSpec.list(
         'scores\$',
         'Scores',
         'number',
@@ -43,7 +43,7 @@ final List<AgentTool> readingNamesActionsAgentTools = [
         nullable: true,
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readDollarScores(
       scores$: args['scores\$'] == null
           ? null
@@ -52,11 +52,11 @@ final List<AgentTool> readingNamesActionsAgentTools = [
                 .toList(),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readDollarTones',
     description: 'Read dollar tones',
     params: [
-      ParamSpec.list(
+      _core.ParamSpec.list(
         'tones\$',
         'Tones',
         'enum',
@@ -65,29 +65,29 @@ final List<AgentTool> readingNamesActionsAgentTools = [
         enumValues: ['calm', 'bright'],
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readDollarTones(
       tones$: args['tones\$'] == null
           ? null
           : (args['tones\$'] as List<Object?>)
                 .map(
-                  (item) => record0.ReadingTone.values.byName(item as String),
+                  (item) => _record0.ReadingTone.values.byName(item as String),
                 )
                 .toList(),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readDollarBranch',
     description: 'Read a dollar branch',
     params: [
-      ParamSpec.object('branch', 'Branch', [
-        ParamSpec.object('leaf\$', 'Leaf', [
-          ParamSpec.string('tag\$', 'Tag', required: true),
-          ParamSpec.integer('level\$', 'Level', required: false),
+      _core.ParamSpec.object('branch', 'Branch', [
+        _core.ParamSpec.object('leaf\$', 'Leaf', [
+          _core.ParamSpec.string('tag\$', 'Tag', required: true),
+          _core.ParamSpec.integer('level\$', 'Level', required: false),
         ], required: true),
       ], required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) =>
         readDollarBranch(branch: _decodeNameBranch(args['branch'])),
   ),

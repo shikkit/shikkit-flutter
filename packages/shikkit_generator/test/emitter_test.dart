@@ -70,7 +70,8 @@ Future<String> getItemStatus(@Param('Item id') String id) async => id;
       expect(
         actual,
         contains(
-          "    risk: Risk.read,\n    confirmationText: 'Send it now.',\n",
+          "    risk: _annotations.Risk.read,\n"
+          "    confirmationText: 'Send it now.',\n",
         ),
       );
       expect(actual, isNot(contains('requiresConfirmation')));
@@ -144,6 +145,123 @@ Future<int> filterByStates(
 '''),
     );
   });
+
+  test(
+    'an enum named like a kit type stays bare beside prefixed imports',
+    () async {
+      final result = await _build(
+        'name_clash.dart',
+        actionSource('''
+enum MessageRole { buyer, seller }
+
+@AgentAction(description: 'Send a chat message')
+Future<String> sendMessage(@Param('Role') MessageRole role) async =>
+    role.name;
+
+@AgentAction(description: 'Send chat messages')
+Future<int> sendMessages(@Param('Roles') List<MessageRole> roles) async =>
+    roles.length;
+'''),
+        flattenOutput: true,
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      final actual = result.readerWriter.testing.readString(
+        AssetId('shikkit_generator', 'lib/name_clash.shikkit.dart'),
+      );
+      expect(
+        actual,
+        allOf(
+          contains(
+            "import 'package:shikkit_annotations/shikkit_annotations.dart'"
+            ' as _annotations;',
+          ),
+          contains("import 'package:shikkit_core/shikkit_core.dart' as _core;"),
+          contains('MessageRole.values.byName'),
+          isNot(contains('_core.MessageRole')),
+          isNot(contains('_annotations.MessageRole')),
+        ),
+      );
+    },
+  );
+
+  test('a class named AgentTool does not break the tools list', () async {
+    final actual = await _emit('name_clash_agent_tool.dart', '''
+class AgentTool {}
+
+@AgentAction(description: 'Ping beside a clashing tool class')
+Future<String> pingAgentTool(@Param('Token') String token) async => token;
+''');
+    expect(actual, contains('final List<_core.AgentTool>'));
+    expect(actual, contains('_core.AgentTool('));
+    _expectNoBareKitName(actual);
+  });
+
+  test('a class named ParamSpec does not break the tools list', () async {
+    final actual = await _emit('name_clash_param_spec.dart', '''
+class ParamSpec {}
+
+@AgentAction(description: 'Ping beside a clashing spec class')
+Future<String> pingParamSpec(@Param('Token') String token) async => token;
+''');
+    expect(actual, contains('final List<_core.AgentTool>'));
+    expect(actual, contains('_core.ParamSpec.string('));
+    _expectNoBareKitName(actual);
+  });
+
+  test('a class named Risk does not break the tools list', () async {
+    final actual = await _emit('name_clash_risk.dart', '''
+class Risk {}
+
+@AgentAction(description: 'Ping beside a clashing risk class')
+Future<String> pingRisk(@Param('Token') String token) async => token;
+''');
+    expect(actual, contains('final List<_core.AgentTool>'));
+    expect(actual, contains('risk: _annotations.Risk.read'));
+    _expectNoBareKitName(actual);
+  });
+
+  test(
+    'a re-exported class named AgentTool keeps the prefixed output',
+    () async {
+      final result = await testBuilder(
+        shikKitBuilder(BuilderOptions.empty),
+        {
+          'shikkit_generator|lib/other_tool.dart': 'class AgentTool {}\n',
+          'shikkit_generator|lib/name_clash_reexport.dart': actionSource('''
+export 'other_tool.dart';
+
+@AgentAction(description: 'Ping beside a re-exported tool class')
+Future<String> pingReexport(@Param('Token') String token) async => token;
+'''),
+        },
+        flattenOutput: true,
+        readerWriter: await annotationsReader(),
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      final actual = result.readerWriter.testing.readString(
+        AssetId('shikkit_generator', 'lib/name_clash_reexport.shikkit.dart'),
+      );
+      expect(actual, contains('final List<_core.AgentTool>'));
+      expect(actual, contains('_core.AgentTool('));
+      _expectNoBareKitName(actual);
+    },
+  );
+
+  test(
+    'a kit enum re-exported by the action file is written through its prefix',
+    () async {
+      final actual = await _emit('name_clash_kit_risk.dart', '''
+export 'package:shikkit_annotations/shikkit_annotations.dart' show Risk;
+
+@AgentAction(description: 'Read a risk level beside a re-exported kit enum')
+Future<String> readRiskLevel(@Param('Risk level') Risk risk) async =>
+    risk.name;
+''');
+      expect(actual, contains('_annotations.Risk.values.byName'));
+      expect(actual, isNot(contains('_record')));
+      _expectNoBareKitName(actual);
+    },
+  );
 
   test('list of strings', () async {
     await _expect(
@@ -288,6 +406,76 @@ Future<String> attachLine({@Param('Order line') OrderLine? line}) async =>
     );
   });
 
+  test(
+    'a record class named like a kit type stays bare in decode helpers',
+    () async {
+      final actual = await _emit('name_clash_record.dart', '''
+@ActionObject()
+class Message {
+  const Message({
+    @Param('Body') required this.body,
+  });
+
+  final String body;
+}
+
+@AgentAction(description: 'Read a chat message record')
+Future<String> readMessage(@Param('Message') Message message) async =>
+    message.body;
+
+@AgentAction(description: 'Read chat message records')
+Future<int> readMessages(@Param('Messages') List<Message> messages) async =>
+    messages.length;
+''');
+      expect(actual, contains('Message _decodeMessage(Object? value)'));
+      expect(actual, isNot(contains('_core.Message')));
+      expect(actual, isNot(contains('_annotations.Message')));
+    },
+  );
+
+  test(
+    'a record class named like a kit type from another file is prefixed',
+    () async {
+      final result = await testBuilder(
+        shikKitBuilder(BuilderOptions.empty),
+        {
+          'shikkit_generator|lib/kit_named_models.dart': actionSource('''
+@ActionObject()
+class Message {
+  const Message({
+    @Param('Body') required this.body,
+  });
+
+  final String body;
+}
+'''),
+          'shikkit_generator|lib/kit_named_actions.dart': actionSource('''
+import 'kit_named_models.dart';
+
+@AgentAction(description: 'Read a chat message record')
+Future<String> readMessage(@Param('Message') Message message) async =>
+    message.body;
+'''),
+        },
+        flattenOutput: true,
+        readerWriter: await annotationsReader(),
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      final actual = result.readerWriter.testing.readString(
+        AssetId('shikkit_generator', 'lib/kit_named_actions.shikkit.dart'),
+      );
+      // dart_style wraps the long import; assert the pieces it cannot reorder.
+      expect(actual, contains('as _record0'));
+      expect(actual, contains('show Message;'));
+      expect(
+        actual,
+        contains('_record0.Message _decodeMessage(Object? value)'),
+      );
+      expect(actual, isNot(contains('_core.Message')));
+      expect(actual, isNot(contains('_annotations.Message')));
+    },
+  );
+
   test('nested records, doubles, enums, defaults', () async {
     await _expect(
       'record_nested.dart',
@@ -429,19 +617,19 @@ Future<String> submitRemoteLine(@Param('Remote line') RemoteLine line) async =>
       contains("import 'package:shikkit_generator/remote_models.dart'"),
     );
     // dart_style wraps the long import; assert the pieces it cannot reorder.
-    expect(actual, contains('as record0'));
+    expect(actual, contains('as _record0'));
     expect(actual, contains('show RemoteLine;'));
     expect(
       actual,
-      contains('record0.RemoteLine _decodeRemoteLine(Object? value)'),
+      contains('_record0.RemoteLine _decodeRemoteLine(Object? value)'),
     );
     // A record-field enum from another file is imported and prefixed too.
     expect(actual, contains('show RemoteKind;'));
     expect(
       actual,
-      contains('record1.RemoteKind.values.byName(map[\'kind\'] as String)'),
+      contains('_record1.RemoteKind.values.byName(map[\'kind\'] as String)'),
     );
-    expect(actual, contains(': (record1.RemoteKind.a)'));
+    expect(actual, contains(': (_record1.RemoteKind.a)'));
   });
 
   test('a record class in a part file imports its library', () async {
@@ -525,6 +713,35 @@ Future<String> submitLine(@Param('Line') PartLine line) async => line.id;
     );
   });
 
+  test('checked-in name clash fixture matches generator output', () async {
+    await _expectFixture('name_clash_actions.dart');
+  });
+
+  test(
+    'checked-in agent tool clash fixture matches generator output',
+    () async {
+      await _expectFixture('name_clash_agent_tool_actions.dart');
+    },
+  );
+
+  test(
+    'checked-in param spec clash fixture matches generator output',
+    () async {
+      await _expectFixture('name_clash_param_spec_actions.dart');
+    },
+  );
+
+  test('checked-in risk clash fixture matches generator output', () async {
+    await _expectFixture('name_clash_risk_actions.dart');
+  });
+
+  test(
+    'checked-in kit risk re-export fixture matches generator output',
+    () async {
+      await _expectFixture('name_clash_kit_risk_actions.dart');
+    },
+  );
+
   test('a library with no actions writes nothing', () async {
     final result = await _build('plain.dart', 'int value = 1;\n', outputs: {});
     expect(result.succeeded, isTrue);
@@ -588,6 +805,41 @@ void _capture(String name, String actual) {
   if (dir == null || dir.isEmpty) return;
   Directory(dir).createSync(recursive: true);
   File('$dir/$name').writeAsStringSync(actual);
+}
+
+/// A kit name not written through a kit import prefix. Every kit name the
+/// generated library uses goes through `_core.` or `_annotations.`, so a bare
+/// occurrence means a name the action file declares or re-exports leaked into
+/// the output. `Risk.` and the constructors look for member and call forms,
+/// not the word inside a description string.
+final RegExp _bareKitName = RegExp(
+  '(?<!_core\\.)(?<!_annotations\\.)'
+  '\\b(AgentTool\\(|ParamSpec\\b|Risk\\.|ResultView\\()',
+);
+
+/// Fails on any line of [actual] that uses a kit name without a kit prefix.
+void _expectNoBareKitName(String actual) {
+  for (final line in actual.split('\n')) {
+    expect(
+      line,
+      isNot(matches(_bareKitName)),
+      reason: 'bare kit name in: $line',
+    );
+  }
+}
+
+/// Builds [body] as one action file and returns the generated library.
+Future<String> _emit(String fileName, String body) async {
+  final result = await _build(
+    fileName,
+    actionSource(body),
+    flattenOutput: true,
+  );
+  expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+  final output = fileName.replaceFirst(RegExp(r'\.dart$'), '.shikkit.dart');
+  return result.readerWriter.testing.readString(
+    AssetId('shikkit_generator', 'lib/$output'),
+  );
 }
 
 String _golden(String name) => _readRepoFile('test/golden/$name');

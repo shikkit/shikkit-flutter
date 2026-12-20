@@ -1,15 +1,15 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'critical_confirm.dart';
 
-final List<AgentTool> criticalConfirmAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> criticalConfirmAgentTools = [
+  _core.AgentTool(
     name: 'submitRequest',
     description: 'Submit a request',
-    params: [ParamSpec.string('id', 'Request id', required: true)],
-    risk: Risk.critical,
+    params: [_core.ParamSpec.string('id', 'Request id', required: true)],
+    risk: _annotations.Risk.critical,
     requiresConfirmation: true,
     handler: (args, ctx) => submitRequest(args['id'] as String),
   ),
