@@ -1,6 +1,6 @@
 name: shikkit_generator
 description: build_runner generator that turns @AgentAction functions into AgentTool definitions.
-version: 1.3.0
+version: 1.3.1
 repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_generator
 homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_generator
 issue_tracker: https://github.com/shikkit/shikkit-flutter/issues

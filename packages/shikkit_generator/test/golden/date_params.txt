@@ -1,21 +1,21 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'date_params.dart';
 
-final List<AgentTool> dateParamsAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> dateParamsAgentTools = [
+  _core.AgentTool(
     name: 'checkCoupon',
     description: 'Check a coupon',
     params: [
-      ParamSpec.string(
+      _core.ParamSpec.string(
         'validFrom',
         'Valid from',
         required: true,
         format: 'date',
       ),
-      ParamSpec.string(
+      _core.ParamSpec.string(
         'announcedAt',
         'Announced at',
         required: false,
@@ -23,31 +23,36 @@ final List<AgentTool> dateParamsAgentTools = [
         format: 'date-time',
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => checkCoupon(
       validFrom: args['validFrom'] as String,
       announcedAt: args['announcedAt'] as String?,
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'schedulePickup',
     description: 'Schedule a pickup',
     params: [
-      ParamSpec.string(
+      _core.ParamSpec.string(
         'pickupAt',
         'Pickup time',
         required: true,
         format: 'date-time',
       ),
-      ParamSpec.string('returnBy', 'Return by', required: true, format: 'date'),
-      ParamSpec.string(
+      _core.ParamSpec.string(
+        'returnBy',
+        'Return by',
+        required: true,
+        format: 'date',
+      ),
+      _core.ParamSpec.string(
         'doneWhen',
         'Done when',
         required: false,
         nullable: true,
         format: 'date-time',
       ),
-      ParamSpec(
+      _core.ParamSpec(
         name: 'alternates',
         description: 'Alternate times',
         type: 'list',
@@ -57,7 +62,7 @@ final List<AgentTool> dateParamsAgentTools = [
         nullable: true,
       ),
     ],
-    risk: Risk.write,
+    risk: _annotations.Risk.write,
     handler: (args, ctx) => schedulePickup(
       pickupAt: _parseDateTime(args['pickupAt']),
       returnBy: _parseDateTime(args['returnBy']),
@@ -69,11 +74,11 @@ final List<AgentTool> dateParamsAgentTools = [
           : (args['alternates'] as List<Object?>).map(_parseDateTime).toList(),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'collectBlackouts',
     description: 'Collect blackout dates',
     params: [
-      ParamSpec(
+      _core.ParamSpec(
         name: 'dates',
         description: 'Blackout dates',
         type: 'list',
@@ -81,7 +86,7 @@ final List<AgentTool> dateParamsAgentTools = [
         format: 'date',
         required: true,
       ),
-      ParamSpec(
+      _core.ParamSpec(
         name: 'times',
         description: 'Blackout times',
         type: 'list',
@@ -91,7 +96,7 @@ final List<AgentTool> dateParamsAgentTools = [
         nullable: true,
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => collectBlackouts(
       dates: (args['dates'] as List<Object?>).cast<String>(),
       times: args['times'] == null

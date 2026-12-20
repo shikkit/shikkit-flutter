@@ -12,6 +12,7 @@ class EmittedParam {
     required this.named,
     required this.required,
     required this.defaultValueCode,
+    required this.kitDefault,
     required this.type,
   });
 
@@ -29,6 +30,9 @@ class EmittedParam {
 
   /// Source text of the default value, when there is one.
   final String? defaultValueCode;
+
+  /// Kit-enum default rendered through the kit prefix, when there is one.
+  final FieldDefault? kitDefault;
 
   /// Mapped type.
   final TypeMapping type;
@@ -78,7 +82,8 @@ class EmittedAction {
 }
 
 /// Imports and prefixes for record classes and enums, at the top level and
-/// inside records, that the source library does not export.
+/// inside records, that the source library does not export. Kit enums need
+/// no import line; [qualify] writes them through their kit import prefix.
 class RecordImports {
   const RecordImports._(this.lines, this._qualified);
 
@@ -91,14 +96,36 @@ class RecordImports {
   final Map<InterfaceElement, String> _qualified;
 
   /// Reference text for [element] in generated code.
-  String qualify(InterfaceElement element) =>
-      _qualified[element] ?? element.name ?? '_';
+  String qualify(InterfaceElement element) {
+    final qualified = _qualified[element];
+    if (qualified != null) return qualified;
+    if (isKitEnum(element)) return _kitEnumPrefix(element);
+    return element.name ?? '_';
+  }
+}
+
+/// Kit names as written into generated code. Every kit name goes through a
+/// private import prefix, so a name the action file declares or re-exports
+/// can never be ambiguous in the generated library.
+const _kitAgentTool = '_core.AgentTool';
+const _kitParamSpec = '_core.ParamSpec';
+const _kitRisk = '_annotations.Risk';
+const _kitResultView = '_annotations.ResultView';
+
+/// `_annotations.<name>` or `_core.<name>` for a kit enum, by declaring
+/// package.
+String _kitEnumPrefix(InterfaceElement element) {
+  final prefix = element.library.uri.pathSegments.first == 'shikkit_annotations'
+      ? '_annotations'
+      : '_core';
+  return '$prefix.${element.name}';
 }
 
 /// Collects the record types and enums used by [actions] and builds one
-/// prefixed import per type that [sourceLibrary] does not export. Top-level
-/// enums declared in the kit packages stay bare, because the generated file
-/// always imports both kit packages. [inputPath] is the path of the file being
+/// prefixed import per type that [sourceLibrary] does not export. Kit enums
+/// are skipped: no import line is written for them, and [RecordImports.qualify]
+/// names them through the `_annotations.` or `_core.` import prefix of the
+/// package that declares them. [inputPath] is the path of the file being
 /// built, used for relative import URIs.
 RecordImports resolveRecordImports({
   required List<EmittedAction> actions,
@@ -111,10 +138,10 @@ RecordImports resolveRecordImports({
         type.schemaType == 'object' ||
         (type.schemaType == 'list' && type.itemType == 'object');
     final element = type.typeElement;
-    final isTopLevelEnum =
-        !insideRecord && type.isEnum && element != null && !isKitEnum(element);
+    final isTopLevelEnum = !insideRecord && type.isEnum && element != null;
     if ((isRecordClass || (insideRecord && type.isEnum) || isTopLevelEnum) &&
         element != null &&
+        !isKitEnum(element) &&
         !needed.contains(element)) {
       needed.add(element);
     }
@@ -134,7 +161,7 @@ RecordImports resolveRecordImports({
   for (final element in needed) {
     if (exportedFrom(sourceLibrary, element)) continue;
     final name = element.name ?? '_';
-    final prefix = 'record${qualified.length}';
+    final prefix = '_record${qualified.length}';
     qualified[element] = '$prefix.$name';
     lines.add(
       "import '${_importUri(element, inputPath)}' as $prefix show $name;",
@@ -199,8 +226,11 @@ String emitLibrary({
 }) {
   final helpers = _Helpers.build(actions);
   final buffer = StringBuffer()
-    ..writeln("import 'package:shikkit_annotations/shikkit_annotations.dart';")
-    ..writeln("import 'package:shikkit_core/shikkit_core.dart';")
+    ..writeln(
+      "import 'package:shikkit_annotations/shikkit_annotations.dart'"
+      ' as _annotations;',
+    )
+    ..writeln("import 'package:shikkit_core/shikkit_core.dart' as _core;")
     ..writeln()
     ..writeln("import '$sourceImport';");
   for (final line in recordImports.lines) {
@@ -208,7 +238,7 @@ String emitLibrary({
   }
   buffer
     ..writeln()
-    ..writeln('final List<AgentTool> $toolsName = [');
+    ..writeln('final List<$_kitAgentTool> $toolsName = [');
   for (final action in actions) {
     _writeAction(buffer, action, helpers, recordImports);
   }
@@ -462,7 +492,7 @@ void _writeAction(
   RecordImports imports,
 ) {
   buffer
-    ..writeln('  AgentTool(')
+    ..writeln('  $_kitAgentTool(')
     ..writeln('    name: ${_quote(action.toolName)},')
     ..writeln('    description: ${_quote(action.description)},')
     ..writeln('    params: [');
@@ -474,7 +504,7 @@ void _writeAction(
   }
   buffer
     ..writeln('    ],')
-    ..writeln('    risk: Risk.${action.risk},');
+    ..writeln('    risk: $_kitRisk.${action.risk},');
   if (action.requiresConfirmation) {
     buffer.writeln('    requiresConfirmation: true,');
   }
@@ -505,7 +535,7 @@ String _resultView(ParsedResultView view) {
     if (view.itemsKey != null) 'itemsKey: ${_quote(view.itemsKey!)}',
     if (view.maxChars != null) 'maxChars: ${view.maxChars}',
   ];
-  return 'ResultView(${arguments.join(', ')})';
+  return '$_kitResultView(${arguments.join(', ')})';
 }
 
 /// `ParamSpec` expression for one property, action parameter or record field.
@@ -516,27 +546,27 @@ String _spec(String name, String description, TypeMapping type, bool required) {
   ];
   if (type.schemaType == 'list') {
     if (type.itemType == 'object') {
-      return 'ParamSpec.list($name, $description, \'object\', '
+      return '$_kitParamSpec.list($name, $description, \'object\', '
           'properties: ${_properties(type.fields!)}, ${tail.join(', ')})';
     }
     if (type.format != null) {
       // A list of dates takes the named-argument form.
-      return 'ParamSpec(name: $name, description: $description, '
+      return '$_kitParamSpec(name: $name, description: $description, '
           "type: 'list', itemType: 'string', format: ${_quote(type.format!)}, "
           '${tail.join(', ')})';
     }
     if (type.itemType == 'enum') {
       tail.add('enumValues: ${_stringList(type.enumValues ?? const [])}');
     }
-    return 'ParamSpec.list($name, $description, '
+    return '$_kitParamSpec.list($name, $description, '
         "'${type.itemType}', ${tail.join(', ')})";
   }
   if (type.schemaType == 'object') {
-    return 'ParamSpec.object($name, $description, '
+    return '$_kitParamSpec.object($name, $description, '
         '${_properties(type.fields!)}, ${tail.join(', ')})';
   }
   if (type.schemaType == 'enum') {
-    return 'ParamSpec.enumeration($name, $description, '
+    return '$_kitParamSpec.enumeration($name, $description, '
         '${_stringList(type.enumValues ?? const [])}, ${tail.join(', ')})';
   }
   final ctor = switch (type.schemaType) {
@@ -548,7 +578,7 @@ String _spec(String name, String description, TypeMapping type, bool required) {
   if (type.format != null) {
     tail.add('format: ${_quote(type.format!)}');
   }
-  return 'ParamSpec.$ctor($name, $description, ${tail.join(', ')})';
+  return '$_kitParamSpec.$ctor($name, $description, ${tail.join(', ')})';
 }
 
 String _properties(List<FieldMapping> fields) {
@@ -604,7 +634,10 @@ String _value(EmittedParam param, _Helpers helpers, RecordImports imports) {
   } else {
     raw = '$access as ${_castType(type.dartType, type.nullable)}';
   }
-  final defaultValue = param.defaultValueCode;
+  final kitDefault = param.kitDefault;
+  final defaultValue = kitDefault == null
+      ? param.defaultValueCode
+      : _defaultCode(kitDefault, imports);
   if (!param.required && defaultValue != null) {
     return 'args.containsKey($key) ? ($raw) : ($defaultValue)';
   }

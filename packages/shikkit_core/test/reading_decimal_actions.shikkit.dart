@@ -1,20 +1,20 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // Checked-in generator output for equivalence tests.
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'reading_decimal_actions.dart';
 
-final List<AgentTool> readingDecimalActionsAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> readingDecimalActionsAgentTools = [
+  _core.AgentTool(
     name: 'readRequiredDecimals',
     description: 'Read required decimal values',
     params: [
-      ParamSpec.number('price', 'Price', required: true),
-      ParamSpec.list('prices', 'Prices', 'number', required: true),
-      ParamSpec.number('amount', 'Amount', required: true),
+      _core.ParamSpec.number('price', 'Price', required: true),
+      _core.ParamSpec.list('prices', 'Prices', 'number', required: true),
+      _core.ParamSpec.number('amount', 'Amount', required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readRequiredDecimals(
       price: (args['price'] as num).toDouble(),
       prices: (args['prices'] as List<Object?>)
@@ -23,14 +23,19 @@ final List<AgentTool> readingDecimalActionsAgentTools = [
       amount: args['amount'] as num,
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readOptionalDecimals',
     description: 'Read optional decimal values',
     params: [
-      ParamSpec.number('rate', 'Rate', required: false),
-      ParamSpec.number('whole', 'Whole', required: false),
-      ParamSpec.number('discount', 'Discount', required: false, nullable: true),
-      ParamSpec.list(
+      _core.ParamSpec.number('rate', 'Rate', required: false),
+      _core.ParamSpec.number('whole', 'Whole', required: false),
+      _core.ParamSpec.number(
+        'discount',
+        'Discount',
+        required: false,
+        nullable: true,
+      ),
+      _core.ParamSpec.list(
         'extras',
         'Extras',
         'number',
@@ -38,7 +43,7 @@ final List<AgentTool> readingDecimalActionsAgentTools = [
         nullable: true,
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readOptionalDecimals(
       rate: args.containsKey('rate')
           ? ((args['rate'] as num).toDouble())
@@ -56,28 +61,28 @@ final List<AgentTool> readingDecimalActionsAgentTools = [
                 .toList(),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readDecimalGaps',
     description: 'Read decimal gaps',
-    params: [ParamSpec.list('gaps', 'Gaps', 'number', required: true)],
-    risk: Risk.read,
+    params: [_core.ParamSpec.list('gaps', 'Gaps', 'number', required: true)],
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => readDecimalGaps(
       gaps: (args['gaps'] as List<Object?>)
           .map((item) => item == null ? null : (item as num).toDouble())
           .toList(),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'readDecimalRecord',
     description: 'Read a decimal record',
     params: [
-      ParamSpec.object('reading', 'Reading', [
-        ParamSpec.list('marks', 'Marks', 'number', required: true),
-        ParamSpec.list('sizes', 'Sizes', 'number', required: true),
-        ParamSpec.number('weight', 'Weight', required: true),
+      _core.ParamSpec.object('reading', 'Reading', [
+        _core.ParamSpec.list('marks', 'Marks', 'number', required: true),
+        _core.ParamSpec.list('sizes', 'Sizes', 'number', required: true),
+        _core.ParamSpec.number('weight', 'Weight', required: true),
       ], required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) =>
         readDecimalRecord(reading: _decodeDecimalReading(args['reading'])),
   ),

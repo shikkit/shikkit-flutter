@@ -1,15 +1,15 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'critical_implied.dart';
 
-final List<AgentTool> criticalImpliedAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> criticalImpliedAgentTools = [
+  _core.AgentTool(
     name: 'dropItem',
     description: 'Drop an item',
-    params: [ParamSpec.string('id', 'Item id', required: true)],
-    risk: Risk.critical,
+    params: [_core.ParamSpec.string('id', 'Item id', required: true)],
+    risk: _annotations.Risk.critical,
     handler: (args, ctx) => dropItem(args['id'] as String),
   ),
 ];

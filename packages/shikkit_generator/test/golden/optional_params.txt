@@ -1,39 +1,39 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'optional_params.dart';
 
-final List<AgentTool> optionalParamsAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> optionalParamsAgentTools = [
+  _core.AgentTool(
     name: 'updateItemNote',
     description: 'Update an item note',
     params: [
-      ParamSpec.string('id', 'Item id', required: true),
-      ParamSpec.string(
+      _core.ParamSpec.string('id', 'Item id', required: true),
+      _core.ParamSpec.string(
         'note',
         'Optional note',
         required: false,
         nullable: true,
       ),
-      ParamSpec.integer('priority', 'Priority', required: false),
+      _core.ParamSpec.integer('priority', 'Priority', required: false),
     ],
-    risk: Risk.write,
+    risk: _annotations.Risk.write,
     handler: (args, ctx) => updateItemNote(
       args['id'] as String,
       note: args['note'] as String?,
       priority: args.containsKey('priority') ? (args['priority'] as int) : (1),
     ),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'recordMeasurement',
     description: 'Record a measurement',
     params: [
-      ParamSpec.number('ratio', 'Ratio', required: true),
-      ParamSpec.number('amount', 'Amount', required: true),
-      ParamSpec.boolean('flag', 'Flag', required: true),
+      _core.ParamSpec.number('ratio', 'Ratio', required: true),
+      _core.ParamSpec.number('amount', 'Amount', required: true),
+      _core.ParamSpec.boolean('flag', 'Flag', required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => recordMeasurement(
       ratio: (args['ratio'] as num).toDouble(),
       amount: args['amount'] as num,

@@ -51,6 +51,7 @@ class ShikKitGenerator extends Generator {
             named: param.named,
             required: param.required,
             defaultValueCode: param.defaultValueCode,
+            kitDefault: param.kitDefault,
             type: mapped.mapping!,
           ),
         );

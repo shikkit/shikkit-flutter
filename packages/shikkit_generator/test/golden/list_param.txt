@@ -1,15 +1,17 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'list_param.dart';
 
-final List<AgentTool> listParamAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> listParamAgentTools = [
+  _core.AgentTool(
     name: 'tagItem',
     description: 'Tag an item',
-    params: [ParamSpec.list('labels', 'Labels', 'string', required: true)],
-    risk: Risk.read,
+    params: [
+      _core.ParamSpec.list('labels', 'Labels', 'string', required: true),
+    ],
+    risk: _annotations.Risk.read,
     handler: (args, ctx) =>
         tagItem((args['labels'] as List<Object?>).cast<String>()),
   ),

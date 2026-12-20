@@ -32,9 +32,10 @@ Future<String> getItemStatus(@Param('Item id') String id) async => id;
       actual,
       allOf(
         contains(
-          "import 'package:shikkit_annotations/shikkit_annotations.dart';",
+          "import 'package:shikkit_annotations/shikkit_annotations.dart'"
+          ' as _annotations;',
         ),
-        contains("import 'package:shikkit_core/shikkit_core.dart';"),
+        contains("import 'package:shikkit_core/shikkit_core.dart' as _core;"),
       ),
     );
   });

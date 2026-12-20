@@ -1,28 +1,28 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'enum_param.dart';
 
-final List<AgentTool> enumParamAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> enumParamAgentTools = [
+  _core.AgentTool(
     name: 'filterItems',
     description: 'Filter items by state',
     params: [
-      ParamSpec.enumeration('state', 'Item state', [
+      _core.ParamSpec.enumeration('state', 'Item state', [
         'open',
         'closed',
       ], required: true),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) =>
         filterItems(ItemState.values.byName(args['state'] as String)),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'filterByStates',
     description: 'Filter items by states',
     params: [
-      ParamSpec.list(
+      _core.ParamSpec.list(
         'states',
         'Item states',
         'enum',
@@ -30,7 +30,7 @@ final List<AgentTool> enumParamAgentTools = [
         enumValues: ['open', 'closed'],
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => filterByStates(
       (args['states'] as List<Object?>)
           .map((item) => ItemState.values.byName(item as String))

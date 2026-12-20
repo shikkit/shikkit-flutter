@@ -1,18 +1,18 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'result_view_with_mapper.dart';
 
-final List<AgentTool> resultViewWithMapperAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> resultViewWithMapperAgentTools = [
+  _core.AgentTool(
     name: 'submitRequest',
     description: 'Submit a request',
-    params: [ParamSpec.string('id', 'Request id', required: true)],
-    risk: Risk.critical,
+    params: [_core.ParamSpec.string('id', 'Request id', required: true)],
+    risk: _annotations.Risk.critical,
     requiresConfirmation: true,
     resultMapper: shrinkRecord,
-    resultView: ResultView(
+    resultView: _annotations.ResultView(
       fields: ['id'],
       maxItems: 2,
       itemsKey: 'items',

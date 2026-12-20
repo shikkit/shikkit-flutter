@@ -1,52 +1,57 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
-import 'package:shikkit_annotations/shikkit_annotations.dart';
-import 'package:shikkit_core/shikkit_core.dart';
+import 'package:shikkit_annotations/shikkit_annotations.dart' as _annotations;
+import 'package:shikkit_core/shikkit_core.dart' as _core;
 
 import 'record_nested.dart';
 
-final List<AgentTool> recordNestedAgentTools = [
-  AgentTool(
+final List<_core.AgentTool> recordNestedAgentTools = [
+  _core.AgentTool(
     name: 'scheduleDelivery',
     description: 'Schedule a delivery',
     params: [
-      ParamSpec.object('delivery', 'Delivery', [
-        ParamSpec.object('shipment', 'Shipment', [
-          ParamSpec.string('carrier', 'Carrier', required: true),
-          ParamSpec.number('price', 'Price', required: true),
-          ParamSpec.enumeration('currency', 'Currency', [
+      _core.ParamSpec.object('delivery', 'Delivery', [
+        _core.ParamSpec.object('shipment', 'Shipment', [
+          _core.ParamSpec.string('carrier', 'Carrier', required: true),
+          _core.ParamSpec.number('price', 'Price', required: true),
+          _core.ParamSpec.enumeration('currency', 'Currency', [
             'egp',
             'usd',
           ], required: true),
-          ParamSpec.list('tags', 'Tracking tags', 'string', required: false),
-          ParamSpec.string(
+          _core.ParamSpec.list(
+            'tags',
+            'Tracking tags',
+            'string',
+            required: false,
+          ),
+          _core.ParamSpec.string(
             'note',
             'Extra note',
             required: false,
             nullable: true,
           ),
         ], required: true),
-        ParamSpec.list(
+        _core.ParamSpec.list(
           'lines',
           'Lines',
           'object',
           properties: [
-            ParamSpec.string('label', 'Tag label', required: true),
-            ParamSpec.number('weight', 'Tag weight', required: false),
+            _core.ParamSpec.string('label', 'Tag label', required: true),
+            _core.ParamSpec.number('weight', 'Tag weight', required: false),
           ],
           required: true,
         ),
-        ParamSpec.number('discount', 'Discount', required: false),
+        _core.ParamSpec.number('discount', 'Discount', required: false),
       ], required: true),
     ],
-    risk: Risk.write,
+    risk: _annotations.Risk.write,
     handler: (args, ctx) => scheduleDelivery(_decodeDelivery(args['delivery'])),
   ),
-  AgentTool(
+  _core.AgentTool(
     name: 'quoteShipment',
     description: 'Quote a shipment',
     params: [
-      ParamSpec.list('prices', 'Prices', 'number', required: true),
-      ParamSpec.list(
+      _core.ParamSpec.list('prices', 'Prices', 'number', required: true),
+      _core.ParamSpec.list(
         'currencies',
         'Currencies',
         'enum',
@@ -54,7 +59,7 @@ final List<AgentTool> recordNestedAgentTools = [
         enumValues: ['egp', 'usd'],
       ),
     ],
-    risk: Risk.read,
+    risk: _annotations.Risk.read,
     handler: (args, ctx) => quoteShipment(
       prices: (args['prices'] as List<Object?>)
           .map((item) => (item as num).toDouble())
