@@ -1,3 +1,9 @@
+## 0.6.0
+
+- Changed (CR-0022): quick-reply chips of actions that are currently unavailable are now hidden by default. Availability is read when the bar appears and again after each run; a condition that has not answered yet, or one that fails, counts as unavailable, so a hidden action is never briefly offered. Requires `shikkit_core: ^1.9.0`, which refuses UI-started runs of unavailable actions.
+- Added (CR-0022): the `unavailableQuickReplies` parameter on `AgentChatView` and `AgentChatScreen`. `UnavailableQuickReply.disable` shows such chips disabled instead of hidden. A chip whose `QuickReply.isAvailable` returns false is still disabled on its own, and a chip naming an unregistered action, or an action with no availability condition, behaves as before.
+- Changed (CR-0022): while a tapped chip's availability condition is being checked, `AgentChatController.canSend` and `canRetry` are false and `runQuickReply` is ignored, so a slow condition cannot open a second run, throw from the conversation, or lose the typed text.
+
 ## 0.5.1
 
 - Added (CR-0019): the confirmation card renders record arguments (maps) and lists of records as one line per field — a label line, numbered items, and indented field lines that mirror in RTL — instead of raw map or list text. Nested records indent further, long field values collapse and expand per line, absent fields are not shown, and a null shows empty. Scalar and scalar-list arguments, empty lists, and a host `confirmationDetail` behave as before. No new public API.

@@ -4,12 +4,22 @@ import '../controller/quick_reply.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../theme/agent_chat_theme.dart';
 
+/// How the bar shows a quick reply whose action is unavailable.
+enum UnavailableQuickReply {
+  /// The chip is not shown. This is the default.
+  hide,
+
+  /// The chip is shown disabled.
+  disable,
+}
+
 /// Horizontal row of quick-reply chips.
 ///
 /// The row scrolls in the ambient direction, so the first chip sits on the
 /// right when the direction is right-to-left. [enabled] is false while a run
 /// is in progress. A reply whose [QuickReply.isAvailable] returns false is
-/// disabled on its own.
+/// disabled on its own. A reply whose action [isActionAvailable] reports as
+/// unavailable is hidden or disabled per [unavailable].
 class QuickReplyBar extends StatelessWidget {
   /// Creates a bar for [replies].
   const QuickReplyBar({
@@ -17,6 +27,8 @@ class QuickReplyBar extends StatelessWidget {
     required this.replies,
     required this.enabled,
     required this.onSelected,
+    this.isActionAvailable,
+    this.unavailable = UnavailableQuickReply.hide,
   });
 
   /// Chips to show, in order.
@@ -28,9 +40,25 @@ class QuickReplyBar extends StatelessWidget {
   /// Called when the user taps an enabled chip.
   final ValueChanged<QuickReply> onSelected;
 
+  /// Reports whether an action may run now. Null treats every action as
+  /// available.
+  final bool Function(String actionName)? isActionAvailable;
+
+  /// How chips of unavailable actions are shown.
+  final UnavailableQuickReply unavailable;
+
   @override
   Widget build(BuildContext context) {
-    if (replies.isEmpty) return const SizedBox.shrink();
+    final checkAvailability = isActionAvailable;
+    var shown = replies;
+    if (checkAvailability != null &&
+        unavailable == UnavailableQuickReply.hide) {
+      shown = [
+        for (final reply in replies)
+          if (checkAvailability(reply.actionName)) reply,
+      ];
+    }
+    if (shown.isEmpty) return const SizedBox.shrink();
     final theme = AgentChatTheme.of(context);
     final strings = ShikKitLocalizations.of(context);
     final inset = (theme.padding ?? EdgeInsets.zero).resolve(
@@ -52,12 +80,14 @@ class QuickReplyBar extends StatelessWidget {
             inset.right,
             0,
           ),
-          itemCount: replies.length,
+          itemCount: shown.length,
           separatorBuilder: (context, index) => SizedBox(width: gap),
           itemBuilder: (context, index) {
-            final reply = replies[index];
+            final reply = shown[index];
+            final actionAvailable =
+                checkAvailability?.call(reply.actionName) ?? true;
             final available = reply.isAvailable?.call() ?? true;
-            final canTap = enabled && available;
+            final canTap = enabled && actionAvailable && available;
             final shape = theme.chipShape;
             final scheme = Theme.of(context).colorScheme;
             final labelColor = canTap
