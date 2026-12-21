@@ -262,6 +262,74 @@ void main() {
       expect(controller.phase, ChatPhase.error);
       expect(fixture.provider.requests, hasLength(calls));
     });
+
+    test(
+      'retry after a second failed turn removes only that turn\'s entries',
+      () async {
+        final fixture = ChatFixture(
+          responses: [
+            ScriptedStreamResponse(
+              chunks: _ChunksThatFailAfterFirst('First partial'),
+              response: const ModelResponse(
+                content: 'First partial',
+                finishReason: 'stop',
+              ),
+            ),
+            ScriptedStreamResponse(
+              chunks: _ChunksThatFailAfterFirst('Second partial'),
+              response: const ModelResponse(
+                content: 'Second partial',
+                finishReason: 'stop',
+              ),
+            ),
+            const ScriptedStreamResponse(
+              chunks: ['Recovered'],
+              response: ModelResponse(
+                content: 'Recovered',
+                finishReason: 'stop',
+              ),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.send('One');
+        expect(controller.phase, ChatPhase.error);
+
+        await controller.send('Two');
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canRetry, isTrue);
+
+        await controller.retry();
+
+        expect(controller.phase, ChatPhase.idle);
+        // The first turn's partial reply and error notice stay; the retry
+        // removed only the second turn's.
+        final replies = controller.entries
+            .whereType<AssistantMessageEntry>()
+            .toList();
+        expect(replies.map((entry) => entry.text), [
+          'First partial',
+          'Recovered',
+        ]);
+        expect(replies.first.status, AssistantMessageStatus.incomplete);
+        expect(replies.last.status, AssistantMessageStatus.complete);
+        expect(
+          _noticeKinds(controller).where((kind) => kind == NoticeKind.error),
+          hasLength(1),
+        );
+        // The retry reached the provider and continues the second turn.
+        expect(fixture.provider.requests, hasLength(3));
+        final retried = fixture.provider.requests[2].history.where(
+          (message) => message.role == MessageRole.user,
+        );
+        expect(retried.map((message) => message.content), ['One', 'Two']);
+      },
+    );
   });
 
   test('refreshAuth returns to idle and the unsent text is not lost', () async {
@@ -308,6 +376,13 @@ Future<void> untilPhase(AgentChatController controller, ChatPhase phase) async {
     await pumpEventQueue();
   }
   expect(controller.phase, phase);
+}
+
+List<NoticeKind> _noticeKinds(AgentChatController controller) {
+  return [
+    for (final entry in controller.entries)
+      if (entry is NoticeEntry) entry.kind,
+  ];
 }
 
 class _ChunksThatFailAfterFirst with ListMixin<String> {

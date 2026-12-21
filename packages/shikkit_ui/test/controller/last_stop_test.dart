@@ -296,8 +296,8 @@ void main() {
     },
   );
 
-  test('cleared when a send or quick reply can start a turn; ignored sends '
-      'leave it (error, budgetExceeded)', () async {
+  test('cleared when a send, quick reply, or retry can start a turn; ignored '
+      'sends leave it (budgetExceeded)', () async {
     // Cleared at send entry after a completed turn.
     final hold = Completer<void>();
     final fixture = ChatFixture(
@@ -337,7 +337,8 @@ void main() {
     );
     expect(controller.lastStop?.reason, TurnStopReason.completed);
 
-    // Ignored send in the error phase leaves the failure value untouched.
+    // A retry that can start a turn flows through the same rules: the
+    // retried turn's outcome becomes the new value.
     final failing = ChatFixture(responses: [unavailableTurn(), completedTurn]);
     final failingController = AgentChatController(
       conversation: failing.conversation,
@@ -347,8 +348,9 @@ void main() {
     await failingController.send('Hi');
     final errorStop = failingController.lastStop;
     expect(failingController.phase, ChatPhase.error);
-    await failingController.send('ignored');
-    expect(failingController.lastStop, errorStop);
+    expect(errorStop?.reason, TurnStopReason.providerError);
+    await failingController.retry();
+    expect(failingController.lastStop?.reason, TurnStopReason.completed);
 
     // Ignored send in budgetExceeded leaves it untouched.
     final budget = ChatFixture(
@@ -377,10 +379,35 @@ void main() {
     await budgetController.refreshAuth();
     expect(budgetController.lastStop, budgetStop);
 
-    // A retry that can start a turn flows through the same rules: the
-    // retried turn's outcome becomes the new value.
-    await failingController.retry();
-    expect(failingController.lastStop?.reason, TurnStopReason.completed);
+    // A send from the error phase is accepted: the failure value is cleared
+    // while the new turn is in flight and describes that turn once it ends,
+    // not the earlier error.
+    final gate = Completer<void>();
+    final errored = ChatFixture(
+      responses: [
+        unavailableTurn(),
+        ScriptedStreamResponse(
+          chunks: const ['Back'],
+          gates: [gate],
+          response: const ModelResponse(content: 'Back', finishReason: 'stop'),
+        ),
+      ],
+    );
+    final erroredController = AgentChatController(
+      conversation: errored.conversation,
+    );
+    addTearDown(erroredController.dispose);
+    await untilPhase(erroredController, ChatPhase.idle);
+    await erroredController.send('Hi');
+    expect(erroredController.phase, ChatPhase.error);
+    expect(erroredController.lastStop?.reason, TurnStopReason.providerError);
+
+    final inFlight = erroredController.send('Again');
+    await untilPhase(erroredController, ChatPhase.thinking);
+    expect(erroredController.lastStop, isNull);
+    gate.complete();
+    await inFlight;
+    expect(erroredController.lastStop?.reason, TurnStopReason.completed);
   });
 
   test(

@@ -639,7 +639,13 @@ Future<void> typeAndSend(WidgetTester tester, String text) async {
 }
 
 String fieldText(WidgetTester tester) {
-  return tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+  // Selectable transcript bubbles also build an EditableText, so the composer
+  // field is the one inside the TextField.
+  final field = find.descendant(
+    of: find.byType(TextField),
+    matching: find.byType(EditableText),
+  );
+  return tester.widget<EditableText>(field).controller.text;
 }
 
 void expectComposerReflectsCanSend(

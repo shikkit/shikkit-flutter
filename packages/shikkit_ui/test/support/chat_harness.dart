@@ -220,7 +220,7 @@ class ChatFixture {
     conversation = AgentConversation(
       provider: provider,
       tools: _tools(),
-      isAuthenticated: () => signedIn,
+      isAuthenticated: () => authGate == null ? signedIn : authGate!.future,
       limits: limits,
       budget: budget,
       onConfirm: onConfirm,
@@ -242,6 +242,10 @@ class ChatFixture {
 
   /// True when the next sign-in check should succeed.
   bool signedIn;
+
+  /// When set, a sign-in check waits for this completer and answers with its
+  /// value instead of reading [signedIn], so a test can hold the check open.
+  Completer<bool>? authGate;
 
   /// Buyer-facing default carried by the registered `submit_request` tool.
   /// Null means the tool has none.
