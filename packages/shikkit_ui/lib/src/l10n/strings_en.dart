@@ -21,6 +21,11 @@ const ShikKitStrings _shikKitStringsEn = ShikKitStrings(
   signInRequired: 'Sign in to send messages.',
   budgetExceeded:
       'This conversation has reached its limit, so no further replies will be sent.',
+  limitReached: "You've reached your usage limit. Try again later.",
+  limitReachedUntil:
+      "You've reached your usage limit. You can continue after {time}.",
+  actionDoneNoReply:
+      "{label} is done, but the assistant can't reply right now.",
   confirmationTitle: 'Confirm {label}',
   confirmationBody: 'Nothing runs until you accept.',
   argumentsHeading: 'Details',

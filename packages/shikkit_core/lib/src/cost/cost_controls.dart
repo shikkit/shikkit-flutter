@@ -5,7 +5,8 @@ typedef DiagnosticCallback = void Function(CostDiagnostic diagnostic);
 
 /// Optional controls that reduce what a conversation sends to the model.
 ///
-/// Passing none leaves feature-001 behavior in place.
+/// Passing none still applies the standard history policy and the default
+/// result ceiling; only their values stop being configurable.
 class CostControls {
   /// Creates cost controls.
   const CostControls({
@@ -15,7 +16,11 @@ class CostControls {
     this.errorSerializer,
   }) : assert(defaultResultMaxChars >= 1, 'defaultResultMaxChars must be >= 1');
 
-  /// How earlier turns are compacted. Null leaves history unchanged.
+  /// How earlier turns are compacted. Null applies the package's standard
+  /// policy: earlier conversation stays at or under 6000 estimated tokens,
+  /// results older than two turns are cleared, and older turns are
+  /// shortened and, when that is not enough, left out. Set
+  /// `HistoryPolicy.unlimited` to send every turn instead.
   final HistoryPolicy? history;
 
   /// Character ceiling for an action result when the action sets none.
@@ -88,6 +93,11 @@ final class ToolExecutionFailed extends CostDiagnostic {
 }
 
 /// Protected turns alone exceed the history token limit.
+///
+/// Also reported once when the provider refuses a request as too large
+/// (HTTP 413) and the conversation retries it with a tighter, request-only
+/// view: [estimatedTokens] is the refused history's estimate and [limit] is
+/// the tighter retry bound. That retry never shortens the stored history.
 final class HistoryLimitUnmet extends CostDiagnostic {
   /// Creates a notice that protected history exceeds [limit].
   const HistoryLimitUnmet(this.estimatedTokens, this.limit);

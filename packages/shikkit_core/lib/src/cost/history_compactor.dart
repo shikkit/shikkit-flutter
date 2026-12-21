@@ -46,11 +46,14 @@ class HistoryCompactor {
   /// A null [policy], or a policy with no limits, returns [entries] unchanged.
   /// [fixedChars] is the system text plus tool definitions. It is not part of
   /// the history estimate; when that size alone exceeds [HistoryPolicy.maxTokens]
-  /// the result includes [FixedPartsExceedLimit].
+  /// the result includes [FixedPartsExceedLimit]. When [dropWhenStillOver] is
+  /// set and shortening cannot reach the trim target, the oldest unprotected
+  /// turns are removed whole until it is met or none remain.
   HistoryCompaction compact(
     List<HistoryEntry> entries, {
     HistoryPolicy? policy,
     int fixedChars = 0,
+    bool dropWhenStillOver = false,
   }) {
     if (policy == null ||
         (policy.maxTurns == null &&
@@ -110,6 +113,15 @@ class HistoryCompactor {
         final before = _chars(working);
         _applyOlder(working, turn, policy);
         if (_chars(working) >= before) stalled.add(turn);
+      }
+      if (dropWhenStillOver) {
+        while (!_atTarget(working, maxTokens)) {
+          final turn = _oldestUnprotected(working, protected, current);
+          if (turn == null) break;
+          for (final node in working) {
+            if (node.entry.turn == turn) node.removed = true;
+          }
+        }
       }
     }
 
@@ -234,6 +246,14 @@ void _shorten(List<_Node> nodes, int turn, int limit) {
       limit,
       keepToolCalls: false,
     );
+    final message = finalAssistant.entry.message;
+    final emptyText = (message.content ?? '').isEmpty;
+    final noCalls = (message.toolCalls ?? const []).isEmpty;
+    if (emptyText && noCalls) {
+      // A turn that ended in a tool call would otherwise leave an assistant
+      // message that carries nothing. Every policy drops it.
+      finalAssistant.removed = true;
+    }
   }
 }
 
@@ -273,6 +293,15 @@ int? _oldestReducible(
     if (protected.contains(turn) || stalled.contains(turn)) continue;
     if (policy.olderTurns == OlderTurns.drop) return turn;
     if (_shortenWouldChange(nodes, turn, policy.shortenToChars)) return turn;
+  }
+  return null;
+}
+
+/// Oldest completed, unprotected turn with at least one live node, or null.
+int? _oldestUnprotected(List<_Node> nodes, Set<int> protected, int? current) {
+  for (final turn in _completedTurns(nodes, current)) {
+    if (protected.contains(turn)) continue;
+    return turn;
   }
   return null;
 }

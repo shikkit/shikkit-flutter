@@ -292,7 +292,15 @@ Future<_ScenarioRun> _run({required bool controls}) async {
     budget: ConversationBudgetGuard(1000, _pricing),
     onConfirm: (request) async => request.actionName == 'submit_request',
     onUsage: (turn, conversationTotal) => total = conversationTotal,
-    costControls: controls ? const CostControls(history: _history) : null,
+    // The Baseline arm reproduces pre-change behavior — unbounded history
+    // and no result ceiling — so the A/B and its reconciliation still
+    // measure what the explicit controls save against sending everything.
+    costControls: controls
+        ? const CostControls(history: _history)
+        : const CostControls(
+            history: HistoryPolicy.unlimited,
+            defaultResultMaxChars: 1 << 20,
+          ),
   );
 
   final texts = <String?>[];

@@ -30,6 +30,9 @@ class ShikKitStrings {
     required this.stepLimitReached,
     required this.signInRequired,
     required this.budgetExceeded,
+    required this.limitReached,
+    required String limitReachedUntil,
+    required String actionDoneNoReply,
     required String confirmationTitle,
     required this.confirmationBody,
     required this.argumentsHeading,
@@ -52,6 +55,8 @@ class ShikKitStrings {
     required String semanticsStatusChanged,
   }) : _runningAction = runningAction,
        _confirmationTitle = confirmationTitle,
+       _limitReachedUntil = limitReachedUntil,
+       _actionDoneNoReply = actionDoneNoReply,
        _actionRunning = actionRunning,
        _actionDone = actionDone,
        _actionFailed = actionFailed,
@@ -119,6 +124,23 @@ class ShikKitStrings {
 
   /// Explains that no further replies will be sent.
   final String budgetExceeded;
+
+  /// Message shown when the usage limit stopped the reply.
+  ///
+  /// The strip offers no retry for this failure.
+  final String limitReached;
+
+  final String _limitReachedUntil;
+
+  /// The limit message with the local continue [time], for a relay that
+  /// reported when the limit resets.
+  String limitReachedUntil(String time) =>
+      _limitReachedUntil.replaceAll('{time}', time);
+
+  final String _actionDoneNoReply;
+
+  /// Message shown when [label] succeeded but the assistant reply failed.
+  String actionDoneNoReply(String label) => _fill(_actionDoneNoReply, label);
 
   final String _confirmationTitle;
 
@@ -195,8 +217,9 @@ class ShikKitStrings {
 
   /// Returns a copy with the given values replaced.
   ///
-  /// [runningAction], [confirmationTitle], [actionRunning], [actionDone],
-  /// [actionFailed], [actionDeclined], and [semanticsStatusChanged] replace
+  /// [runningAction], [confirmationTitle], [limitReachedUntil],
+  /// [actionDoneNoReply], [actionRunning], [actionDone], [actionFailed],
+  /// [actionDeclined], and [semanticsStatusChanged] replace
   /// the pattern, not a single filled-in sentence.
   ShikKitStrings copyWith({
     String? inputHint,
@@ -217,6 +240,9 @@ class ShikKitStrings {
     String? stepLimitReached,
     String? signInRequired,
     String? budgetExceeded,
+    String? limitReached,
+    String? limitReachedUntil,
+    String? actionDoneNoReply,
     String? confirmationTitle,
     String? confirmationBody,
     String? argumentsHeading,
@@ -258,6 +284,9 @@ class ShikKitStrings {
       stepLimitReached: stepLimitReached ?? this.stepLimitReached,
       signInRequired: signInRequired ?? this.signInRequired,
       budgetExceeded: budgetExceeded ?? this.budgetExceeded,
+      limitReached: limitReached ?? this.limitReached,
+      limitReachedUntil: limitReachedUntil ?? _limitReachedUntil,
+      actionDoneNoReply: actionDoneNoReply ?? _actionDoneNoReply,
       confirmationTitle: confirmationTitle ?? _confirmationTitle,
       confirmationBody: confirmationBody ?? this.confirmationBody,
       argumentsHeading: argumentsHeading ?? this.argumentsHeading,
@@ -304,6 +333,9 @@ class ShikKitStrings {
         stepLimitReached == other.stepLimitReached &&
         signInRequired == other.signInRequired &&
         budgetExceeded == other.budgetExceeded &&
+        limitReached == other.limitReached &&
+        _limitReachedUntil == other._limitReachedUntil &&
+        _actionDoneNoReply == other._actionDoneNoReply &&
         _confirmationTitle == other._confirmationTitle &&
         confirmationBody == other.confirmationBody &&
         argumentsHeading == other.argumentsHeading &&
@@ -346,6 +378,9 @@ class ShikKitStrings {
     stepLimitReached,
     signInRequired,
     budgetExceeded,
+    limitReached,
+    _limitReachedUntil,
+    _actionDoneNoReply,
     _confirmationTitle,
     confirmationBody,
     argumentsHeading,

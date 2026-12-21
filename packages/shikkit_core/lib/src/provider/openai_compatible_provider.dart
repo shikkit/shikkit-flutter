@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -132,35 +133,22 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       return;
     }
     if (_retryUnauthorized(streamed.statusCode)) {
-      try {
-        await streamed.stream.drain<void>();
-      } on http.ClientException {
-        // The caller aborted while the body was draining; end as a cancel,
-        // not an error (FR-008).
-        if (abortState.callerAborted) return;
-        rethrow;
-      }
+      final drained = await _readBodyBounded(streamed, abortState);
+      // The caller aborted while the body was being read; end as a cancel,
+      // not an error (FR-008).
+      if (drained == null) return;
       // The drained response is fully read: releasing its trigger frees the
-      // abort listeners without touching the connection.
-      abortState.complete();
-      // The retry is its own request: fresh completer, timer, trigger, and
-      // header-received time.
+      // abort listeners without touching the connection. The retry is its
+      // own request: fresh completer, timer, trigger, and header-received
+      // time.
       abortState = _RequestAbort(abort);
       streamed = await _openStream(encoded, abortState, refresh: true);
       if (streamed == null) return;
     }
 
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      final String errorBody;
-      try {
-        errorBody = await streamed.stream.bytesToString();
-      } on http.ClientException {
-        // The caller aborted while the error body was being read; end as a
-        // cancel, not an error (FR-008).
-        if (abortState.callerAborted) return;
-        rethrow;
-      }
-      abortState.complete();
+      final errorBody = await _readBodyBounded(streamed, abortState);
+      if (errorBody == null) return;
       throw _httpFailure(streamed.statusCode, errorBody, streamed.headers);
     }
 
@@ -399,6 +387,80 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       abortState.complete();
       rethrow;
     }
+  }
+
+  /// Reads a whole response body inside the request [timeout].
+  ///
+  /// One total budget over the whole read (not a per-chunk idle limit),
+  /// raced with [abortState.trigger]. A caller abort completes with null so
+  /// the caller ends as a cancel; a timeout marks the state and throws the
+  /// timeout failure; a transport error throws the classified transport
+  /// failure. Every exit cancels the timer, cancels the body subscription —
+  /// an injected client may ignore the abort trigger — and completes the
+  /// abort state. The cancel is not awaited, so a stalled body cannot hold
+  /// back the outcome.
+  Future<String?> _readBodyBounded(
+    http.StreamedResponse response,
+    _RequestAbort abortState,
+  ) {
+    final builder = BytesBuilder(copy: false);
+    final done = Completer<String?>();
+    StreamSubscription<List<int>>? subscription;
+    Timer? limit;
+
+    void finish() {
+      limit?.cancel();
+      // The read is over: release the abort listeners.
+      abortState.complete();
+    }
+
+    subscription = response.stream.listen(
+      builder.add,
+      onError: (Object error) {
+        if (done.isCompleted) return;
+        finish();
+        if (error is http.ClientException) {
+          // A timeout that already fired surfaces as the timeout, even when
+          // the abort it triggered raised the error (D3); an abort the
+          // caller caused ends as a cancel, not an error (FR-008).
+          if (abortState.timedOut) {
+            done.completeError(_timedOut(error));
+          } else if (abortState.callerAborted) {
+            done.complete(null);
+          } else {
+            done.completeError(_transportFailed(error));
+          }
+          return;
+        }
+        done.completeError(error);
+      },
+      onDone: () {
+        if (done.isCompleted) return;
+        finish();
+        // A throw here would leave the read unfinished with no timer, so a
+        // body that is not UTF-8 must still decode.
+        done.complete(utf8.decode(builder.takeBytes(), allowMalformed: true));
+      },
+      cancelOnError: true,
+    );
+    limit = Timer(timeout, () {
+      if (done.isCompleted) return;
+      abortState.timedOut = true;
+      finish();
+      unawaited(subscription?.cancel());
+      done.completeError(
+        _timedOut(TimeoutException('Provider request timed out.', timeout)),
+      );
+    });
+    unawaited(
+      abortState.trigger.then((_) {
+        if (done.isCompleted) return;
+        finish();
+        unawaited(subscription?.cancel());
+        done.complete(null);
+      }),
+    );
+    return done.future;
   }
 
   Future<Map<String, String>> _headers({required bool refresh}) async {

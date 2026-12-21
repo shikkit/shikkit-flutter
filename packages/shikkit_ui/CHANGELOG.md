@@ -1,3 +1,11 @@
+## 0.7.0
+
+- Added (CR-0023): three new banner messages, in English and Arabic, replaceable like the kit's other texts — `limitReached` ("You've reached your usage limit. Try again later."), `limitReachedUntil(String time)`, and `actionDoneNoReply(String label)`. Breaking for hosts that call the `ShikKitStrings` constructor directly: the three fields are required constructor parameters. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
+- Changed (CR-0023): a turn stopped by the usage limit offers no Retry button — `canRetry` is false while `canSend` stays true — and the banner explains the limit. With a future reset time it adds the continue time in the device's local time (localized under Material localizations, honoring the 24-hour setting, `HH:mm` without them, plus the date on a later local day); no reset time or a past one counts as unknown.
+- Added (CR-0023): when an action succeeded in a turn and the follow-up model request fails for a reason other than the limit, the banner says the action is done and the assistant cannot reply right now (`actionDoneNoReply` with the action's label) instead of the generic error, and Retry continues from the action's result without running it again; the action's card stays done. A declined or failed action alone, and a failed quick reply, keep the generic error. The banner text is cleared by a new send, a retry, or a failed quick reply.
+- The new texts are announced with the existing status-change semantics prefix inside the live region; styling, tokens, and every other banner text are unchanged.
+- Requires `shikkit_core: ^1.10.0` (default history policy, 413 retry, streamed relay request ids, bounded error bodies).
+
 ## 0.6.1
 
 - Fixed (CR-0026): sending works after an error. A send from the error phase — after a failed or refused quick reply, the step limit, or a provider error — starts a new turn: the message is delivered and answered, the offer to retry ends, and earlier messages, partial replies, and notices stay in the transcript. A spent budget and a signed-out user still block sending.

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 import 'support/scripted_provider.dart';
@@ -317,6 +318,145 @@ void main() {
         expect(turn.calls.single.relayRequestId, isNull);
       },
     );
+  });
+
+  group('streamed and continued turns keep the id on every call', () {
+    String frame(Object? payload) => 'data: ${jsonEncode(payload)}\n\n';
+
+    /// Server-sent events joined into one response body.
+    String sse(List<String> payloads) => payloads.join();
+
+    String doneFrame() => 'data: [DONE]\n\n';
+
+    String toolCallBody() => sse([
+      frame({
+        'choices': [
+          {
+            'delta': {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'id': 'call_1',
+                  'function': {
+                    'name': 'get_status',
+                    'arguments': '{"id":"abc"}',
+                  },
+                },
+              ],
+            },
+            'finish_reason': 'tool_calls',
+          },
+        ],
+      }),
+      doneFrame(),
+    ]);
+
+    String textBody(String text) => sse([
+      frame({
+        'choices': [
+          {
+            'delta': {'content': text},
+            'finish_reason': 'stop',
+          },
+        ],
+      }),
+      doneFrame(),
+    ]);
+
+    String errorFrame() => frame({
+      'error': {'code': 'server_error', 'message': 'down'},
+    });
+
+    /// A provider whose relay answers the given streamed bodies in order,
+    /// each carrying its own `X-ShikKit-Request-Id` header.
+    OpenAiCompatibleProvider relayProvider(List<(String?, String)> replies) {
+      var index = 0;
+      return OpenAiCompatibleProvider(
+        ProviderConfig(
+          baseUrl: Uri.parse(base),
+          model: 'demo-model',
+          apiKey: 'test-key',
+        ),
+        client: MockClient.streaming((request, _) async {
+          final (id, body) = replies[index++];
+          return http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode(body)),
+            200,
+            headers: {'X-ShikKit-Request-Id': ?id},
+          );
+        }),
+        warningSink: (_) {},
+      );
+    }
+
+    AgentTool statusTool() {
+      return AgentTool(
+        name: 'get_status',
+        description: 'Look up a status',
+        params: [ParamSpec.string('id', 'Identifier')],
+        handler: (args, _) async => args['id'],
+      );
+    }
+
+    test('sendStream records the id on every call of a tool turn', () async {
+      final provider = relayProvider([
+        ('relay-one', toolCallBody()),
+        ('relay-two', textBody('It is open.')),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..add(statusTool()),
+        isAuthenticated: () => true,
+      );
+
+      TurnResult? finished;
+      await for (final event in conversation.sendStream(
+        'What is the status?',
+      )) {
+        if (event is TurnFinished) finished = event.result;
+      }
+
+      expect(finished, isNotNull);
+      final result = finished!;
+      expect(result.stopReason, TurnStopReason.completed);
+      expect(result.calls, hasLength(2));
+      expect(result.calls[0].relayRequestId, 'relay-one');
+      expect(result.calls[1].relayRequestId, 'relay-two');
+    });
+
+    test('continueTurn records the id on its call', () async {
+      final provider = relayProvider([
+        ('relay-one', toolCallBody()),
+        (null, errorFrame()),
+        ('relay-three', textBody('Still open.')),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..add(statusTool()),
+        isAuthenticated: () => true,
+      );
+
+      TurnResult? failed;
+      await for (final event in conversation.sendStream(
+        'What is the status?',
+      )) {
+        if (event is TurnFinished) failed = event.result;
+      }
+      final failedResult = failed!;
+      expect(failedResult.stopReason, TurnStopReason.providerError);
+      expect(failedResult.calls.single.relayRequestId, 'relay-one');
+
+      TurnResult? continued;
+      await for (final event in conversation.continueTurn()) {
+        if (event is TurnFinished) continued = event.result;
+      }
+
+      expect(continued, isNotNull);
+      final continuedResult = continued!;
+      expect(continuedResult.stopReason, TurnStopReason.completed);
+      expect(continuedResult.finalText, 'Still open.');
+      expect(continuedResult.calls.single.relayRequestId, 'relay-three');
+    });
   });
 }
 

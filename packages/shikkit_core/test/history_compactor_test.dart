@@ -429,6 +429,126 @@ void main() {
     _expectPaired(compacted.entries);
     _expectNoForeignText(entries, compacted.entries);
   });
+
+  test(
+    'dropWhenStillOver removes whole unprotected turns when shortening stalls',
+    () {
+      final entries = [
+        for (var i = 0; i < 10; i++) ...[
+          _user(i, 'u$i-${'p' * 28}'),
+          _assistant(i, 'a$i-${'q' * 28}'),
+        ],
+        _user(10, 'current'),
+      ];
+      const policy = HistoryPolicy(
+        maxTokens: 60,
+        olderTurns: OlderTurns.shorten,
+        shortenToChars: 20,
+        keepRecentTurns: 1,
+      );
+
+      final compacted = compactor.compact(
+        entries,
+        policy: policy,
+        dropWhenStillOver: true,
+      );
+
+      // Shortening alone stalls above the 0.8 target, so the oldest
+      // unprotected turns are removed whole until it is met.
+      expect(_turns(compacted.entries), [6, 7, 8, 9, 10]);
+      expect(
+        _chars(compacted.entries) / 4,
+        lessThanOrEqualTo(60 * HistoryCompactor.tokenHysteresis),
+      );
+      _expectPaired(compacted.entries);
+      _expectNoForeignText(entries, compacted.entries);
+      expect(compacted.diagnostics.whereType<HistoryLimitUnmet>(), isEmpty);
+    },
+  );
+
+  test('the default keeps stalled turns instead of dropping them', () {
+    final entries = [
+      for (var i = 0; i < 10; i++) ...[
+        _user(i, 'u$i-${'p' * 28}'),
+        _assistant(i, 'a$i-${'q' * 28}'),
+      ],
+      _user(10, 'current'),
+    ];
+    const policy = HistoryPolicy(
+      maxTokens: 60,
+      olderTurns: OlderTurns.shorten,
+      shortenToChars: 20,
+      keepRecentTurns: 1,
+    );
+
+    final compacted = compactor.compact(entries, policy: policy);
+
+    expect(_turns(compacted.entries), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    _expectPaired(compacted.entries);
+    _expectNoForeignText(entries, compacted.entries);
+  });
+
+  test('shortening removes an assistant message left with no content', () {
+    final entries = [
+      _user(0, 'U' * 30),
+      _call(0, 'c0', '{}'),
+      _result(0, 'c0', 'r' * 30),
+      _user(1, 'NOW'),
+    ];
+    final compacted = compactor.compact(
+      entries,
+      policy: const HistoryPolicy(
+        maxTokens: 8,
+        keepRecentTurns: 0,
+        olderTurns: OlderTurns.shorten,
+        shortenToChars: 20,
+      ),
+    );
+
+    final turn0 = compacted.entries.where((entry) => entry.turn == 0).toList();
+    expect(turn0, hasLength(1));
+    expect(turn0.single.message.role, MessageRole.user);
+    expect(turn0.single.message.content, 'U' * 20);
+    _expectPaired(compacted.entries);
+    _expectNoForeignText(entries, compacted.entries);
+  });
+
+  test('shortening removes an assistant message left with empty text', () {
+    final emptyTextCall = HistoryEntry(
+      turn: 0,
+      message: Message(
+        role: MessageRole.assistant,
+        content: '',
+        toolCalls: [
+          const ToolCall(id: 'c0', name: 'lookup_record', argumentsJson: '{}'),
+        ],
+      ),
+      fullChars: 2,
+      shapedChars: 2,
+    );
+    final entries = [
+      _user(0, 'U' * 30),
+      emptyTextCall,
+      _result(0, 'c0', 'r' * 30),
+      _user(1, 'NOW'),
+    ];
+    final compacted = compactor.compact(
+      entries,
+      policy: const HistoryPolicy(
+        maxTokens: 8,
+        keepRecentTurns: 0,
+        olderTurns: OlderTurns.shorten,
+        shortenToChars: 20,
+      ),
+    );
+
+    final turn0 = compacted.entries.where((entry) => entry.turn == 0).toList();
+    expect(turn0, hasLength(1));
+    expect(turn0.single.message.role, MessageRole.user);
+    expect(turn0.single.message.content, 'U' * 20);
+    _expectPaired(compacted.entries);
+    _expectNoForeignText(entries, compacted.entries);
+  });
 }
 
 List<HistoryEntry> _conversation() {

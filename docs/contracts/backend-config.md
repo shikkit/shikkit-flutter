@@ -1,4 +1,4 @@
-<!-- contract: config@1.1.2 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.

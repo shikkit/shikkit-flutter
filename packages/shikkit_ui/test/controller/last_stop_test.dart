@@ -805,7 +805,8 @@ void main() {
     await untilPhase(localController, ChatPhase.signedOut);
     expect(localController.phase, ChatPhase.signedOut);
 
-    // limitReached lands on error and stays retryable.
+    // limitReached lands on error and is not retryable: a retry could only
+    // hit the same limit again.
     final limit = ChatFixture(responses: [limitTurn()]);
     final limitController = AgentChatController(
       conversation: limit.conversation,
@@ -814,7 +815,7 @@ void main() {
     await untilPhase(limitController, ChatPhase.idle);
     await limitController.send('Hi');
     expect(limitController.phase, ChatPhase.error);
-    expect(limitController.canRetry, isTrue);
+    expect(limitController.canRetry, isFalse);
   });
 }
 
