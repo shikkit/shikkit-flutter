@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:collection';
 
+// Risk is declared in shikkit_annotations and is not exported by
+// shikkit_core. This package does not depend on annotations directly.
+// ignore: depend_on_referenced_packages
+import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -535,6 +539,370 @@ void main() {
       await pending;
     });
   });
+
+  group('send after an error', () {
+    test('a send after a failed quick reply is answered', () async {
+      final provider = ScriptedStreamingProvider(const [
+        ScriptedStreamResponse(
+          chunks: ['Back online'],
+          response: ModelResponse(content: 'Back online', finishReason: 'stop'),
+        ),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()
+          ..add(
+            AgentTool(
+              name: 'lookup_status',
+              description: 'Look up the status of one item.',
+              params: [ParamSpec.string('id', 'Item id.')],
+              risk: Risk.read,
+              handler: (args, _) => throw StateError('disk full'),
+            ),
+          ),
+        isAuthenticated: () => true,
+      );
+      final controller = AgentChatController(conversation: conversation);
+      addTearDown(controller.dispose);
+      await untilPhase(controller, ChatPhase.idle);
+
+      await controller.runQuickReply(
+        const QuickReply(
+          id: 'lookup',
+          label: 'Look up',
+          actionName: 'lookup_status',
+          arguments: {'id': '42'},
+        ),
+      );
+
+      expect(controller.phase, ChatPhase.error);
+      expect(controller.canSend, isTrue);
+      final failedAction = controller.entries.whereType<ActionEntry>().single;
+      expect(failedAction.status, ActionEntryStatus.failed);
+
+      await controller.send('Still there?');
+
+      expect(controller.phase, ChatPhase.idle);
+      expect(provider.requests, hasLength(1));
+      final reply = controller.entries
+          .whereType<AssistantMessageEntry>()
+          .single;
+      expect(reply.text, 'Back online');
+      expect(reply.status, AssistantMessageStatus.complete);
+      // The failed action and its notice stay on screen.
+      expect(controller.entries, contains(failedAction));
+      expect(noticeKinds(controller), contains(NoticeKind.error));
+    });
+
+    test(
+      'a send after a refused quick reply of a withdrawn action is answered',
+      () async {
+        final provider = ScriptedStreamingProvider(const [
+          ScriptedStreamResponse(
+            chunks: ['Back online'],
+            response: ModelResponse(
+              content: 'Back online',
+              finishReason: 'stop',
+            ),
+          ),
+        ]);
+        final conversation = AgentConversation(
+          provider: provider,
+          tools: AgentToolRegistry()
+            ..add(
+              AgentTool(
+                name: 'lookup_status',
+                description: 'Look up the status of one item.',
+                params: [ParamSpec.string('id', 'Item id.')],
+                risk: Risk.read,
+                availableWhen: () => false,
+                handler: (args, _) => throw StateError('handler ran'),
+              ),
+            ),
+          isAuthenticated: () => true,
+        );
+        final controller = AgentChatController(conversation: conversation);
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.runQuickReply(
+          const QuickReply(
+            id: 'lookup',
+            label: 'Look up',
+            actionName: 'lookup_status',
+            arguments: {'id': '42'},
+          ),
+        );
+
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canSend, isTrue);
+        expect(controller.entries.whereType<ActionEntry>(), isEmpty);
+
+        await controller.send('Still there?');
+
+        expect(controller.phase, ChatPhase.idle);
+        expect(provider.requests, hasLength(1));
+        expect(
+          controller.entries.whereType<AssistantMessageEntry>().single.text,
+          'Back online',
+        );
+        expect(noticeKinds(controller), contains(NoticeKind.error));
+      },
+    );
+
+    test(
+      'a send after a refused quick reply with invalid arguments is answered',
+      () async {
+        final fixture = ChatFixture(
+          responses: const [
+            ScriptedStreamResponse(
+              chunks: ['Back online'],
+              response: ModelResponse(
+                content: 'Back online',
+                finishReason: 'stop',
+              ),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.runQuickReply(
+          const QuickReply(
+            id: 'bad',
+            label: 'Bad lookup',
+            actionName: 'lookup_status',
+            arguments: {},
+          ),
+        );
+
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canSend, isTrue);
+
+        await controller.send('Still there?');
+
+        expect(controller.phase, ChatPhase.idle);
+        expect(fixture.provider.requests, hasLength(1));
+        expect(
+          controller.entries.whereType<AssistantMessageEntry>().single.text,
+          'Back online',
+        );
+      },
+    );
+
+    test(
+      'a send after maxSteps starts a new turn with a paired history',
+      () async {
+        final fixture = ChatFixture(
+          limits: const AgentLimits(maxSteps: 1),
+          responses: const [
+            ScriptedStreamResponse(
+              response: ModelResponse(
+                toolCalls: [
+                  ToolCall(
+                    id: 'call-1',
+                    name: 'lookup_status',
+                    argumentsJson: '{"id":"1"}',
+                  ),
+                ],
+                finishReason: 'tool_calls',
+              ),
+            ),
+            ScriptedStreamResponse(
+              chunks: ['Fresh'],
+              response: ModelResponse(content: 'Fresh', finishReason: 'stop'),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.send('Hi');
+
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canRetry, isFalse);
+        expect(controller.canSend, isTrue);
+
+        await controller.send('Again');
+
+        expect(controller.phase, ChatPhase.idle);
+        expect(fixture.provider.requests, hasLength(2));
+        expectToolCallsAnswered(fixture.provider.requests.last.history);
+        expect(
+          controller.entries.whereType<UserMessageEntry>().map(
+            (entry) => entry.text,
+          ),
+          ['Hi', 'Again'],
+        );
+        expect(
+          controller.entries.whereType<AssistantMessageEntry>().single.text,
+          'Fresh',
+        );
+        expect(noticeKinds(controller), contains(NoticeKind.maxSteps));
+      },
+    );
+
+    test(
+      'a send after a retryable provider error keeps the earlier partial',
+      () async {
+        final fixture = ChatFixture(
+          responses: [
+            ScriptedStreamResponse(
+              chunks: _ChunksThatFailAfterFirst('Partial'),
+              response: const ModelResponse(
+                content: 'Partial',
+                finishReason: 'stop',
+              ),
+            ),
+            const ScriptedStreamResponse(
+              chunks: ['Recovered'],
+              response: ModelResponse(
+                content: 'Recovered',
+                finishReason: 'stop',
+              ),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.send('Hello');
+
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canRetry, isTrue);
+        expect(controller.canSend, isTrue);
+
+        await controller.send('Try again');
+
+        expect(controller.phase, ChatPhase.idle);
+        expect(controller.canRetry, isFalse);
+        final replies = controller.entries
+            .whereType<AssistantMessageEntry>()
+            .toList();
+        expect(replies, hasLength(2));
+        expect(replies.first.text, 'Partial');
+        expect(replies.first.status, AssistantMessageStatus.incomplete);
+        expect(replies.last.text, 'Recovered');
+        expect(replies.last.status, AssistantMessageStatus.complete);
+        expect(noticeKinds(controller), contains(NoticeKind.error));
+        expect(controller.lastStop?.reason, TurnStopReason.completed);
+        expect(fixture.provider.requests, hasLength(2));
+        expectToolCallsAnswered(fixture.provider.requests.last.history);
+      },
+    );
+
+    test(
+      'a send from the error phase with a signed-out user moves to signedOut',
+      () async {
+        final fixture = ChatFixture(
+          responses: [
+            ScriptedStreamResponse(
+              chunks: const ['Part'],
+              response: const ModelResponse(
+                content: 'Part',
+                finishReason: 'stop',
+              ),
+              failure: const ProviderFailure(ProviderFailureKind.unavailable),
+            ),
+            const ScriptedStreamResponse(
+              chunks: ['never'],
+              response: ModelResponse(content: 'never', finishReason: 'stop'),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.send('Hi');
+        expect(controller.phase, ChatPhase.error);
+
+        fixture.signedIn = false;
+        await controller.send('Nope');
+
+        expect(controller.phase, ChatPhase.signedOut);
+        expect(controller.canSend, isFalse);
+        expect(fixture.provider.requests, hasLength(1));
+        expect(
+          controller.entries.whereType<UserMessageEntry>().map(
+            (entry) => entry.text,
+          ),
+          ['Hi'],
+        );
+      },
+    );
+
+    test(
+      'a retry while a sign-in check of a send from error is pending does nothing',
+      () async {
+        final gate = Completer<bool>();
+        final fixture = ChatFixture(
+          responses: [
+            ScriptedStreamResponse(
+              chunks: _ChunksThatFailAfterFirst('Partial'),
+              response: const ModelResponse(
+                content: 'Partial',
+                finishReason: 'stop',
+              ),
+            ),
+            const ScriptedStreamResponse(
+              chunks: ['Back online'],
+              response: ModelResponse(
+                content: 'Back online',
+                finishReason: 'stop',
+              ),
+            ),
+          ],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await untilPhase(controller, ChatPhase.idle);
+
+        await controller.send('Hello');
+        expect(controller.phase, ChatPhase.error);
+        expect(controller.canRetry, isTrue);
+
+        fixture.authGate = gate;
+        final pending = controller.send('More');
+        await pumpEventQueue();
+        // The send is submitted from the error phase: the offer to retry ends
+        // before the sign-in check answers.
+        expect(controller.canRetry, isFalse);
+
+        await controller.retry();
+        expect(fixture.provider.requests, hasLength(1));
+
+        gate.complete(true);
+        await pending;
+
+        expect(controller.phase, ChatPhase.idle);
+        expect(fixture.provider.requests, hasLength(2));
+        expect(
+          controller.entries.whereType<UserMessageEntry>().map(
+            (entry) => entry.text,
+          ),
+          ['Hello', 'More'],
+        );
+        expect(
+          controller.entries.whereType<AssistantMessageEntry>().last.text,
+          'Back online',
+        );
+      },
+    );
+  });
 }
 
 int streamingCount(AgentChatController controller) {
@@ -549,6 +917,31 @@ List<NoticeKind> noticeKinds(AgentChatController controller) {
     for (final entry in controller.entries)
       if (entry is NoticeEntry) entry.kind,
   ];
+}
+
+/// Every tool call in [history] is answered by exactly one tool message with
+/// the same id, and no tool message answers an unknown call.
+void expectToolCallsAnswered(List<Message> history) {
+  final calls = <String, int>{};
+  for (final message in history) {
+    for (final call in message.toolCalls ?? const <ToolCall>[]) {
+      calls[call.id] = (calls[call.id] ?? 0) + 1;
+    }
+  }
+  final results = <String, int>{};
+  for (final message in history) {
+    if (message.role != MessageRole.tool) continue;
+    final id = message.toolCallId!;
+    results[id] = (results[id] ?? 0) + 1;
+  }
+  expect(results.keys.toSet(), equals(calls.keys.toSet()));
+  for (final entry in calls.entries) {
+    expect(
+      results[entry.key],
+      entry.value,
+      reason: 'tool messages for call ${entry.key}',
+    );
+  }
 }
 
 void expectNoEnglishLoopText(Iterable<Object?> entries) {

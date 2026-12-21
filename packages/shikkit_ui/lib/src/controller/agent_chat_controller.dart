@@ -91,9 +91,13 @@ class AgentChatController extends ChangeNotifier {
 
   /// True when the user can send a message.
   ///
-  /// Also false while a tapped quick reply's availability condition is being
+  /// A send is also allowed in the error phase, so a failure never leaves the
+  /// user unable to keep chatting; the new turn ends the offer to retry.
+  /// Still false while a tapped quick reply's availability condition is being
   /// checked, so a slow condition cannot open a second run.
-  bool get canSend => _phase == ChatPhase.idle && !_pendingTapCheck;
+  bool get canSend =>
+      (_phase == ChatPhase.idle || _phase == ChatPhase.error) &&
+      !_pendingTapCheck;
 
   /// True when a model call can be cancelled.
   bool get canStop =>
@@ -153,6 +157,14 @@ class AgentChatController extends ChangeNotifier {
     if (_phase == ChatPhase.idle || _phase == ChatPhase.signedOut) {
       _lastStop = null;
     }
+    if (_phase == ChatPhase.error && !_pendingTapCheck) {
+      // The send is accepted from the error phase: end the offer to retry
+      // here, before the sign-in check is awaited, so a retry during that
+      // await cannot start a run and drop this message. While a tap check is
+      // pending this send is ignored, so both values stay.
+      _lastStop = null;
+      _retryable = false;
+    }
     final signedIn = await _conversation.isSignedIn();
     if (_disposed) return;
     if (!signedIn) {
@@ -209,20 +221,31 @@ class AgentChatController extends ChangeNotifier {
 
   /// Continues the last turn after a provider error.
   ///
-  /// Removes the incomplete partial first. Does nothing when [canRetry] is
-  /// false, including after a step limit or a spent budget.
+  /// Removes the incomplete reply and error notice of that failed turn only:
+  /// entries before the turn's user message stay on screen. Does nothing when
+  /// [canRetry] is false, including after a step limit or a spent budget.
   Future<void> retry() async {
     if (_disposed || !canRetry) return;
     // canRetry implies the error phase, so the retry can start a turn: clear
     // the failure value like a new send, silently here so the single phase
     // notification below covers both.
     _lastStop = null;
-    _entries.removeWhere(
-      (entry) =>
-          (entry is AssistantMessageEntry &&
-              entry.status == AssistantMessageStatus.incomplete) ||
-          (entry is NoticeEntry && entry.kind == NoticeKind.error),
+    final lastUser = _entries.lastIndexWhere(
+      (entry) => entry is UserMessageEntry,
     );
+    final kept = <ChatEntry>[];
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      final removable =
+          i > lastUser &&
+          ((entry is AssistantMessageEntry &&
+                  entry.status == AssistantMessageStatus.incomplete) ||
+              (entry is NoticeEntry && entry.kind == NoticeKind.error));
+      if (!removable) kept.add(entry);
+    }
+    _entries
+      ..clear()
+      ..addAll(kept);
     _retryable = false;
     _setPhase(ChatPhase.thinking);
     await _consume(_conversation.continueTurn(cancellation: _beginTurn()));

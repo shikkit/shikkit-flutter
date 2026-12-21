@@ -236,6 +236,8 @@ Detaching the last `AgentChatView` does the same on the next microtask, unless a
 
 The composer shows Stop while the phase is thinking, responding, or waiting for confirmation, and only when `showStopButton` is true. After a provider error, `retry()` continues the last turn when `canRetry` is true.
 
+The user can send a new message after any error — a failed or refused quick reply, the step limit, or a provider error — and the transcript is not cleared: earlier messages, partial replies, and notices stay. Sending ends the offer to retry, and `retry()` removes only the failed turn's partial reply and error notice. A spent budget and a signed-out user still block sending.
+
 ## Material
 
 The widgets read the ambient `Theme`. `AgentChatView` has no `Scaffold`; put it in your own page. `AgentChatScreen` provides the `Scaffold` and an app bar when `title` is set.

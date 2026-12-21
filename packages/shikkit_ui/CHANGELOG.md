@@ -1,3 +1,8 @@
+## 0.6.1
+
+- Fixed (CR-0026): sending works after an error. A send from the error phase — after a failed or refused quick reply, the step limit, or a provider error — starts a new turn: the message is delivered and answered, the offer to retry ends, and earlier messages, partial replies, and notices stay in the transcript. A spent budget and a signed-out user still block sending.
+- Fixed (CR-0026): `retry()` removes only the failed turn's partial reply and error notice; entries from earlier turns stay in the transcript.
+
 ## 0.6.0
 
 - Changed (CR-0022): quick-reply chips of actions that are currently unavailable are now hidden by default. Availability is read when the bar appears and again after each run; a condition that has not answered yet, or one that fails, counts as unavailable, so a hidden action is never briefly offered. Requires `shikkit_core: ^1.9.0`, which refuses UI-started runs of unavailable actions.
