@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.1.2 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |

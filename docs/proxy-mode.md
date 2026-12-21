@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.1.2 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
