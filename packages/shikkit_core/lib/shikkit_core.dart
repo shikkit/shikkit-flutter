@@ -20,7 +20,7 @@ export 'src/budget/pricing.dart';
 export 'src/budget/usage.dart';
 export 'src/cost/cost_controls.dart';
 export 'src/cost/cost_savings.dart';
-export 'src/cost/history_policy.dart';
+export 'src/cost/history_policy.dart' hide standardHistoryPolicy;
 export 'src/cost/prefix_tracker.dart';
 export 'src/events/agent_event.dart';
 export 'src/events/confirmation_decision.dart';

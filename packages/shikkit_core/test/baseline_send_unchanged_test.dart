@@ -79,6 +79,9 @@ void main() {
           'conversation': _usagePayload(total),
         });
       },
+      // Send-everything keeps this compatibility proof at the pre-change
+      // request bytes; the standard default policy is covered elsewhere.
+      costControls: const CostControls(history: HistoryPolicy.unlimited),
     );
 
     const userMessages = [

@@ -9,6 +9,7 @@ import '../budget/usage.dart';
 import '../cost/cost_controls.dart';
 import '../cost/cost_savings.dart';
 import '../cost/history_compactor.dart';
+import '../cost/history_policy.dart';
 import '../cost/prefix_tracker.dart';
 import '../cost/result_shaper.dart';
 import '../events/agent_event.dart';
@@ -130,7 +131,10 @@ class AgentConversation {
   /// the conversation spend. [onConfirm] approves each confirmation-required
   /// call. When it is omitted, returns false, or throws, that call does not run.
   /// [onUsage] runs once after every [send] that passes the sign-in check.
-  /// [costControls] selects optional cost controls. Null keeps feature-001 behavior.
+  /// [costControls] selects optional cost controls. With no [CostControls],
+  /// or with [CostControls.history] unset, the conversation applies the
+  /// package's standard history policy; `HistoryPolicy.unlimited` sends
+  /// every turn instead.
   AgentConversation({
     required AgentProvider provider,
     required AgentToolRegistry tools,
@@ -189,13 +193,19 @@ class AgentConversation {
   /// Receives per-turn and conversation usage after each signed-in [send].
   final UsageCallback? onUsage;
 
-  /// Cost controls for this conversation. Null keeps feature-001 behavior.
+  /// Cost controls for this conversation. With none, the standard history
+  /// policy still applies; see [CostControls.history].
   final CostControls? costControls;
 
   String get _systemText {
     if (systemPrompt.isEmpty) return _untrustedDataPreamble;
     return '$systemPrompt\n\n$_untrustedDataPreamble';
   }
+
+  /// Result ceiling for actions that set none, with or without cost controls.
+  int get _defaultResultMaxChars =>
+      costControls?.defaultResultMaxChars ??
+      const CostControls().defaultResultMaxChars;
 
   /// Sends [userMessage] and runs tool calls until the model answers.
   ///
@@ -520,7 +530,7 @@ class AgentConversation {
         toolName: tool.name,
         resultView: tool.resultView,
         resultMapper: tool.resultMapper,
-        defaultMaxChars: costControls?.defaultResultMaxChars,
+        defaultMaxChars: _defaultResultMaxChars,
       );
       for (final diagnostic in shaped.diagnostics) {
         emit(costControls, diagnostic);
@@ -676,9 +686,16 @@ class AgentConversation {
       return result;
     }
 
-    _currentTurn = _nextTurn++;
+    // continueTurn resumes the last turn instead of opening a new one, so the
+    // current user message and action results stay in the current turn and a
+    // size-refusal retry view cannot clear them.
+    _currentTurn = appendUserMessage ? _nextTurn++ : _history.last.turn;
     if (appendUserMessage) {
       _remember(Message(role: MessageRole.user, content: userMessage));
+      _compactHistory();
+    } else if (costControls?.history == null) {
+      // Screen-started actions add turns without compacting, so the standard
+      // bound has to be applied here too.
       _compactHistory();
     }
     var steps = 0;
@@ -686,6 +703,7 @@ class AgentConversation {
     final calls = <ModelCallInfo>[];
     final turnCache = _CachedTally();
     var madeModelCall = false;
+    HistoryPolicy? sizeRefusalPolicy;
 
     TurnResult finish(
       TurnStopReason stopReason, {
@@ -716,16 +734,31 @@ class AgentConversation {
       }
 
       final offer = await _offeredTools();
-      final request = ModelRequest(
+      var view = _history;
+      if (sizeRefusalPolicy != null) {
+        // Later requests of the same turn keep the tight view over the
+        // current history, so entries this turn added are included. The
+        // pass's own diagnostics are dropped: the refusal was already
+        // reported once.
+        view = const HistoryCompactor()
+            .compact(
+              _history,
+              policy: sizeRefusalPolicy,
+              fixedChars: _fixedChars(),
+              dropWhenStillOver: true,
+            )
+            .entries;
+      }
+      var request = ModelRequest(
         system: _systemText,
         tools: offer.tools,
         history: List<Message>.unmodifiable([
-          for (final entry in _history) entry.message,
+          for (final entry in view) entry.message,
         ]),
         maxTokens: limits.maxResponseTokens,
       );
-      final requestCharacters = _requestCharacters(request);
-      final projection = _projectionFor(requestCharacters);
+      var requestCharacters = _requestCharacters(request);
+      var projection = _projectionFor(requestCharacters);
       final guard = budget;
       if (guard != null && !guard.check(projection.estimatedCostUsd)) {
         return finish(
@@ -734,15 +767,72 @@ class AgentConversation {
         );
       }
 
-      final prefixReusedTokens = _prefixTracker.reusedTokens(request);
+      var prefixReusedTokens = _prefixTracker.reusedTokens(request);
       _lastRequestCharacters = requestCharacters;
       _emit(events, ThinkingStarted(steps));
       madeModelCall = true;
-      final read = await _readModel(
+      var read = await _readModel(
         request: request,
         events: events,
         cancellation: cancellation,
       );
+
+      // A request refused as too large is retried exactly once per run, with
+      // a tighter, request-only view of the same history. The refused call
+      // added no usage or call record; the retry is not a new step, runs no
+      // handler again, and is accounted from the request actually sent. A
+      // second refusal falls through to the failure handling below.
+      if ((read.failed || read.response == null) &&
+          read.failure?.statusCode == 413 &&
+          sizeRefusalPolicy == null) {
+        final inUse = costControls?.history ?? standardHistoryPolicy;
+        final half = (inUse.maxTokens ?? 6000) ~/ 2;
+        final tight = HistoryPolicy(
+          maxTokens: half < 500 ? 500 : half,
+          staleResultAfterTurns: 1,
+          keepRecentTurns: 0,
+          maxTurns: inUse.maxTurns,
+          olderTurns: inUse.olderTurns,
+          shortenToChars: inUse.shortenToChars,
+        );
+        final refusedChars = _historyChars(_history);
+        final compacted = const HistoryCompactor().compact(
+          _history,
+          policy: tight,
+          fixedChars: _fixedChars(),
+          dropWhenStillOver: true,
+        );
+        // Retry only when the view is really smaller: with nothing to
+        // shorten, sending again would fail identically.
+        if (_historyChars(compacted.entries) < refusedChars) {
+          if (streaming && (cancellation?.isCancelled ?? false)) {
+            return finish(TurnStopReason.cancelled);
+          }
+          sizeRefusalPolicy = tight;
+          view = compacted.entries;
+          request = ModelRequest(
+            system: _systemText,
+            tools: offer.tools,
+            history: List<Message>.unmodifiable([
+              for (final entry in view) entry.message,
+            ]),
+            maxTokens: limits.maxResponseTokens,
+          );
+          requestCharacters = _requestCharacters(request);
+          projection = _projectionFor(requestCharacters);
+          prefixReusedTokens = _prefixTracker.reusedTokens(request);
+          _lastRequestCharacters = requestCharacters;
+          emit(
+            costControls,
+            HistoryLimitUnmet(refusedChars ~/ 4, tight.maxTokens!),
+          );
+          read = await _readModel(
+            request: request,
+            events: events,
+            cancellation: cancellation,
+          );
+        }
+      }
       if (read.cancelled) {
         if (!read.streamedText && read.partialText.isNotEmpty) {
           _emit(events, TextDelta(read.partialText));
@@ -1215,7 +1305,7 @@ class AgentConversation {
         toolName: tool.name,
         resultView: tool.resultView,
         resultMapper: tool.resultMapper,
-        defaultMaxChars: costControls?.defaultResultMaxChars,
+        defaultMaxChars: _defaultResultMaxChars,
       );
       for (final diagnostic in shaped.diagnostics) {
         emit(costControls, diagnostic);
@@ -1418,6 +1508,7 @@ class AgentConversation {
         toolCalls: response.toolCalls,
         finishReason: response.finishReason,
         usage: response.usage,
+        relayRequestId: response.relayRequestId,
       ),
       streamedText: buffer.isNotEmpty,
     );
@@ -1624,12 +1715,12 @@ class AgentConversation {
   }
 
   void _compactHistory() {
-    final policy = costControls?.history;
-    if (policy == null) return;
+    final configured = costControls?.history;
     final compacted = const HistoryCompactor().compact(
       _history,
-      policy: policy,
+      policy: configured ?? standardHistoryPolicy,
       fixedChars: _fixedChars(),
+      dropWhenStillOver: configured == null,
     );
     if (!identical(compacted.entries, _history)) {
       _history
@@ -1657,6 +1748,16 @@ class AgentConversation {
       for (final call in calls) {
         chars += call.argumentsJson.length;
       }
+    }
+    return chars;
+  }
+
+  /// Estimated-size basis (characters) of a history view, matching the
+  /// compactor's estimate.
+  int _historyChars(List<HistoryEntry> entries) {
+    var chars = 0;
+    for (final entry in entries) {
+      chars += _messageChars(entry.message);
     }
     return chars;
   }
@@ -1745,7 +1846,9 @@ String _safeToolError(CostControls? controls, AgentTool tool, Object error) {
     try {
       return boundResultJson(
         jsonEncode(serializer(error)),
-        tool.resultView?.maxChars ?? controls?.defaultResultMaxChars,
+        tool.resultView?.maxChars ??
+            controls?.defaultResultMaxChars ??
+            const CostControls().defaultResultMaxChars,
       );
     } catch (_) {
       // Fall through to the default payload.

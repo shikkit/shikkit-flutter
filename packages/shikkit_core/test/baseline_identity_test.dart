@@ -69,6 +69,14 @@ void main() {
         confirmations.add(request);
         return true;
       },
+      // Send-everything keeps this compatibility proof at the pre-change
+      // request bytes. The ceiling is raised because this session's record
+      // is larger than the default result ceiling; the standard default
+      // policy is covered by history_default_policy_test.dart.
+      costControls: const CostControls(
+        history: HistoryPolicy.unlimited,
+        defaultResultMaxChars: 1 << 20,
+      ),
     );
 
     const userMessages = [
@@ -121,7 +129,7 @@ void main() {
   });
 
   test(
-    'default cost controls match Baseline when results fit the ceiling',
+    'default cost controls match the no-controls run when results fit the ceiling',
     () async {
       final record = {'id': 'rec-1', 'note': 'on file'};
       expect(jsonEncode(record).length, lessThan(8000));
@@ -139,10 +147,19 @@ void main() {
       );
 
       expect(withControls.turns, golden.turns);
-      for (final turn in withControls.results) {
-        expect(turn.usage.savings.totalTokens, 0);
+      // Both runs use the standard default policy now, so both compact the
+      // same way: a small stale result replaced by the placeholder counts
+      // as negative savings, identically in each run.
+      for (var i = 0; i < withControls.results.length; i++) {
+        expect(
+          withControls.results[i].usage.savings.totalTokens,
+          golden.results[i].usage.savings.totalTokens,
+        );
       }
-      expect(withControls.conversationSavings.totalTokens, 0);
+      expect(
+        withControls.conversationSavings.totalTokens,
+        golden.conversationSavings.totalTokens,
+      );
 
       final fileTurns =
           (jsonDecode(_goldenFile().readAsStringSync())

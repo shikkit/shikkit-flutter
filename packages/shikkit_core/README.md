@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.0.0
+  shikkit_core: ^1.10.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -228,7 +228,7 @@ Records nest at most three levels deep (a list of records counts as one level); 
 
 ## Cost controls
 
-Pass `costControls` on `AgentConversation`. Omitting it leaves the previous request shape in place. A `ResultView` on one action still applies when `costControls` is null. The conversation-wide character ceiling applies only when `costControls` is set.
+Pass `costControls` on `AgentConversation`. With no history setting — including `CostControls()` without `history` — the conversation applies a standard policy that keeps earlier conversation at or under 6000 estimated tokens; pass `HistoryPolicy.unlimited` to send everything. A `ResultView` on one action still applies when `costControls` is null, and the 8000-character result ceiling applies with and without cost controls.
 
 ### ResultView
 
@@ -277,6 +277,10 @@ final conversation = AgentConversation(
   ),
 );
 ```
+
+A conversation with no `history` setting uses a standard policy: `maxTokens: 6000`, `staleResultAfterTurns: 2`, `olderTurns: OlderTurns.shorten`, `shortenToChars: 200`, `keepRecentTurns: 1`, and the oldest unprotected turns dropped whole when shortening alone cannot reach the bound. Nothing disappears from what the user sees; only the request is smaller. Pass `history: HistoryPolicy.unlimited` to send the full conversation every time, which matches the behavior before the default existed apart from the result ceiling.
+
+When the relay refuses a request as too large (HTTP 413), the conversation retries exactly once with a tighter, request-only view of the same history — half the token bound in use (floor 500), results kept for one turn — without running any action again and without changing the stored history. A second refusal ends the turn with the provider error. The refusal is reported once as `HistoryLimitUnmet` through `onDiagnostic`.
 
 Starting values:
 

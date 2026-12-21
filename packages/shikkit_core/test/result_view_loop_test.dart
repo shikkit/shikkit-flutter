@@ -111,7 +111,7 @@ void main() {
     expect(sent.message.content, jsonEncode(result));
   });
 
-  test('the default ceiling applies only when costControls is set', () async {
+  test('the default ceiling applies with and without costControls', () async {
     final value = 'x' * 8500;
     final full = jsonEncode(value);
     expect(full.length, greaterThan(8000));
@@ -123,8 +123,8 @@ void main() {
     );
 
     final open = await _send(tool: tool);
-    expect(open.message.content, full);
-    expect(open.message.content, isNot(contains('…[truncated')));
+    expect(open.message.content, _bounded(full, 8000));
+    expect(open.message.content, contains('…[truncated'));
 
     final capped = await _send(tool: tool, costControls: const CostControls());
     expect(capped.message.content, _bounded(full, 8000));
