@@ -5,7 +5,8 @@ export 'src/controller/agent_chat_controller.dart'
     hide
         registerChatBarActions,
         unregisterChatBarActions,
-        chatBarActionAvailable;
+        chatBarActionAvailable,
+        chatLastDoneAction;
 export 'src/controller/chat_entry.dart';
 export 'src/controller/chat_phase.dart';
 export 'src/controller/chat_stop_details.dart';

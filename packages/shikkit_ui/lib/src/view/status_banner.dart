@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shikkit_core/shikkit_core.dart';
 
 import '../controller/agent_chat_controller.dart';
 import '../controller/chat_entry.dart';
@@ -126,6 +127,9 @@ class _StatusBannerState extends State<StatusBanner> {
     final theme = AgentChatTheme.of(context);
     final strings = ShikKitLocalizations.of(context);
     final holding = _holdRunning && _heldLabel != null;
+    final errorNotice = controller.phase == ChatPhase.error && !holding
+        ? _errorNotice(context, strings, controller)
+        : null;
     final text = holding
         ? strings.runningAction(_heldLabel!)
         : switch (controller.phase) {
@@ -135,7 +139,7 @@ class _StatusBannerState extends State<StatusBanner> {
               _latestActionLabel() ?? _heldLabel ?? '',
             ),
             ChatPhase.awaitingConfirmation => strings.waitingForConfirmation,
-            ChatPhase.error => strings.errorGeneric,
+            ChatPhase.error => errorNotice!.$1,
             ChatPhase.budgetExceeded => strings.budgetExceeded,
             ChatPhase.signedOut => strings.signInRequired,
             ChatPhase.idle => null,
@@ -156,9 +160,80 @@ class _StatusBannerState extends State<StatusBanner> {
       liveRegion: true,
       container: true,
       child: isStrip
-          ? _strip(context, theme, strings, controller.phase, text)
+          ? _strip(
+              context,
+              theme,
+              strings,
+              controller.phase,
+              text,
+              announce: errorNotice?.$2 ?? false,
+            )
           : _presenceRow(context, theme, text),
     );
+  }
+
+  /// The error-phase copy and whether it is one of the explained failures
+  /// (limit reached, action done) that carry the status-prefix semantics
+  /// label. First match wins: a limit with a future reset time, the bare
+  /// limit, a succeeded action whose reply failed, then the generic failure.
+  (String, bool) _errorNotice(
+    BuildContext context,
+    ShikKitStrings strings,
+    AgentChatController controller,
+  ) {
+    final stop = controller.lastStop;
+    if (stop?.reason == TurnStopReason.limitReached) {
+      final resetAt = stop!.resetAt;
+      if (resetAt != null && resetAt.isAfter(DateTime.now())) {
+        return (
+          strings.limitReachedUntil(_formatResetTime(context, resetAt)),
+          true,
+        );
+      }
+      return (strings.limitReached, true);
+    }
+    final doneAction = chatLastDoneAction(controller);
+    if (doneAction != null) {
+      return (
+        strings.actionDoneNoReply(
+          actionDisplayLabel(context, doneAction, widget.actions),
+        ),
+        true,
+      );
+    }
+    return (strings.errorGeneric, false);
+  }
+
+  /// Local continue time for [resetUtc].
+  ///
+  /// The time of day from [MaterialLocalizations], honoring the ambient
+  /// 24-hour setting, prefixed with the medium date when the local calendar
+  /// day differs from today. A past reset time never reaches here. Without
+  /// Material localizations the time falls back to `HH:mm`.
+  String _formatResetTime(BuildContext context, DateTime resetUtc) {
+    final local = resetUtc.toLocal();
+    final material = Localizations.of<MaterialLocalizations>(
+      context,
+      MaterialLocalizations,
+    );
+    final String time;
+    if (material != null) {
+      time = material.formatTimeOfDay(
+        TimeOfDay.fromDateTime(local),
+        alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
+      );
+    } else {
+      time =
+          '${local.hour.toString().padLeft(2, '0')}:'
+          '${local.minute.toString().padLeft(2, '0')}';
+    }
+    final now = DateTime.now();
+    final sameDay =
+        local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day;
+    if (material == null || sameDay) return time;
+    return '${material.formatMediumDate(local)} $time';
   }
 
   /// The exceptional-state surface: a slim elevated strip in a tonal
@@ -169,8 +244,9 @@ class _StatusBannerState extends State<StatusBanner> {
     AgentChatTheme theme,
     ShikKitStrings strings,
     ChatPhase phase,
-    String text,
-  ) {
+    String text, {
+    bool announce = false,
+  }) {
     final (surface, on, icon) = switch (phase) {
       ChatPhase.error => (
         theme.statusErrorSurface!,
@@ -207,10 +283,21 @@ class _StatusBannerState extends State<StatusBanner> {
                 ExcludeSemantics(child: Icon(icon, size: 18, color: on)),
                 SizedBox(width: theme.tightGap! + 6),
                 Expanded(
-                  child: Text(
-                    text,
-                    style: theme.labelStyle?.copyWith(color: on),
-                  ),
+                  // The explained failures announce with the status prefix,
+                  // like every other status change in this live region.
+                  child: announce
+                      ? Semantics(
+                          label: strings.semanticsStatusChanged(text),
+                          excludeSemantics: true,
+                          child: Text(
+                            text,
+                            style: theme.labelStyle?.copyWith(color: on),
+                          ),
+                        )
+                      : Text(
+                          text,
+                          style: theme.labelStyle?.copyWith(color: on),
+                        ),
                 ),
                 if (showRetry)
                   TextButton(

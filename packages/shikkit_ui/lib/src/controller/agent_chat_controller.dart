@@ -55,6 +55,7 @@ class AgentChatController extends ChangeNotifier {
   var _viewCount = 0;
   var _attachedOnce = false;
   var _retryable = false;
+  String? _lastDoneAction;
   var _disposed = false;
   var _quickReply = false;
   var _id = 0;
@@ -185,6 +186,7 @@ class AgentChatController extends ChangeNotifier {
     }
     if (!canSend) return;
     _retryable = false;
+    _lastDoneAction = null;
     _add(UserMessageEntry(id: _nextId(), text: text));
     _setPhase(ChatPhase.thinking);
     await _consume(_conversation.sendStream(text, cancellation: _beginTurn()));
@@ -247,6 +249,7 @@ class AgentChatController extends ChangeNotifier {
       ..clear()
       ..addAll(kept);
     _retryable = false;
+    _lastDoneAction = null;
     _setPhase(ChatPhase.thinking);
     await _consume(_conversation.continueTurn(cancellation: _beginTurn()));
   }
@@ -586,6 +589,7 @@ class AgentChatController extends ChangeNotifier {
       _entries.add(NoticeEntry(id: _nextId(), kind: NoticeKind.error));
       if (_phase != ChatPhase.budgetExceeded) {
         _retryable = false;
+        _lastDoneAction = null;
         _phase = ChatPhase.error;
       }
       _notify();
@@ -629,9 +633,12 @@ class AgentChatController extends ChangeNotifier {
         // A failed quick reply owns its error phase, notice, and non-retryable
         // state (all set when the action finished); the trailing result only
         // carries the stop value, not a second provider failure. Any quick
-        // reply phase — error or budgetExceeded — counts.
+        // reply phase — error or budgetExceeded — counts. A reached usage
+        // limit cannot succeed on a retry, so that failure is not retryable.
         if (!_quickReply) {
-          _failProvider();
+          _failProvider(
+            retryable: result.stopReason != TurnStopReason.limitReached,
+          );
         }
       case TurnStopReason.maxSteps:
         _retryable = false;
@@ -657,15 +664,39 @@ class AgentChatController extends ChangeNotifier {
     );
   }
 
-  void _failProvider() {
+  void _failProvider({bool retryable = true}) {
     final current = _streaming;
     if (current != null) {
       current.status = AssistantMessageStatus.incomplete;
     }
-    _retryable = true;
+    _retryable = retryable;
+    if (retryable) {
+      // A failure the user can retry may have landed after an action
+      // succeeded; the banner names that action instead of the generic
+      // error. A usage limit keeps its own notice and never names one.
+      _lastDoneAction = _lastSucceededActionAfterLastUserMessage();
+    }
     _entries.add(NoticeEntry(id: _nextId(), kind: NoticeKind.error));
     _phase = ChatPhase.error;
     _notify();
+  }
+
+  /// The most recent succeeded action after the last user message, or null.
+  ///
+  /// Read when a retryable provider failure ends the turn, so the banner
+  /// names what actually finished. Actions before the last user message
+  /// belong to earlier turns and are never named.
+  String? _lastSucceededActionAfterLastUserMessage() {
+    final lastUser = _entries.lastIndexWhere(
+      (entry) => entry is UserMessageEntry,
+    );
+    for (var i = _entries.length - 1; i > lastUser; i--) {
+      final entry = _entries[i];
+      if (entry is ActionEntry && entry.status == ActionEntryStatus.succeeded) {
+        return entry.actionName;
+      }
+    }
+    return null;
   }
 
   AssistantMessageEntry? get _streaming {
@@ -858,4 +889,16 @@ bool chatBarActionAvailable(AgentChatController controller, String actionName) {
   if (needsCheck == null) return false;
   if (!needsCheck) return true;
   return controller._actionAvailability[actionName] ?? false;
+}
+
+/// The action the error banner names when the reply after it failed, or null.
+///
+/// Set when a provider failure other than the usage limit ends a turn in
+/// which an action succeeded after the last user message; cleared when a
+/// send, retry, or quick reply starts a new turn. The banner reads this, not
+/// the transcript, so a failed quick reply never names an earlier success.
+/// Hidden from the package export: hosts read
+/// [AgentChatController.lastStop] instead.
+String? chatLastDoneAction(AgentChatController controller) {
+  return controller._lastDoneAction;
 }

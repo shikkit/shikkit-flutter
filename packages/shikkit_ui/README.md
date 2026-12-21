@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.6.0
+  shikkit_ui: ^0.7.0
 ```
 
 ## Create the controller
@@ -200,7 +200,7 @@ supportedLocales: const [
 ],
 ```
 
-Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, and the other action lines) take the pattern, including `{label}` or `{status}`, not a sentence that is already filled in.
+Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, the limit and action-done notices, and the other action lines) take the pattern, including `{label}`, `{status}`, or `{time}`, not a sentence that is already filled in.
 
 ```dart
 localizationsDelegates: [
@@ -236,7 +236,11 @@ Detaching the last `AgentChatView` does the same on the next microtask, unless a
 
 The composer shows Stop while the phase is thinking, responding, or waiting for confirmation, and only when `showStopButton` is true. After a provider error, `retry()` continues the last turn when `canRetry` is true.
 
-The user can send a new message after any error — a failed or refused quick reply, the step limit, or a provider error — and the transcript is not cleared: earlier messages, partial replies, and notices stay. Sending ends the offer to retry, and `retry()` removes only the failed turn's partial reply and error notice. A spent budget and a signed-out user still block sending.
+A turn stopped by the usage limit is not retryable — a retry could only hit the same limit — so the banner shows no Retry button. The banner says the limit is reached (`limitReached`) and, when the relay said when it resets, adds the continue time in the device's local time (`limitReachedUntil`): the localized time under Material localizations (honoring the 24-hour setting), `HH:mm` without them, and the date too when the reset is on a later local day. A reset time already in the past counts as unknown.
+
+When an action succeeded in the turn and the follow-up reply then fails for a reason other than the limit, the banner says the action is done and the assistant cannot reply right now (`actionDoneNoReply` with the action's label) instead of showing the generic error. Retry continues from the action's result without running it again, and the action's card stays done. A declined or failed action alone keeps the generic error, and so does a failed quick reply. The new banner texts are announced with the status-change prefix.
+
+The user can send a new message after any error — a failed or refused quick reply, the step limit, a provider error, or a limit notice — and the transcript is not cleared: earlier messages, partial replies, and notices stay. Sending ends the offer to retry, and `retry()` removes only the failed turn's partial reply and error notice. A spent budget and a signed-out user still block sending.
 
 ## Material
 
