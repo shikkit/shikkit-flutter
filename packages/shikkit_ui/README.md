@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.5.1
+  shikkit_ui: ^0.6.0
 ```
 
 ## Create the controller
@@ -137,6 +137,16 @@ QuickReply(
 Tapping a chip runs the action directly. It does not call the provider. Once the name and arguments validate, the conversation records two history messages: an assistant message with that one tool call, and the tool result. A rejected confirmation and a handler failure still record those two messages. Unknown names and invalid arguments record nothing; that failure is reported through `onDiagnostic`, and the transcript shows a generic error.
 
 A quick reply whose action requires confirmation uses the same card as a model-initiated call.
+
+A chip whose action is currently unavailable — its `availableWhen` returns false, throws, or has not answered yet — is hidden. Availability is read when the bar appears and again after each run, so a chip never offers an action the conversation would refuse. Pass `unavailableQuickReplies: UnavailableQuickReply.disable` on `AgentChatView` or `AgentChatScreen` to show such chips disabled instead of hidden. While a tapped chip's condition is being checked, send, retry, and another tap are ignored, and the typed text stays in the field.
+
+```dart
+AgentChatScreen(
+  controller: controller,
+  quickReplies: quickReplies,
+  unavailableQuickReplies: UnavailableQuickReply.disable,
+)
+```
 
 ## Theme
 

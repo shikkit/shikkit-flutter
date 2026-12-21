@@ -387,6 +387,280 @@ void main() {
           turn.result.calls[1].withheldActions,
     );
   });
+
+  group('direct run', () {
+    ({AgentConversation conversation, ScriptedProvider provider}) direct({
+      required List<AgentTool> tools,
+      CostControls? costControls,
+    }) {
+      final provider = ScriptedProvider(const [
+        ModelResponse(content: 'Done.'),
+      ]);
+      return (
+        conversation: AgentConversation(
+          provider: provider,
+          tools: AgentToolRegistry()..addAll(tools),
+          isAuthenticated: () => true,
+          costControls: costControls,
+        ),
+        provider: provider,
+      );
+    }
+
+    test('a false condition refuses the run and appends nothing', () async {
+      var handlerRuns = 0;
+      final directFixture = direct(
+        tools: [
+          _tool(
+            'submit_request',
+            description: 'Submit a request',
+            availableWhen: () => false,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+      );
+      final conversation = directFixture.conversation;
+      final outcomes = <ActionOutcome>[];
+      final subscription = conversation.actionOutcomes.listen(outcomes.add);
+
+      final events = await conversation
+          .runActionStream('submit_request', const {})
+          .toList();
+
+      expect(handlerRuns, 0);
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, 'The action is currently unavailable.');
+      expect(
+        events.whereType<TurnFinished>().single.result.stopReason,
+        TurnStopReason.providerError,
+      );
+      expect(events.whereType<ActionStarted>(), isEmpty);
+      expect(events.whereType<ConfirmationRequested>(), isEmpty);
+      expect(directFixture.provider.requests, isEmpty);
+
+      await Future<void>.delayed(Duration.zero);
+      await subscription.cancel();
+      expect(outcomes, isEmpty);
+
+      // History gains nothing: the next request carries only the new message.
+      await conversation.send('Next');
+      expect(
+        directFixture.provider.requests.single.history.map(
+          (message) => message.role,
+        ),
+        [MessageRole.user],
+      );
+    });
+
+    test(
+      'a throwing condition refuses the run and reports the failure',
+      () async {
+        final failure = StateError('closed');
+        var handlerRuns = 0;
+        final diagnostics = <CostDiagnostic>[];
+        final directFixture = direct(
+          tools: [
+            _tool(
+              'submit_request',
+              description: 'Submit a request',
+              availableWhen: () => throw failure,
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+          costControls: CostControls(onDiagnostic: diagnostics.add),
+        );
+
+        final events = await directFixture.conversation
+            .runActionStream('submit_request', const {})
+            .toList();
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.invalidArguments);
+        expect(finished.outcome.error, 'The action is currently unavailable.');
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.providerError,
+        );
+        final availability = diagnostics.whereType<AvailabilityFailed>().single;
+        expect(availability.toolName, 'submit_request');
+        expect(availability.error, same(failure));
+        expect(directFixture.provider.requests, isEmpty);
+
+        await directFixture.conversation.send('Next');
+        expect(
+          directFixture.provider.requests.single.history.map(
+            (message) => message.role,
+          ),
+          [MessageRole.user],
+        );
+      },
+    );
+
+    test('no confirmation is requested for an unavailable action', () async {
+      final directFixture = direct(
+        tools: [
+          _tool(
+            'submit_request',
+            description: 'Submit a request',
+            risk: Risk.critical,
+            availableWhen: () => false,
+          ),
+        ],
+      );
+
+      final events = await directFixture.conversation
+          .runActionStream('submit_request', const {})
+          .toList();
+
+      expect(events.whereType<ConfirmationRequested>(), isEmpty);
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, 'The action is currently unavailable.');
+    });
+
+    test('an unavailable action refuses before argument validation', () async {
+      final directFixture = direct(
+        tools: [
+          _tool(
+            'submit_request',
+            description: 'Submit a request',
+            params: [ParamSpec.string('id', 'Request id')],
+            availableWhen: () => false,
+          ),
+        ],
+      );
+
+      final events = await directFixture.conversation.runActionStream(
+        'submit_request',
+        const {'id': 7},
+      ).toList();
+
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, 'The action is currently unavailable.');
+      expect(finished.outcome.error, isNot(contains('must be a string')));
+    });
+
+    test('a true condition runs the handler once as before', () async {
+      var handlerRuns = 0;
+      final directFixture = direct(
+        tools: [
+          _tool(
+            'submit_request',
+            description: 'Submit a request',
+            availableWhen: () => true,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+      );
+
+      final events = await directFixture.conversation
+          .runActionStream('submit_request', const {})
+          .toList();
+
+      expect(handlerRuns, 1);
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.succeeded);
+      expect(
+        events.whereType<TurnFinished>().single.result.stopReason,
+        TurnStopReason.completed,
+      );
+    });
+  });
+
+  group('isActionAvailable', () {
+    AgentConversation conversationWith(
+      List<AgentTool> tools, {
+      CostControls? costControls,
+    }) {
+      return AgentConversation(
+        provider: ScriptedProvider(const []),
+        tools: AgentToolRegistry()..addAll(tools),
+        isAuthenticated: () => true,
+        costControls: costControls,
+      );
+    }
+
+    test('true for a registered action with no condition', () async {
+      final conversation = conversationWith([
+        _tool('lookup_record', description: 'Look up a record'),
+      ]);
+
+      expect(await conversation.isActionAvailable('lookup_record'), isTrue);
+    });
+
+    test('true for a sync condition returning true', () async {
+      final conversation = conversationWith([
+        _tool(
+          'submit_request',
+          description: 'Submit a request',
+          availableWhen: () => true,
+        ),
+      ]);
+
+      expect(await conversation.isActionAvailable('submit_request'), isTrue);
+    });
+
+    test('true for an async condition returning true', () async {
+      final conversation = conversationWith([
+        _tool(
+          'submit_request',
+          description: 'Submit a request',
+          availableWhen: () async => true,
+        ),
+      ]);
+
+      expect(await conversation.isActionAvailable('submit_request'), isTrue);
+    });
+
+    test('false for a condition returning false', () async {
+      final conversation = conversationWith([
+        _tool(
+          'submit_request',
+          description: 'Submit a request',
+          availableWhen: () => false,
+        ),
+      ]);
+
+      expect(await conversation.isActionAvailable('submit_request'), isFalse);
+    });
+
+    test('false and AvailabilityFailed for a throwing condition', () async {
+      final failure = StateError('closed');
+      final diagnostics = <CostDiagnostic>[];
+      final conversation = conversationWith([
+        _tool(
+          'submit_request',
+          description: 'Submit a request',
+          availableWhen: () => throw failure,
+        ),
+      ], costControls: CostControls(onDiagnostic: diagnostics.add));
+
+      expect(await conversation.isActionAvailable('submit_request'), isFalse);
+      final availability = diagnostics.whereType<AvailabilityFailed>().single;
+      expect(availability.toolName, 'submit_request');
+      expect(availability.error, same(failure));
+    });
+
+    test('false for an unregistered name', () async {
+      final conversation = conversationWith([
+        _tool('lookup_record', description: 'Look up a record'),
+      ]);
+
+      expect(await conversation.isActionAvailable('missing_action'), isFalse);
+    });
+  });
 }
 
 AgentTool _tool(

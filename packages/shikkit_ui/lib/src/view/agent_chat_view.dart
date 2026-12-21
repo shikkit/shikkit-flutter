@@ -30,6 +30,7 @@ class AgentChatView extends StatefulWidget {
     this.title,
     this.emptyState,
     this.showStopButton = true,
+    this.unavailableQuickReplies = UnavailableQuickReply.hide,
   });
 
   /// Transcript and run controller. The host disposes it.
@@ -40,6 +41,13 @@ class AgentChatView extends StatefulWidget {
 
   /// Preset actions shown above the composer.
   final List<QuickReply> quickReplies;
+
+  /// How chips of unavailable actions are shown.
+  ///
+  /// Such chips are hidden by default; [UnavailableQuickReply.disable] shows
+  /// them disabled instead. Availability is read when the bar appears and
+  /// again after each run.
+  final UnavailableQuickReply unavailableQuickReplies;
 
   /// Overrides the ambient [AgentChatTheme].
   final AgentChatTheme? theme;
@@ -63,26 +71,32 @@ class AgentChatView extends StatefulWidget {
 class _AgentChatViewState extends State<AgentChatView> {
   final Set<String> _announcedReplies = {};
   final List<AssistantMessageEntry> _watchedReplies = [];
+  Set<String> _registeredBarActions = {};
 
   @override
   void initState() {
     super.initState();
     widget.controller.attach();
     widget.controller.addListener(_onController);
+    _syncBarActions();
   }
 
   @override
   void didUpdateWidget(AgentChatView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.controller, widget.controller)) return;
-    if (!oldWidget.controller.isDisposed) {
-      oldWidget.controller.removeListener(_onController);
-      oldWidget.controller.detach();
+    if (!identical(oldWidget.controller, widget.controller)) {
+      if (!oldWidget.controller.isDisposed) {
+        oldWidget.controller.removeListener(_onController);
+        oldWidget.controller.detach();
+        unregisterChatBarActions(oldWidget.controller, this);
+      }
+      _stopWatchingReplies();
+      widget.controller.attach();
+      widget.controller.addListener(_onController);
+      _watchReplies();
+      _registeredBarActions = {};
     }
-    _stopWatchingReplies();
-    widget.controller.attach();
-    widget.controller.addListener(_onController);
-    _watchReplies();
+    _syncBarActions();
   }
 
   @override
@@ -90,9 +104,25 @@ class _AgentChatViewState extends State<AgentChatView> {
     _stopWatchingReplies();
     if (!widget.controller.isDisposed) {
       widget.controller.removeListener(_onController);
+      unregisterChatBarActions(widget.controller, this);
     }
     widget.controller.detach();
     super.dispose();
+  }
+
+  /// Registers the bar's action names whenever that set changes.
+  ///
+  /// The state compares against its own copy of the last registered set: the
+  /// host may mutate the list it passed in place, so the old widget's list
+  /// cannot be trusted to hold the previous names.
+  void _syncBarActions() {
+    final names = {for (final reply in widget.quickReplies) reply.actionName};
+    final registered = _registeredBarActions;
+    if (names.length == registered.length && names.containsAll(registered)) {
+      return;
+    }
+    _registeredBarActions = names;
+    registerChatBarActions(widget.controller, this, names);
   }
 
   void _onController() {
@@ -195,6 +225,9 @@ class _AgentChatViewState extends State<AgentChatView> {
               QuickReplyBar(
                 replies: widget.quickReplies,
                 enabled: !_runInProgress(controller.phase),
+                isActionAvailable: (actionName) =>
+                    chatBarActionAvailable(controller, actionName),
+                unavailable: widget.unavailableQuickReplies,
                 onSelected: (reply) {
                   unawaited(controller.runQuickReply(reply));
                 },

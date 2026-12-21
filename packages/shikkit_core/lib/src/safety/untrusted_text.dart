@@ -1,6 +1,7 @@
 /// Pure text cleanup for untrusted strings.
 ///
-/// Not exported. Callers sanitize before showing text or sending it to a model.
+/// Exported through the package barrel. Callers sanitize before showing text
+/// or sending it to a model.
 abstract final class UntrustedText {
   /// Strips controls, hidden characters, and simple HTML, then truncates.
   ///

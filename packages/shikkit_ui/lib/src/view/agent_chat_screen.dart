@@ -6,6 +6,7 @@ import '../l10n/shikkit_strings.dart';
 import '../presentation/action_presentation.dart';
 import '../theme/agent_chat_theme.dart';
 import 'agent_chat_view.dart';
+import 'quick_reply_bar.dart';
 
 /// Full-screen chat with an app bar.
 class AgentChatScreen extends StatelessWidget {
@@ -20,6 +21,7 @@ class AgentChatScreen extends StatelessWidget {
     this.title,
     this.emptyState,
     this.showStopButton = true,
+    this.unavailableQuickReplies = UnavailableQuickReply.hide,
   });
 
   /// Transcript and run controller. The host disposes it.
@@ -46,6 +48,12 @@ class AgentChatScreen extends StatelessWidget {
   /// When false, the composer never replaces send with stop.
   final bool showStopButton;
 
+  /// How chips of unavailable actions are shown.
+  ///
+  /// Such chips are hidden by default; [UnavailableQuickReply.disable] shows
+  /// them disabled instead. Passed through to the embedded [AgentChatView].
+  final UnavailableQuickReply unavailableQuickReplies;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -59,6 +67,7 @@ class AgentChatScreen extends StatelessWidget {
         title: title,
         emptyState: emptyState,
         showStopButton: showStopButton,
+        unavailableQuickReplies: unavailableQuickReplies,
       ),
     );
   }

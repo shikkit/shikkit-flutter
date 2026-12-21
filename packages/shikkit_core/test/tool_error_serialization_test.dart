@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:test/test.dart';
 
@@ -295,6 +296,252 @@ void main() {
         tools: AgentToolRegistry()..add(_tool(() => throw Exception('nope'))),
         isAuthenticated: () => true,
         costControls: CostControls(errorSerializer: (error) => Object()),
+      );
+
+      await conversation.runActionStream('get_status', {'id': 'abc'}).toList();
+
+      await conversation.send('Thanks');
+      final toolMessage = provider.requests[0].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, _defaultPayload);
+    });
+  });
+
+  group('result ceiling', () {
+    // A host serializer payload far above any ceiling.
+    final payload = {'message': 'x' * 20000};
+    final encoded = jsonEncode(payload);
+
+    String cutAt(int ceiling) =>
+        '${encoded.substring(0, ceiling)}'
+        '…[truncated ${encoded.length - ceiling} characters]';
+
+    test('a long serializer payload is cut on the turn path', () async {
+      const ceiling = 100;
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(
+          toolCalls: [
+            ToolCall(
+              id: 'call_1',
+              name: 'get_status',
+              argumentsJson: '{"id":"abc"}',
+            ),
+          ],
+        ),
+        () async => const ModelResponse(content: 'Done.'),
+      ]);
+      final conversation = _conversation(
+        provider,
+        costControls: CostControls(
+          defaultResultMaxChars: ceiling,
+          errorSerializer: (error) => payload,
+        ),
+      );
+
+      await conversation.send('Check abc');
+
+      final toolMessage = provider.requests[1].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, cutAt(ceiling));
+    });
+
+    test('a long serializer payload is cut on the direct path', () async {
+      const ceiling = 100;
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(content: 'Hi.'),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..add(_tool(() => throw StateError('boom'))),
+        isAuthenticated: () => true,
+        costControls: CostControls(
+          defaultResultMaxChars: ceiling,
+          errorSerializer: (error) => payload,
+        ),
+      );
+
+      await conversation.runActionStream('get_status', {'id': 'abc'}).toList();
+
+      await conversation.send('Thanks');
+      final toolMessage = provider.requests[0].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, cutAt(ceiling));
+    });
+
+    test('resultView.maxChars overrides the default ceiling', () async {
+      const viewCeiling = 60;
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(
+          toolCalls: [
+            ToolCall(
+              id: 'call_1',
+              name: 'get_status',
+              argumentsJson: '{"id":"abc"}',
+            ),
+          ],
+        ),
+        () async => const ModelResponse(content: 'Done.'),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()
+          ..add(
+            AgentTool(
+              name: 'get_status',
+              description: 'Look up a status',
+              params: [ParamSpec.string('id', 'Identifier')],
+              resultView: const ResultView(maxChars: viewCeiling),
+              handler: (args, _) => throw StateError('boom'),
+            ),
+          ),
+        isAuthenticated: () => true,
+        costControls: CostControls(errorSerializer: (error) => payload),
+      );
+
+      await conversation.send('Check abc');
+
+      final toolMessage = provider.requests[1].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, cutAt(viewCeiling));
+    });
+
+    test('resultView.maxChars applies over a different default', () async {
+      const viewCeiling = 120;
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(
+          toolCalls: [
+            ToolCall(
+              id: 'call_1',
+              name: 'get_status',
+              argumentsJson: '{"id":"abc"}',
+            ),
+          ],
+        ),
+        () async => const ModelResponse(content: 'Done.'),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()
+          ..add(
+            AgentTool(
+              name: 'get_status',
+              description: 'Look up a status',
+              params: [ParamSpec.string('id', 'Identifier')],
+              resultView: const ResultView(maxChars: viewCeiling),
+              handler: (args, _) => throw StateError('boom'),
+            ),
+          ),
+        isAuthenticated: () => true,
+        costControls: CostControls(
+          defaultResultMaxChars: 50,
+          errorSerializer: (error) => payload,
+        ),
+      );
+
+      await conversation.send('Check abc');
+
+      final toolMessage = provider.requests[1].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, cutAt(viewCeiling));
+    });
+
+    test('a serializer payload that fits the ceiling is unchanged', () async {
+      final small = {'hint': 'transient'};
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(
+          toolCalls: [
+            ToolCall(
+              id: 'call_1',
+              name: 'get_status',
+              argumentsJson: '{"id":"abc"}',
+            ),
+          ],
+        ),
+        () async => const ModelResponse(content: 'Done.'),
+      ]);
+      final conversation = _conversation(
+        provider,
+        costControls: CostControls(
+          defaultResultMaxChars: 20000,
+          errorSerializer: (error) => small,
+        ),
+      );
+
+      await conversation.send('Check abc');
+
+      final toolMessage = provider.requests[1].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, jsonEncode(small));
+    });
+
+    test('ActionOutcome.error still carries the full error text', () async {
+      const ceiling = 100;
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(content: 'Hi.'),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..add(_tool(() => throw StateError('boom'))),
+        isAuthenticated: () => true,
+        costControls: CostControls(
+          defaultResultMaxChars: ceiling,
+          errorSerializer: (error) => payload,
+        ),
+      );
+      final failed = conversation.actionOutcomes.firstWhere(
+        (outcome) => outcome.status == ActionStatus.failed,
+      );
+
+      await conversation.runActionStream('get_status', {'id': 'abc'}).toList();
+
+      final outcome = await failed;
+      expect(outcome.error, StateError('boom').toString());
+    });
+
+    test('the default payload is never cut (turn path)', () async {
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(
+          toolCalls: [
+            ToolCall(
+              id: 'call_1',
+              name: 'get_status',
+              argumentsJson: '{"id":"abc"}',
+            ),
+          ],
+        ),
+        () async => const ModelResponse(content: 'Done.'),
+      ]);
+      final conversation = _conversation(
+        provider,
+        costControls: CostControls(defaultResultMaxChars: 10),
+      );
+
+      await conversation.send('Check abc');
+
+      final toolMessage = provider.requests[1].history
+          .where((m) => m.role == MessageRole.tool)
+          .single;
+      expect(toolMessage.content, _defaultPayload);
+    });
+
+    test('the default payload is never cut (direct path)', () async {
+      final provider = _ScriptedProvider([
+        () async => const ModelResponse(content: 'Hi.'),
+      ]);
+      final conversation = AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..add(_tool(() => throw StateError('boom'))),
+        isAuthenticated: () => true,
+        costControls: CostControls(
+          defaultResultMaxChars: 10,
+          errorSerializer: (error) => throw StateError('serializer down'),
+        ),
       );
 
       await conversation.runActionStream('get_status', {'id': 'abc'}).toList();

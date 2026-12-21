@@ -25,7 +25,7 @@ export 'src/cost/prefix_tracker.dart';
 export 'src/events/agent_event.dart';
 export 'src/events/confirmation_decision.dart';
 export 'src/events/turn_cancellation.dart';
-export 'src/loop/agent_conversation.dart';
+export 'src/loop/agent_conversation.dart' hide actionAvailabilityNeedsCheck;
 export 'src/loop/agent_limits.dart';
 export 'src/loop/confirmation.dart';
 export 'src/loop/turn_result.dart';

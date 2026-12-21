@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:shikkit_core/shikkit_core.dart';
+// The chat package needs to tell "unregistered" and "no condition" apart
+// without a fourth public name in the core package.
+// ignore: implementation_imports
+import 'package:shikkit_core/src/loop/agent_conversation.dart';
 import 'package:flutter/foundation.dart';
 
 import 'chat_entry.dart';
@@ -56,7 +60,19 @@ class AgentChatController extends ChangeNotifier {
   var _id = 0;
   var _releaseOutcomesAfterRun = false;
   var _notifications = 0;
+  var _pendingTapCheck = false;
   StreamSubscription<ActionOutcome>? _outcomeSubscription;
+
+  /// Availability snapshot of quick-reply actions: absent means pending,
+  /// which reads as unavailable.
+  final Map<String, bool> _actionAvailability = {};
+
+  /// Generation of the newest read started for each action name, so a late
+  /// answer from an older read is dropped.
+  final Map<String, int> _actionReads = {};
+
+  /// Action names each attached bar last registered, by view token.
+  final Map<Object, Set<String>> _barActions = {};
 
   /// Visible phase of the chat.
   ChatPhase get phase => _phase;
@@ -74,7 +90,10 @@ class AgentChatController extends ChangeNotifier {
   List<ChatEntry> get entries => List.unmodifiable(_entries);
 
   /// True when the user can send a message.
-  bool get canSend => _phase == ChatPhase.idle;
+  ///
+  /// Also false while a tapped quick reply's availability condition is being
+  /// checked, so a slow condition cannot open a second run.
+  bool get canSend => _phase == ChatPhase.idle && !_pendingTapCheck;
 
   /// True when a model call can be cancelled.
   bool get canStop =>
@@ -83,7 +102,11 @@ class AgentChatController extends ChangeNotifier {
       _phase == ChatPhase.awaitingConfirmation;
 
   /// True when [retry] will continue the last failed turn.
-  bool get canRetry => _phase == ChatPhase.error && _retryable;
+  ///
+  /// Also false while a tapped quick reply's availability condition is being
+  /// checked.
+  bool get canRetry =>
+      _phase == ChatPhase.error && _retryable && !_pendingTapCheck;
 
   /// True while a model call, action, or confirmation is in progress.
   bool get _busy =>
@@ -207,18 +230,19 @@ class AgentChatController extends ChangeNotifier {
 
   /// Runs [reply] directly, with no model call.
   ///
-  /// Ignored while a turn or action is already in progress. Still runs when
-  /// the phase is [ChatPhase.budgetExceeded]. A confirmation-required action
-  /// waits on the same gate as a chat-initiated call.
+  /// Ignored while a turn or action is already in progress, and while a
+  /// tapped reply's availability condition is still being checked. Still runs
+  /// when the phase is [ChatPhase.budgetExceeded]. A confirmation-required
+  /// action waits on the same gate as a chat-initiated call.
   Future<void> runQuickReply(QuickReply reply) async {
-    if (_disposed || _busy) return;
+    if (_disposed || _busy || _pendingTapCheck) return;
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
     if (_phase == ChatPhase.idle || _phase == ChatPhase.signedOut) {
       _lastStop = null;
     }
     final signedIn = await _conversation.isSignedIn();
-    if (_disposed || _busy) {
+    if (_disposed || _busy || _pendingTapCheck) {
       _notifyLastStopChange(
         stopBefore: stopBefore,
         notificationsBefore: notificationsBefore,
@@ -259,10 +283,14 @@ class AgentChatController extends ChangeNotifier {
     }
 
     _quickReply = true;
+    // Before the first event the run only waits on the condition, so send,
+    // retry, and another tap must not start a second run meanwhile.
+    _pendingTapCheck = _needsActionCheck(reply.actionName) == true;
     try {
       await _consume(events);
     } finally {
       _quickReply = false;
+      _pendingTapCheck = false;
     }
     if (_disposed) return;
     if (_phase == ChatPhase.thinking ||
@@ -364,6 +392,7 @@ class AgentChatController extends ChangeNotifier {
     } finally {
       if (identical(_token, token)) _token = null;
       _releaseHeldOutcomes();
+      if (!_disposed) _rereadBarActions();
     }
   }
 
@@ -409,6 +438,8 @@ class AgentChatController extends ChangeNotifier {
   }
 
   void _onEvent(AgentEvent event) {
+    // The first event means a tapped reply's condition has answered.
+    _pendingTapCheck = false;
     switch (event) {
       case ThinkingStarted():
         _setPhase(ChatPhase.thinking);
@@ -460,6 +491,12 @@ class AgentChatController extends ChangeNotifier {
     ConfirmationRequest request,
     ConfirmationDecision decision,
   ) {
+    // A run cancelled while a condition was still pending can ask after the
+    // stop. Nothing would run, so no card is shown.
+    if (_token?.isCancelled ?? false) {
+      decision.reject();
+      return;
+    }
     _entries.add(
       ConfirmationEntry(id: _nextId(), request: request, decision: decision),
     );
@@ -659,6 +696,59 @@ class AgentChatController extends ChangeNotifier {
     }
   }
 
+  /// Whether [name] has an availability condition to check.
+  ///
+  /// Null when the check itself fails — the conversation's registry is
+  /// private, and a stand-in object has none — which reads as unavailable.
+  bool? _needsActionCheck(String name) {
+    try {
+      // ignore: invalid_use_of_internal_member
+      return actionAvailabilityNeedsCheck(_conversation, name);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      return null;
+    }
+  }
+
+  /// Starts one availability read of [name].
+  ///
+  /// A pending condition reads as unavailable, so a hidden action is never
+  /// briefly offered. The previous value stays until this read answers; an
+  /// answer from an older read is dropped by its generation. Listeners hear
+  /// only a value change, never after dispose, and never synchronously from
+  /// a registration.
+  void _readActionAvailability(String name) {
+    final generation = (_actionReads[name] ?? 0) + 1;
+    _actionReads[name] = generation;
+    () async {
+      var available = false;
+      try {
+        available = await _conversation.isActionAvailable(name);
+      } catch (error, stackTrace) {
+        if (_disposed) return;
+        _reportDiagnostic(error, stackTrace);
+      }
+      if (_disposed) return;
+      if (_actionReads[name] != generation) return;
+      final before = _actionAvailability[name] ?? false;
+      _actionAvailability[name] = available;
+      if (before != available) _notify();
+    }();
+  }
+
+  /// Re-reads every action name a showing bar registered.
+  ///
+  /// Called when a run ends. Old values stay until the new answers arrive.
+  void _rereadBarActions() {
+    final names = <String>{};
+    for (final registered in _barActions.values) {
+      names.addAll(registered);
+    }
+    for (final name in names) {
+      if (_needsActionCheck(name) == true) _readActionAvailability(name);
+    }
+  }
+
   void _add(ChatEntry entry) {
     _entries.add(entry);
     _notify();
@@ -699,4 +789,50 @@ class AgentChatController extends ChangeNotifier {
     _id = id + 1;
     return 'e$id';
   }
+}
+
+/// Registers the quick-reply [actionNames] a bar identified by [viewToken]
+/// shows on [controller].
+///
+/// Called when the bar first appears and whenever its set of action names
+/// changes. Only names this bar did not register before, whose actions
+/// declare an availability condition, are read; every other name is available
+/// without a read. A name no showing bar holds is pending again until its
+/// read answers. Registration never notifies listeners synchronously.
+void registerChatBarActions(
+  AgentChatController controller,
+  Object viewToken,
+  Set<String> actionNames,
+) {
+  final added = actionNames.difference(
+    controller._barActions[viewToken] ?? const {},
+  );
+  final shown = {for (final names in controller._barActions.values) ...names};
+  controller._barActions[viewToken] = Set<String>.of(actionNames);
+  for (final name in added) {
+    if (controller._needsActionCheck(name) != true) continue;
+    if (!shown.contains(name)) controller._actionAvailability.remove(name);
+    controller._readActionAvailability(name);
+  }
+}
+
+/// Drops the bar [viewToken] registered on [controller].
+void unregisterChatBarActions(
+  AgentChatController controller,
+  Object viewToken,
+) {
+  controller._barActions.remove(viewToken);
+}
+
+/// Whether [actionName] may run now, from [controller]'s snapshot.
+///
+/// A name whose action is unregistered or declares no availability condition
+/// is available at once, exactly as before the snapshot existed. A name with
+/// a condition is unavailable until its read answers; a read that fails is
+/// unavailable too.
+bool chatBarActionAvailable(AgentChatController controller, String actionName) {
+  final needsCheck = controller._needsActionCheck(actionName);
+  if (needsCheck == null) return false;
+  if (!needsCheck) return true;
+  return controller._actionAvailability[actionName] ?? false;
 }

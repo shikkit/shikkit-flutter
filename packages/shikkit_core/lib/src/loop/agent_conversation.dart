@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 
 import '../budget/budget_guard.dart';
@@ -210,6 +211,15 @@ class AgentConversation {
   /// Whether [isAuthenticated] currently allows a turn.
   Future<bool> isSignedIn() async => _isAuthenticated();
 
+  /// Whether [actionName] may run now. False for an unregistered name, and
+  /// when its condition returns false or throws (which emits
+  /// [AvailabilityFailed]).
+  Future<bool> isActionAvailable(String actionName) async {
+    final tool = _tools[actionName];
+    if (tool == null) return false;
+    return _conditionAllows(tool);
+  }
+
   /// Broadcast stream of actions whose handlers finished.
   ///
   /// One event per handler return or throw, from [send], [sendStream], and
@@ -345,7 +355,11 @@ class AgentConversation {
     return TurnStopReason.completed;
   }
 
-  /// Validates, confirms, and runs one quick reply. Never calls the provider.
+  /// Checks availability, validates, confirms, and runs one quick reply.
+  /// Never calls the provider.
+  ///
+  /// An action whose [AgentTool.availableWhen] withholds it is refused before
+  /// validation and confirmation, exactly as an assistant-requested call is.
   ///
   /// Returns the [ActionOutcome] the run finished with, or null when the run
   /// never produced one.
@@ -377,6 +391,18 @@ class AgentConversation {
         arguments: arguments,
         status: ActionStatus.invalidArguments,
         error: "Unknown tool '$actionName'.",
+      );
+      _emit(events, ActionFinished(outcome));
+      return outcome;
+    }
+
+    if (!await _conditionAllows(tool)) {
+      final outcome = _directOutcome(
+        id: id,
+        actionName: actionName,
+        arguments: arguments,
+        status: ActionStatus.invalidArguments,
+        error: _actionUnavailable,
       );
       _emit(events, ActionFinished(outcome));
       return outcome;
@@ -483,7 +509,7 @@ class AgentConversation {
         arguments: confirmed,
         status: ActionStatus.failed,
         error: error.toString(),
-        toolContent: _safeToolError(costControls, error),
+        toolContent: _safeToolError(costControls, tool, error),
       );
     }
   }
@@ -1163,7 +1189,9 @@ class AgentConversation {
       );
       _publishOutcome(outcome);
       _emit(events, ActionFinished(outcome));
-      _remember(_toolResult(call.id, _safeToolError(costControls, error)));
+      _remember(
+        _toolResult(call.id, _safeToolError(costControls, tool, error)),
+      );
     }
   }
 
@@ -1572,6 +1600,19 @@ class AgentConversation {
   }
 }
 
+/// Whether [conversation] must ask [AgentConversation.isActionAvailable]
+/// about [name] before treating it as available.
+///
+/// True only for a name that is registered and whose tool declares
+/// [AgentTool.availableWhen]: an unregistered name and an action without a
+/// condition are available without a check. The chat package depends on this
+/// helper, so do not change it without updating that package.
+@internal
+bool actionAvailabilityNeedsCheck(AgentConversation conversation, String name) {
+  final tool = conversation._tools[name];
+  return tool != null && tool.availableWhen != null;
+}
+
 /// Tools selected for one model call, in registration order.
 class _OfferedTools {
   const _OfferedTools({
@@ -1624,13 +1665,18 @@ class _CachedTally {
 /// Model-visible tool message content for a handler that threw. Fail-closed:
 /// the default payload carries no exception text, type names, stack frames,
 /// file paths, or host identifiers. A host [CostControls.errorSerializer]
-/// output is used when it encodes; a throwing or non-encodable serializer
-/// falls back to the default.
-String _safeToolError(CostControls? controls, Object error) {
+/// output is used when it encodes, cut at the action's result ceiling
+/// ([AgentTool.resultView] maxChars, else [CostControls.defaultResultMaxChars]);
+/// a throwing or non-encodable serializer falls back to the default payload,
+/// which is never cut.
+String _safeToolError(CostControls? controls, AgentTool tool, Object error) {
   final serializer = controls?.errorSerializer;
   if (serializer != null) {
     try {
-      return jsonEncode(serializer(error));
+      return boundResultJson(
+        jsonEncode(serializer(error)),
+        tool.resultView?.maxChars ?? controls?.defaultResultMaxChars,
+      );
     } catch (_) {
       // Fall through to the default payload.
     }

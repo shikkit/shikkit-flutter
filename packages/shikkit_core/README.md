@@ -232,7 +232,7 @@ Pass `costControls` on `AgentConversation`. Omitting it leaves the previous requ
 
 ### ResultView
 
-`ResultView` chooses which parts of an action result are written into history. The handler's return value is unchanged; the host still sees the full object. A handler error or an invalid-arguments message is sent as-is.
+`ResultView` chooses which parts of an action result are written into history. The handler's return value is unchanged; the host still sees the full object. An invalid-arguments message is sent as-is. A handler error goes through `CostControls.errorSerializer` when the host sets one, and that encoded payload is cut at the same ceiling with the same notice as a successful result; the short default failure payload is never cut.
 
 Declare it on `@AgentAction(resultView:)` or on `AgentTool(resultView:)`. Every argument is optional. An empty view changes nothing.
 
@@ -294,7 +294,7 @@ Starting values:
 
 ### availableWhen
 
-Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, or `availableWhen` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`.
+Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, or `availableWhen` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`. A UI-started run of a withheld action is refused the same way, before validation and confirmation. `conversation.isActionAvailable(name)` answers whether an action may run right now — false for an unregistered name, a false condition, or a throw — which is what a chat screen reads before offering a chip.
 
 ```dart
 registry.addAll([

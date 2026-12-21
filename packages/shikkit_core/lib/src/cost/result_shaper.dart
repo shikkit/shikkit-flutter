@@ -117,7 +117,7 @@ ShapedResult _finish({
   required int? maxChars,
   List<CostDiagnostic> diagnostics = const [],
 }) {
-  final json = _bound(projected, maxChars);
+  final json = boundResultJson(projected, maxChars);
   return ShapedResult(
     json: json,
     fullChars: full.length,
@@ -128,9 +128,10 @@ ShapedResult _finish({
 
 /// Cuts [json] at [maxChars] and appends the omission notice.
 ///
-/// The notice is appended after the cut, so the result can be longer than
-/// [maxChars]. A null ceiling, or a string that already fits, is unchanged.
-String _bound(String json, int? maxChars) {
+/// Shared by successful results and error payloads. The notice is appended
+/// after the cut, so the result can be longer than [maxChars]. A null
+/// ceiling, or a string that already fits, is unchanged.
+String boundResultJson(String json, int? maxChars) {
   if (maxChars == null || json.length <= maxChars) return json;
   final omitted = json.length - maxChars;
   return '${json.substring(0, maxChars)}…[truncated $omitted characters]';
