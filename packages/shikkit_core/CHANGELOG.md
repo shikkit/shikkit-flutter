@@ -1,3 +1,7 @@
+## 1.9.1
+
+- Fixed (CR-0026): an approved action is checked against `availableWhen` again before it runs. For an action that asks for confirmation, the condition is evaluated a second time after the approval and before the handler runs; a false result or a throw ends the call exactly as a refusal — the handler does not run, the outcome is `invalidArguments` with the error `The action is currently unavailable.`, a model-requested call receives that text as its tool result, a UI-started run adds nothing to the history, and a throw also emits `AvailabilityFailed`. Cancelling while the second check is pending declines the call as any cancellation does, and a rejected card, an action without a condition, and an action without a confirmation behave as before.
+
 ## 1.9.0
 
 - Added (CR-0022): `AgentConversation.isActionAvailable(name)`, which answers whether an action may run now. False for an unregistered name, and when its `availableWhen` returns false or throws (a throw emits `AvailabilityFailed`).

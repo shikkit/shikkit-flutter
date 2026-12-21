@@ -6,6 +6,7 @@ import 'package:shikkit_core/shikkit_core.dart';
 import 'package:test/test.dart';
 
 import 'support/scripted_provider.dart';
+import 'support/scripted_streaming_provider.dart' hide ScriptedProvider;
 
 void main() {
   test('an unmet condition removes the tool from the request', () async {
@@ -579,6 +580,1056 @@ void main() {
     });
   });
 
+  group('second check after approval', () {
+    const unavailable = 'The action is currently unavailable.';
+    const declinedText = 'The user declined this action.';
+
+    ToolCall callOf(String id, String name) =>
+        ToolCall(id: id, name: name, argumentsJson: '{}');
+
+    /// Two scripted responses for the non-streaming path: the submit call,
+    /// then the follow-up completion after the second check answered.
+    List<ModelResponse> callThenDone(String id) {
+      return [
+        ModelResponse(
+          toolCalls: [callOf(id, 'submit_request')],
+          finishReason: 'tool_calls',
+        ),
+        const ModelResponse(content: 'Done.', finishReason: 'stop'),
+      ];
+    }
+
+    ScriptedStreamResponse streamCall(String id, String name) {
+      return ScriptedStreamResponse(
+        response: ModelResponse(
+          toolCalls: [callOf(id, name)],
+          finishReason: 'tool_calls',
+        ),
+      );
+    }
+
+    const streamDone = ScriptedStreamResponse(
+      response: ModelResponse(content: 'Done.', finishReason: 'stop'),
+    );
+
+    AgentTool submitTool({
+      required FutureOr<bool> Function() availableWhen,
+      FutureOr<Object?> Function(Map<String, Object?>, ActionContext)? handler,
+    }) {
+      return _tool(
+        'submit_request',
+        description: 'Submit a request',
+        risk: Risk.critical,
+        availableWhen: availableWhen,
+        handler: handler,
+      );
+    }
+
+    AgentConversation conversation({
+      required AgentProvider provider,
+      required List<AgentTool> tools,
+      ConfirmationHandler? onConfirm,
+      CostControls? costControls,
+      AgentLimits limits = const AgentLimits(),
+    }) {
+      return AgentConversation(
+        provider: provider,
+        tools: AgentToolRegistry()..addAll(tools),
+        isAuthenticated: () => true,
+        onConfirm: onConfirm,
+        costControls: costControls,
+        limits: limits,
+      );
+    }
+
+    /// Runs [stream] until its confirmation, applies [onRequested] while the
+    /// card is open, then approves or rejects, and returns the run's events.
+    Future<List<AgentEvent>> runStreaming(
+      Stream<AgentEvent> stream, {
+      required void Function() onRequested,
+      required bool approve,
+    }) async {
+      final events = <AgentEvent>[];
+      final requested = Completer<ConfirmationRequested>();
+      final subscription = stream.listen((event) {
+        events.add(event);
+        if (event is ConfirmationRequested && !requested.isCompleted) {
+          requested.complete(event);
+        }
+      });
+      final confirmation = await requested.future.timeout(
+        const Duration(seconds: 2),
+      );
+      onRequested();
+      if (approve) {
+        confirmation.decision.approve();
+      } else {
+        confirmation.decision.reject();
+      }
+      await subscription.asFuture<void>();
+      return events;
+    }
+
+    test('send: false at approval ends the call unavailable', () async {
+      var open = true;
+      var handlerRuns = 0;
+      final provider = ScriptedProvider(callThenDone('call_submit'));
+      final seen = <AgentEvent>[];
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () => open,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+        onConfirm: (request) async {
+          open = false;
+          return true;
+        },
+      );
+      final observed = conversationUnderTest.observedEvents.listen(seen.add);
+
+      final result = await conversationUnderTest.send('Go');
+
+      await observed.cancel();
+      expect(handlerRuns, 0);
+      expect(result.stopReason, TurnStopReason.completed);
+      expect(seen.whereType<ActionStarted>(), isEmpty);
+      final finished = seen.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, unavailable);
+      expect(_toolMessage(provider, 'call_submit').content, unavailable);
+    });
+
+    test('send: a throw at approval reports AvailabilityFailed', () async {
+      final failure = StateError('closed');
+      var throwNow = false;
+      var handlerRuns = 0;
+      final diagnostics = <CostDiagnostic>[];
+      final provider = ScriptedProvider(callThenDone('call_submit'));
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () {
+              if (throwNow) {
+                throwNow = false;
+                throw failure;
+              }
+              return true;
+            },
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+        onConfirm: (request) async {
+          throwNow = true;
+          return true;
+        },
+        costControls: CostControls(onDiagnostic: diagnostics.add),
+      );
+
+      final result = await conversationUnderTest.send('Go');
+
+      expect(handlerRuns, 0);
+      expect(result.stopReason, TurnStopReason.completed);
+      expect(_toolMessage(provider, 'call_submit').content, unavailable);
+      final availability = diagnostics.whereType<AvailabilityFailed>().single;
+      expect(availability.toolName, 'submit_request');
+      expect(availability.error, same(failure));
+    });
+
+    test('send: still true at approval runs the handler once', () async {
+      var handlerRuns = 0;
+      final provider = ScriptedProvider(callThenDone('call_submit'));
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () => true,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+        onConfirm: (request) async => true,
+      );
+
+      final result = await conversationUnderTest.send('Go');
+
+      expect(handlerRuns, 1);
+      expect(result.stopReason, TurnStopReason.completed);
+      expect(_toolMessage(provider, 'call_submit').content, jsonEncode('ran'));
+    });
+
+    test('send: a rejected card stays declined with no second read', () async {
+      var reads = 0;
+      var readsAtDecision = 0;
+      var handlerRuns = 0;
+      final provider = ScriptedProvider(callThenDone('call_submit'));
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () {
+              reads++;
+              return true;
+            },
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+        onConfirm: (request) async {
+          readsAtDecision = reads;
+          return false;
+        },
+      );
+
+      final result = await conversationUnderTest.send('Go');
+
+      expect(handlerRuns, 0);
+      expect(result.stopReason, TurnStopReason.completed);
+      expect(_toolMessage(provider, 'call_submit').content, declinedText);
+      // Only the follow-up call's offer read the condition again after the
+      // rejection: no second check ran for the rejected card.
+      expect(reads, readsAtDecision + 1);
+    });
+
+    test('sendStream: false at approval ends the call unavailable', () async {
+      var open = true;
+      var handlerRuns = 0;
+      final provider = ScriptedStreamingProvider([
+        streamCall('call_submit', 'submit_request'),
+        streamDone,
+      ]);
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () => open,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+      );
+
+      final events = await runStreaming(
+        conversationUnderTest.sendStream('Go'),
+        onRequested: () => open = false,
+        approve: true,
+      );
+
+      expect(handlerRuns, 0);
+      expect(events.whereType<ActionStarted>(), isEmpty);
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, unavailable);
+      expect(
+        events.whereType<TurnFinished>().single.result.stopReason,
+        TurnStopReason.completed,
+      );
+      expect(
+        _toolMessageIn(provider.requests.last, 'call_submit').content,
+        unavailable,
+      );
+    });
+
+    test(
+      'sendStream: a throw at approval reports AvailabilityFailed',
+      () async {
+        final failure = StateError('closed');
+        var throwNow = false;
+        var handlerRuns = 0;
+        final diagnostics = <CostDiagnostic>[];
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                if (throwNow) {
+                  throwNow = false;
+                  throw failure;
+                }
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+          costControls: CostControls(onDiagnostic: diagnostics.add),
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.sendStream('Go'),
+          onRequested: () => throwNow = true,
+          approve: true,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.invalidArguments);
+        expect(finished.outcome.error, unavailable);
+        expect(
+          _toolMessageIn(provider.requests.last, 'call_submit').content,
+          unavailable,
+        );
+        final availability = diagnostics.whereType<AvailabilityFailed>().single;
+        expect(availability.toolName, 'submit_request');
+        expect(availability.error, same(failure));
+      },
+    );
+
+    test('sendStream: still true at approval runs the handler once', () async {
+      var handlerRuns = 0;
+      final provider = ScriptedStreamingProvider([
+        streamCall('call_submit', 'submit_request'),
+        streamDone,
+      ]);
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: [
+          submitTool(
+            availableWhen: () => true,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+      );
+
+      final events = await runStreaming(
+        conversationUnderTest.sendStream('Go'),
+        onRequested: () {},
+        approve: true,
+      );
+
+      expect(handlerRuns, 1);
+      expect(events.whereType<ActionStarted>(), hasLength(1));
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.succeeded);
+      expect(
+        events.whereType<TurnFinished>().single.result.stopReason,
+        TurnStopReason.completed,
+      );
+      expect(
+        _toolMessageIn(provider.requests.last, 'call_submit').content,
+        jsonEncode('ran'),
+      );
+    });
+
+    test(
+      'sendStream: a rejected card stays declined with no second read',
+      () async {
+        var reads = 0;
+        var readsAtDecision = 0;
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                reads++;
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.sendStream('Go'),
+          onRequested: () => readsAtDecision = reads,
+          approve: false,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.declined);
+        expect(
+          _toolMessageIn(provider.requests.last, 'call_submit').content,
+          declinedText,
+        );
+        expect(reads, readsAtDecision + 1);
+      },
+    );
+
+    test('continueTurn: false at approval ends the call unavailable', () async {
+      var open = true;
+      var handlerRuns = 0;
+      final provider = ScriptedStreamingProvider([
+        streamCall('call_lookup_1', 'lookup_record'),
+        streamCall('call_lookup_2', 'lookup_record'),
+        streamCall('call_submit', 'submit_request'),
+        streamDone,
+      ]);
+      final conversationUnderTest = conversation(
+        provider: provider,
+        limits: const AgentLimits(maxSteps: 2),
+        tools: [
+          _tool('lookup_record', description: 'Look up a record'),
+          submitTool(
+            availableWhen: () => open,
+            handler: (args, ctx) {
+              handlerRuns++;
+              return 'ran';
+            },
+          ),
+        ],
+      );
+      // The prelude stops at the step limit with a tool message last, which
+      // is what continueTurn requires.
+      await conversationUnderTest.sendStream('Go').toList();
+
+      final events = await runStreaming(
+        conversationUnderTest.continueTurn(),
+        onRequested: () => open = false,
+        approve: true,
+      );
+
+      expect(handlerRuns, 0);
+      expect(events.whereType<ActionStarted>(), isEmpty);
+      final finished = events.whereType<ActionFinished>().single;
+      expect(finished.outcome.status, ActionStatus.invalidArguments);
+      expect(finished.outcome.error, unavailable);
+      expect(
+        events.whereType<TurnFinished>().single.result.stopReason,
+        TurnStopReason.completed,
+      );
+      expect(
+        _toolMessageIn(provider.requests.last, 'call_submit').content,
+        unavailable,
+      );
+    });
+
+    test(
+      'continueTurn: a throw at approval reports AvailabilityFailed',
+      () async {
+        final failure = StateError('closed');
+        var throwNow = false;
+        var handlerRuns = 0;
+        final diagnostics = <CostDiagnostic>[];
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_lookup_1', 'lookup_record'),
+          streamCall('call_lookup_2', 'lookup_record'),
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          limits: const AgentLimits(maxSteps: 2),
+          tools: [
+            _tool('lookup_record', description: 'Look up a record'),
+            submitTool(
+              availableWhen: () {
+                if (throwNow) {
+                  throwNow = false;
+                  throw failure;
+                }
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+          costControls: CostControls(onDiagnostic: diagnostics.add),
+        );
+        await conversationUnderTest.sendStream('Go').toList();
+
+        final events = await runStreaming(
+          conversationUnderTest.continueTurn(),
+          onRequested: () => throwNow = true,
+          approve: true,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.invalidArguments);
+        expect(finished.outcome.error, unavailable);
+        final availability = diagnostics.whereType<AvailabilityFailed>().single;
+        expect(availability.toolName, 'submit_request');
+        expect(availability.error, same(failure));
+      },
+    );
+
+    test(
+      'continueTurn: still true at approval runs the handler once',
+      () async {
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_lookup_1', 'lookup_record'),
+          streamCall('call_lookup_2', 'lookup_record'),
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          limits: const AgentLimits(maxSteps: 2),
+          tools: [
+            _tool('lookup_record', description: 'Look up a record'),
+            submitTool(
+              availableWhen: () => true,
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+        await conversationUnderTest.sendStream('Go').toList();
+
+        final events = await runStreaming(
+          conversationUnderTest.continueTurn(),
+          onRequested: () {},
+          approve: true,
+        );
+
+        expect(handlerRuns, 1);
+        expect(events.whereType<ActionStarted>(), hasLength(1));
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.succeeded);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+        );
+      },
+    );
+
+    test(
+      'continueTurn: a rejected card stays declined with no second read',
+      () async {
+        var reads = 0;
+        var readsAtDecision = 0;
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_lookup_1', 'lookup_record'),
+          streamCall('call_lookup_2', 'lookup_record'),
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          limits: const AgentLimits(maxSteps: 2),
+          tools: [
+            _tool('lookup_record', description: 'Look up a record'),
+            submitTool(
+              availableWhen: () {
+                reads++;
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+        await conversationUnderTest.sendStream('Go').toList();
+
+        final events = await runStreaming(
+          conversationUnderTest.continueTurn(),
+          onRequested: () => readsAtDecision = reads,
+          approve: false,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.declined);
+        expect(
+          _toolMessageIn(provider.requests.last, 'call_submit').content,
+          declinedText,
+        );
+        expect(reads, readsAtDecision + 1);
+      },
+    );
+
+    test(
+      'runActionStream: false at approval ends the run unavailable',
+      () async {
+        var open = true;
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([streamDone]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () => open,
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.runActionStream('submit_request', const {}),
+          onRequested: () => open = false,
+          approve: true,
+        );
+
+        expect(handlerRuns, 0);
+        expect(events.whereType<ActionStarted>(), isEmpty);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.invalidArguments);
+        expect(finished.outcome.error, unavailable);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.providerError,
+        );
+        expect(provider.requests, isEmpty);
+
+        // A UI-started run adds nothing to the history of the next request.
+        final followUp = await conversationUnderTest
+            .sendStream('Next')
+            .toList();
+        expect(
+          followUp.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+        );
+        expect(
+          provider.requests.single.history.map((message) => message.role),
+          [MessageRole.user],
+        );
+      },
+    );
+
+    test(
+      'runActionStream: a throw at approval reports AvailabilityFailed',
+      () async {
+        final failure = StateError('closed');
+        var throwNow = false;
+        var handlerRuns = 0;
+        final diagnostics = <CostDiagnostic>[];
+        final provider = ScriptedStreamingProvider([streamDone]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                if (throwNow) {
+                  throwNow = false;
+                  throw failure;
+                }
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+          costControls: CostControls(onDiagnostic: diagnostics.add),
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.runActionStream('submit_request', const {}),
+          onRequested: () => throwNow = true,
+          approve: true,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.invalidArguments);
+        expect(finished.outcome.error, unavailable);
+        final availability = diagnostics.whereType<AvailabilityFailed>().single;
+        expect(availability.toolName, 'submit_request');
+        expect(availability.error, same(failure));
+
+        // Nothing is added to the history of the next request.
+        await conversationUnderTest.sendStream('Next').toList();
+        expect(
+          provider.requests.single.history.map((message) => message.role),
+          [MessageRole.user],
+        );
+      },
+    );
+
+    test(
+      'runActionStream: still true at approval runs the handler once',
+      () async {
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([streamDone]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () => true,
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.runActionStream('submit_request', const {}),
+          onRequested: () {},
+          approve: true,
+        );
+
+        expect(handlerRuns, 1);
+        expect(events.whereType<ActionStarted>(), hasLength(1));
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.succeeded);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+        );
+      },
+    );
+
+    test(
+      'runActionStream: a rejected card stays declined with no second read',
+      () async {
+        var reads = 0;
+        var readsAtDecision = 0;
+        var handlerRuns = 0;
+        final provider = ScriptedStreamingProvider([streamDone]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                reads++;
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = await runStreaming(
+          conversationUnderTest.runActionStream('submit_request', const {}),
+          onRequested: () => readsAtDecision = reads,
+          approve: false,
+        );
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.declined);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+          reason: 'a rejection ends the run as completed, as today',
+        );
+
+        // The declined pair the run records today is the prefix of the next
+        // request, and only that request's offer read the condition again.
+        await conversationUnderTest.sendStream('Next').toList();
+        expect(
+          provider.requests.single.history.map((message) => message.role),
+          [MessageRole.assistant, MessageRole.tool, MessageRole.user],
+        );
+        expect(reads, readsAtDecision + 1);
+      },
+    );
+
+    for (final lateAnswer in [false, true]) {
+      test('sendStream: a cancel during the second check declines at once '
+          '(late answer $lateAnswer)', () async {
+        var reads = 0;
+        var handlerRuns = 0;
+        final gate = Completer<bool>();
+        final provider = ScriptedStreamingProvider([
+          streamCall('call_submit', 'submit_request'),
+          streamDone,
+        ]);
+        final token = TurnCancellation();
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                reads++;
+                // The offer and the first check answer; the second check
+                // after approval stays pending on the gate.
+                return reads == 3 ? gate.future : true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = <AgentEvent>[];
+        final requested = Completer<ConfirmationRequested>();
+        final closed = Completer<void>();
+        conversationUnderTest
+            .sendStream('Go', cancellation: token)
+            .listen(
+              (event) {
+                events.add(event);
+                if (event is ConfirmationRequested && !requested.isCompleted) {
+                  requested.complete(event);
+                }
+              },
+              onDone: () {
+                if (!closed.isCompleted) closed.complete();
+              },
+            );
+        final confirmation = await requested.future.timeout(
+          const Duration(seconds: 2),
+        );
+        confirmation.decision.approve();
+        await Future<void>.delayed(Duration.zero);
+        expect(handlerRuns, 0);
+
+        token.cancel();
+        await closed.future.timeout(const Duration(seconds: 2));
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.declined);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.cancelled,
+        );
+
+        // The run closed without waiting for the condition's answer, so
+        // the next send starts cleanly and carries the declined pair.
+        final followUp = await conversationUnderTest
+            .sendStream('Next')
+            .toList();
+        expect(
+          followUp.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+        );
+        expect(
+          _toolMessageIn(provider.requests.last, 'call_submit').content,
+          declinedText,
+        );
+
+        // The late answer changes nothing.
+        gate.complete(lateAnswer);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(handlerRuns, 0);
+      });
+    }
+
+    for (final lateAnswer in [false, true]) {
+      test('runActionStream: a cancel during the second check declines at once '
+          '(late answer $lateAnswer)', () async {
+        var reads = 0;
+        var handlerRuns = 0;
+        final gate = Completer<bool>();
+        final provider = ScriptedStreamingProvider([streamDone]);
+        final token = TurnCancellation();
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            submitTool(
+              availableWhen: () {
+                reads++;
+                // The first check answers; the second check after
+                // approval stays pending on the gate.
+                return reads == 2 ? gate.future : true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final events = <AgentEvent>[];
+        final requested = Completer<ConfirmationRequested>();
+        final closed = Completer<void>();
+        conversationUnderTest
+            .runActionStream('submit_request', const {}, cancellation: token)
+            .listen(
+              (event) {
+                events.add(event);
+                if (event is ConfirmationRequested && !requested.isCompleted) {
+                  requested.complete(event);
+                }
+              },
+              onDone: () {
+                if (!closed.isCompleted) closed.complete();
+              },
+            );
+        final confirmation = await requested.future.timeout(
+          const Duration(seconds: 2),
+        );
+        confirmation.decision.approve();
+        await Future<void>.delayed(Duration.zero);
+        expect(handlerRuns, 0);
+
+        token.cancel();
+        await closed.future.timeout(const Duration(seconds: 2));
+
+        expect(handlerRuns, 0);
+        final finished = events.whereType<ActionFinished>().single;
+        expect(finished.outcome.status, ActionStatus.declined);
+        expect(
+          events.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.cancelled,
+        );
+
+        // History as a cancellation leaves it today: the declined pair the
+        // run recorded is the prefix of the next request.
+        final followUp = await conversationUnderTest
+            .sendStream('Next')
+            .toList();
+        expect(
+          followUp.whereType<TurnFinished>().single.result.stopReason,
+          TurnStopReason.completed,
+        );
+        final history = provider.requests.single.history;
+        expect(history.map((message) => message.role), [
+          MessageRole.assistant,
+          MessageRole.tool,
+          MessageRole.user,
+        ]);
+        expect(history[0].toolCalls, hasLength(1));
+        expect(history[1].toolCallId, history[0].toolCalls!.single.id);
+        expect(history[1].content, declinedText);
+
+        // The late answer changes nothing.
+        gate.complete(lateAnswer);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(handlerRuns, 0);
+      });
+    }
+
+    test(
+      'a confirmation-required action with no condition runs as before',
+      () async {
+        var handlerRuns = 0;
+        final provider = ScriptedProvider(callThenDone('call_submit'));
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            _tool(
+              'submit_request',
+              description: 'Submit a request',
+              risk: Risk.critical,
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+          onConfirm: (request) async => true,
+        );
+
+        final result = await conversationUnderTest.send('Go');
+
+        expect(handlerRuns, 1);
+        expect(result.stopReason, TurnStopReason.completed);
+        expect(
+          _toolMessage(provider, 'call_submit').content,
+          jsonEncode('ran'),
+        );
+      },
+    );
+
+    test(
+      'an action with a condition but no confirmation reads it no extra time '
+      'at execution',
+      () async {
+        var reads = 0;
+        var handlerRuns = 0;
+        final provider = ScriptedProvider([
+          ModelResponse(
+            toolCalls: [callOf('call_checked', 'checked')],
+            finishReason: 'tool_calls',
+          ),
+          const ModelResponse(content: 'Done.', finishReason: 'stop'),
+        ]);
+        final conversationUnderTest = conversation(
+          provider: provider,
+          tools: [
+            _tool(
+              'checked',
+              description: 'Conditioned action',
+              availableWhen: () {
+                reads++;
+                return true;
+              },
+              handler: (args, ctx) {
+                handlerRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+
+        final result = await conversationUnderTest.send('Go');
+
+        expect(handlerRuns, 1);
+        expect(result.stopReason, TurnStopReason.completed);
+        // One read when the tool is offered, one before execution, one for
+        // the follow-up offer: no extra read at execution time.
+        expect(reads, 3);
+
+        var directReads = 0;
+        var directRuns = 0;
+        final directConversation = conversation(
+          provider: ScriptedProvider(const []),
+          tools: [
+            _tool(
+              'checked',
+              description: 'Conditioned action',
+              availableWhen: () {
+                directReads++;
+                return true;
+              },
+              handler: (args, ctx) {
+                directRuns++;
+                return 'ran';
+              },
+            ),
+          ],
+        );
+        final events = await directConversation
+            .runActionStream('checked', const {})
+            .toList();
+
+        expect(directRuns, 1);
+        expect(
+          events.whereType<ActionFinished>().single.outcome.status,
+          ActionStatus.succeeded,
+        );
+        // One check before the run starts and none at execution.
+        expect(directReads, 1);
+      },
+    );
+  });
+
   group('isActionAvailable', () {
     AgentConversation conversationWith(
       List<AgentTool> tools, {
@@ -723,6 +1774,10 @@ Message _toolMessage(ScriptedProvider provider, String id) {
   return provider.requests.last.history.firstWhere(
     (message) => message.toolCallId == id,
   );
+}
+
+Message _toolMessageIn(ModelRequest request, String id) {
+  return request.history.firstWhere((message) => message.toolCallId == id);
 }
 
 int _withheldTokens(List<AgentTool> withheld) {

@@ -360,6 +360,9 @@ class AgentConversation {
   ///
   /// An action whose [AgentTool.availableWhen] withholds it is refused before
   /// validation and confirmation, exactly as an assistant-requested call is.
+  /// A confirmation-required action is checked again after approval and
+  /// before the handler runs, so a condition that turned false while the card
+  /// was open refuses the run the same way.
   ///
   /// Returns the [ActionOutcome] the run finished with, or null when the run
   /// never produced one.
@@ -462,6 +465,39 @@ class AgentConversation {
         status: ActionStatus.declined,
         toolContent: _userDeclined,
       );
+    }
+
+    // The approval may have taken time: for a tool that both needs a
+    // confirmation and declares a condition, check the condition again
+    // before the handler runs. A cancel that arrives while the check is
+    // pending ends the run as declined, exactly as the block above does; a
+    // refusal ends as invalid arguments without touching the history.
+    if (tool.needsConfirmation && tool.availableWhen != null) {
+      final allowed = await _approvedActionAvailable(
+        tool,
+        cancellation: cancellation,
+      );
+      if (cancellation.isCancelled) {
+        return _finishDirect(
+          events,
+          id: id,
+          actionName: tool.name,
+          arguments: confirmed,
+          status: ActionStatus.declined,
+          toolContent: _userDeclined,
+        );
+      }
+      if (!allowed) {
+        final outcome = _directOutcome(
+          id: id,
+          actionName: tool.name,
+          arguments: confirmed,
+          status: ActionStatus.invalidArguments,
+          error: _actionUnavailable,
+        );
+        _emit(events, ActionFinished(outcome));
+        return outcome;
+      }
     }
 
     _emit(
@@ -1124,6 +1160,24 @@ class AgentConversation {
         _remember(_toolResult(call.id, _userDeclined));
         return;
       }
+      // The approval may have taken time: check the condition again before
+      // the handler runs, exactly as an assistant-requested call is checked
+      // before execution. Only a tool that declares a condition is checked,
+      // so no asynchronous step is added otherwise. A cancellation that fires
+      // while the check is pending falls through to the cancellation branch
+      // below, which declines.
+      if (tool.availableWhen != null &&
+          !await _approvedActionAvailable(tool, cancellation: cancellation) &&
+          !(streaming && (cancellation?.isCancelled ?? false))) {
+        _emit(
+          events,
+          ActionFinished(
+            _invalidOutcome(call, confirmedArguments, _actionUnavailable),
+          ),
+        );
+        _remember(_toolResult(call.id, _actionUnavailable));
+        return;
+      }
     }
 
     if (streaming && (cancellation?.isCancelled ?? false)) {
@@ -1526,6 +1580,22 @@ class AgentConversation {
       emit(costControls, AvailabilityFailed(tool.name, error));
       return false;
     }
+  }
+
+  /// Second condition check after a confirmation was approved.
+  ///
+  /// Waits for the condition's answer or [cancellation], whichever comes
+  /// first, so a stop never waits on a slow condition. A cancellation that
+  /// wins returns false and the caller's cancelled branch takes over.
+  Future<bool> _approvedActionAvailable(
+    AgentTool tool, {
+    TurnCancellation? cancellation,
+  }) {
+    if (cancellation == null) return _conditionAllows(tool);
+    return Future.any<bool>([
+      _conditionAllows(tool),
+      cancellation.whenCancelled.then((_) => false),
+    ]);
   }
 
   /// Estimated tokens for [tools]' definitions: total JSON length ÷ 4.
