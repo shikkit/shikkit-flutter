@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:shikkit_core/shikkit_core.dart';
 // The chat package needs to tell "unregistered" and "no condition" apart
@@ -7,10 +8,19 @@ import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_core/src/loop/agent_conversation.dart';
 import 'package:flutter/foundation.dart';
 
+import '../presentation/action_presentation.dart';
 import 'chat_entry.dart';
+import 'chat_persistence.dart';
 import 'chat_phase.dart';
 import 'chat_stop_details.dart';
 import 'quick_reply.dart';
+
+/// The newest controller that asked to replace a conversation's history, and
+/// the one whose chat that history currently is. A host may reuse one
+/// conversation, so an older controller must neither overwrite what a newer
+/// one holds nor save it as its own.
+final Expando<Object> _historyClaims = Expando();
+final Expando<Object> _historyHolders = Expando();
 
 /// Owns the transcript, the visible phase, and one streamed conversation run.
 ///
@@ -23,18 +33,91 @@ class AgentChatController extends ChangeNotifier {
   /// [onDiagnostic] reports quick-reply argument validation and failures from
   /// [onActionCompleted]. A confirmation-required call waits until
   /// [resolveConfirmation], [stop], [dispose], or the last view leaving.
+  ///
+  /// [persistence] keeps one user's chat between visits. At
+  /// [ConversationRestore.show] the earlier rows are restored and the
+  /// assistant starts fresh; at [ConversationRestore.resume] the earlier
+  /// history is also continued. Without it, or at
+  /// [ConversationRestore.off], the store sees no calls at all.
   AgentChatController({
     required AgentConversation conversation,
     this.onActionCompleted,
     this.onDiagnostic,
-  }) : _conversation = conversation {
+    ChatPersistence? persistence,
+  }) : _conversation = conversation,
+       _persistence = persistence {
     _outcomeSubscription = _conversation.actionOutcomes.listen(
       _onActionOutcome,
     );
+    if (_storing) {
+      _historyClaims[_conversation] = _identity;
+      _restoreEpoch = chatRestoreEpoch(persistence!);
+      unawaited(_restoreSavedConversation());
+    }
     unawaited(refreshAuth());
   }
 
   final AgentConversation _conversation;
+
+  /// This controller's mark in the history claim and holder tables.
+  final Object _identity = Object();
+
+  /// Restore settings, or null when nothing is stored.
+  final ChatPersistence? _persistence;
+
+  /// Whether this controller reads and writes a stored record.
+  bool get _storing {
+    final persistence = _persistence;
+    return persistence != null && persistence.mode != ConversationRestore.off;
+  }
+
+  /// True from construction until the stored record has been read and the
+  /// conversation's history replaced.
+  var _restoreLoading = false;
+
+  /// The pair's epoch noted when restoring began, read before every save so
+  /// a chat another controller cleared never comes back.
+  var _restoreEpoch = 0;
+
+  /// The one run that waits for loading to settle before starting.
+  Future<void> Function()? _waitingRun;
+
+  /// Generation of the shown chat. New chat moves it, and events, restores
+  /// and store writes belonging to an older generation are dropped.
+  var _chatGeneration = 0;
+
+  /// While non-null, a New chat is waiting for its cancelled run to end so
+  /// the model history can be cleared. Runs requested meanwhile wait.
+  Future<void>? _newChatDrain;
+
+  /// Ids of the entries restored from a stored record.
+  final Set<String> _restoredIds = {};
+
+  /// Stored labels of restored action entries, by entry id.
+  final Map<String, String> _restoredLabels = {};
+
+  /// Encoded results of restored action entries, by entry id.
+  final Map<String, Object?> _restoredResults = {};
+
+  /// Results of this visit's finished actions, encoded once through a
+  /// registered codec, by entry id. A present key with a null value marks
+  /// an encoding that was attempted and left out, so it is never retried
+  /// or reported twice.
+  final Map<String, Object?> _encodedResults = {};
+
+  /// Restored entries whose stored result a codec already tried to decode,
+  /// whether it succeeded or failed, so a failure is reported once.
+  final Set<String> _restoredDecoded = {};
+
+  /// Counter behind `restored-<n>` tool-call ids, so a new run never
+  /// updates an old row.
+  var _restoredActionCount = 0;
+
+  /// Presentations registered by showing views, merged and kept.
+  final Map<String, ActionPresentation> _presentations = {};
+
+  /// Resolved display labels registered by showing views, by action name.
+  final Map<String, String> _presentationLabels = {};
 
   /// Host refresh hook.
   ///
@@ -52,6 +135,11 @@ class AgentChatController extends ChangeNotifier {
   ChatPhase _phase = ChatPhase.idle;
   ChatStopDetails? _lastStop;
   TurnCancellation? _token;
+
+  /// Completes when the run [_consume] currently drains has fully unwound,
+  /// including the window after [send] where the stream has not begun yet.
+  /// New chat waits for it before clearing the model history.
+  Completer<void>? _runSettled;
   var _viewCount = 0;
   var _attachedOnce = false;
   var _retryable = false;
@@ -95,10 +183,12 @@ class AgentChatController extends ChangeNotifier {
   /// A send is also allowed in the error phase, so a failure never leaves the
   /// user unable to keep chatting; the new turn ends the offer to retry.
   /// Still false while a tapped quick reply's availability condition is being
-  /// checked, so a slow condition cannot open a second run.
+  /// checked, so a slow condition cannot open a second run, and while a run
+  /// waits for a restore to settle: at most one run ever waits.
   bool get canSend =>
       (_phase == ChatPhase.idle || _phase == ChatPhase.error) &&
-      !_pendingTapCheck;
+      !_pendingTapCheck &&
+      _waitingRun == null;
 
   /// True when a model call can be cancelled.
   bool get canStop =>
@@ -189,6 +279,18 @@ class AgentChatController extends ChangeNotifier {
     _lastDoneAction = null;
     _add(UserMessageEntry(id: _nextId(), text: text));
     _setPhase(ChatPhase.thinking);
+    if (_restoreLoading || _newChatDrain != null) {
+      // The message is already on screen; its run starts when loading or a
+      // new chat's history clear settles, after the restored rows are
+      // inserted before it.
+      final generation = _chatGeneration;
+      final token = _beginTurn();
+      _waitingRun = () async {
+        if (_disposed || _chatGeneration != generation) return;
+        await _consume(_conversation.sendStream(text, cancellation: token));
+      };
+      return;
+    }
     await _consume(_conversation.sendStream(text, cancellation: _beginTurn()));
   }
 
@@ -259,16 +361,17 @@ class AgentChatController extends ChangeNotifier {
   /// Ignored while a turn or action is already in progress, and while a
   /// tapped reply's availability condition is still being checked. Still runs
   /// when the phase is [ChatPhase.budgetExceeded]. A confirmation-required
-  /// action waits on the same gate as a chat-initiated call.
+  /// action waits on the same gate as a chat-initiated call. A tap made
+  /// while a restore is loading waits for it to settle, like a send.
   Future<void> runQuickReply(QuickReply reply) async {
-    if (_disposed || _busy || _pendingTapCheck) return;
+    if (_disposed || _busy || _pendingTapCheck || _waitingRun != null) return;
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
     if (_phase == ChatPhase.idle || _phase == ChatPhase.signedOut) {
       _lastStop = null;
     }
     final signedIn = await _conversation.isSignedIn();
-    if (_disposed || _busy || _pendingTapCheck) {
+    if (_disposed || _busy || _pendingTapCheck || _waitingRun != null) {
       _notifyLastStopChange(
         stopBefore: stopBefore,
         notificationsBefore: notificationsBefore,
@@ -289,7 +392,34 @@ class AgentChatController extends ChangeNotifier {
       return;
     }
 
-    final token = _beginTurn();
+    if (_restoreLoading || _newChatDrain != null) {
+      final generation = _chatGeneration;
+      final token = _beginTurn();
+      _waitingRun = () async {
+        if (_disposed || _chatGeneration != generation) return;
+        await _runQuickReplyStream(
+          reply,
+          token,
+          stopBefore,
+          notificationsBefore,
+        );
+      };
+      return;
+    }
+    await _runQuickReplyStream(
+      reply,
+      _beginTurn(),
+      stopBefore,
+      notificationsBefore,
+    );
+  }
+
+  Future<void> _runQuickReplyStream(
+    QuickReply reply,
+    TurnCancellation token,
+    ChatStopDetails? stopBefore,
+    int notificationsBefore,
+  ) async {
     final Stream<AgentEvent> events;
     try {
       events = _conversation.runActionStream(
@@ -380,19 +510,546 @@ class AgentChatController extends ChangeNotifier {
   ///
   /// The outcome subscription stays until an in-flight handler has delivered
   /// its outcome when a run is still active. Otherwise it is cancelled here.
+  /// A controller that stored its chat keeps draining an active run only to
+  /// record finished actions, then saves.
   @override
   void dispose() {
-    final runActive = _token != null;
+    // A run still waiting for a restore never starts after this, so it holds
+    // nothing open.
+    final runActive =
+        _runSettled != null || (_token != null && _waitingRun == null);
     _rejectPendingConfirmations();
     _disposed = true;
     _markStopped(notice: false);
     _token?.cancel();
     if (runActive) {
       _releaseOutcomesAfterRun = true;
+      if (_storing && !_restoreLoading) {
+        unawaited(_drainAndSave());
+      }
     } else {
       unawaited(_cancelOutcomes());
     }
     super.dispose();
+  }
+
+  /// Clears the shown chat and starts a new one.
+  ///
+  /// The transcript is cleared at once; a running turn is cancelled and its
+  /// later events ignored, and the model history is cleared once that turn
+  /// has ended. When a record is stored it is cleared too and an empty one
+  /// saved, so nothing of the old chat comes back even if the clear fails.
+  /// Sends made while the history clear waits are queued behind it, one
+  /// waiting run at most. The offer to retry is dropped and the `error`
+  /// phase becomes [ChatPhase.idle], while [ChatPhase.signedOut] and
+  /// [ChatPhase.budgetExceeded] stay: usage totals and the budget guard are
+  /// never reset by a new chat. Without persistence, or at
+  /// [ConversationRestore.off], the store sees no call at all.
+  Future<void> startNewChat() async {
+    if (_disposed) return;
+    _chatGeneration++;
+    final generation = _chatGeneration;
+    _rejectPendingConfirmations();
+    _token?.cancel();
+    _entries.clear();
+    _restoredIds.clear();
+    _restoredLabels.clear();
+    _restoredResults.clear();
+    _restoredDecoded.clear();
+    _encodedResults.clear();
+    _waitingRun = null;
+    _historyClaims[_conversation] = _identity;
+    _retryable = false;
+    _lastDoneAction = null;
+    switch (_phase) {
+      case ChatPhase.signedOut:
+      case ChatPhase.budgetExceeded:
+        break;
+      case ChatPhase.error:
+        _lastStop = null;
+        _setPhase(ChatPhase.idle);
+      default:
+        _setPhase(ChatPhase.idle);
+    }
+    _notify();
+
+    if (_storing) {
+      // Clear the stored record, then save an empty one, at once: the old
+      // text is overwritten even when the clear fails, and the epoch advance
+      // is immediate, so a save queued or made later by this or an older
+      // chat of the pair — including the drain-save of a controller that
+      // was disposed mid-run — is skipped. This controller's own saves
+      // continue from the empty record.
+      final persistence = _persistence!;
+      final before = chatRestoreEpoch(persistence);
+      final cleared = chatClearStoredConversation(persistence);
+      _restoreEpoch = before + 1;
+      unawaited(
+        cleared.then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stackTrace) {
+            _reportDiagnostic(error, stackTrace);
+          },
+        ),
+      );
+      final now = chatRestoreClock();
+      unawaited(
+        chatSaveStoredConversation(
+          persistence,
+          StoredConversation(savedAt: now, lastActivityAt: now),
+          notedEpoch: _restoreEpoch,
+        ).then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stackTrace) {
+            _reportDiagnostic(error, stackTrace);
+          },
+        ),
+      );
+    }
+
+    await _drainCancelledRun();
+    if (_disposed || _chatGeneration != generation) {
+      // A newer New chat owns the store now.
+      return;
+    }
+    _fireWaitingRun();
+  }
+
+  /// Clears the model history once this controller's cancelled run has
+  /// fully unwound, then releases the waiting run.
+  ///
+  /// The cancelled run may still be starting — New chat can cancel it before
+  /// its stream has begun, so the conversation shows nothing active yet.
+  /// Waiting for this controller's own run keeps the clear behind it and
+  /// stops a waiting run from racing the cancelled one for the model.
+  Future<void> _drainCancelledRun() {
+    final runSettled = _runSettled;
+    final Future<void> drained = () async {
+      if (runSettled != null) await runSettled.future;
+      await _replaceConversationHistory(null);
+    }();
+    _newChatDrain = drained;
+    return drained.whenComplete(() {
+      if (identical(_newChatDrain, drained)) _newChatDrain = null;
+    });
+  }
+
+  /// Removes this chat's stored record from its store.
+  ///
+  /// The shown rows, the model history and a running turn are left exactly
+  /// as they are, and the call works after [dispose]. Until
+  /// [startNewChat] establishes a new chat, turns of this controller are no
+  /// longer saved, so what was removed cannot come back through a later
+  /// save. At [ConversationRestore.off] the store is still cleared:
+  /// nothing was being written, but what an earlier visit left is removed.
+  /// Without persistence there is nothing to remove.
+  Future<void> forgetConversation() {
+    final persistence = _persistence;
+    if (persistence == null) return Future<void>.value();
+    return chatClearStoredConversation(persistence).then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        _reportDiagnostic(error, stackTrace);
+      },
+    );
+  }
+
+  /// Starts the one waiting run once loading and any history clear have
+  /// settled, and tells listeners the wait may have ended.
+  void _fireWaitingRun() {
+    if (_restoreLoading || _newChatDrain != null) return;
+    final run = _waitingRun;
+    _waitingRun = null;
+    _notify();
+    if (run != null) unawaited(run());
+  }
+
+  /// Reads the stored record and applies the D6 load-outcome table.
+  ///
+  /// Whatever the load answers, the conversation's history is replaced with
+  /// an empty list after any earlier run on it has ended, so a host may
+  /// reuse one [AgentConversation] across controllers or users. Rows are
+  /// restored only for a record that survives validation and retention; a
+  /// damaged or expired record is cleared, an unreachable store is only
+  /// reported. A run that arrived while loading starts once loading settles,
+  /// with the restored rows before it.
+  Future<void> _restoreSavedConversation() async {
+    final persistence = _persistence!;
+    final generation = _chatGeneration;
+    _restoreLoading = true;
+    StoredConversation? record;
+    Object? error;
+    StackTrace? errorStack;
+    try {
+      record = await chatLoadStoredConversation(persistence);
+    } on Object catch (caught, caughtStack) {
+      error = caught;
+      errorStack = caughtStack;
+    }
+
+    var valid = record;
+    if (error != null) {
+      _reportDiagnostic(error, errorStack ?? StackTrace.current);
+      if (error is FormatException) {
+        // Damaged data: clear it so the next save replaces it.
+        _clearStoredRecord();
+      }
+      // Any other failure, including the queue's timeout: the store may
+      // only be unreachable, so the record is left alone.
+      valid = null;
+    } else if (record != null) {
+      if (record.schemaVersion != 1 ||
+          chatRestoreClock().difference(record.lastActivityAt) >
+              persistence.retention) {
+        // A future format, or a record past retention: quietly cleared.
+        _clearStoredRecord();
+        valid = null;
+      } else {
+        try {
+          // A custom store can build records without validating them, so
+          // every loaded record is round-tripped before any row or history
+          // is trusted.
+          valid = StoredConversation.fromJson(record.toJson());
+        } on Object catch (caught, caughtStack) {
+          _reportDiagnostic(caught, caughtStack);
+          _clearStoredRecord();
+          valid = null;
+        }
+      }
+    }
+
+    if (_chatGeneration != generation ||
+        !chatRestoreEpochCurrent(persistence, _restoreEpoch)) {
+      // A new chat or a forget happened while loading, here or on another
+      // controller of the same pair: nothing of the old chat comes back.
+      valid = null;
+    }
+    valid = await _replaceConversationHistory(valid, restoring: generation);
+    _restoreLoading = false;
+    if (_disposed) return;
+    // A new chat may also have happened while an earlier run was ending.
+    if (valid != null && _chatGeneration == generation) {
+      _insertRestoredRows(valid);
+    }
+    _notify();
+    if (_newChatDrain == null) {
+      final run = _waitingRun;
+      _waitingRun = null;
+      if (run != null) unawaited(run());
+    }
+  }
+
+  /// Replaces the conversation's history, after its active run has ended.
+  ///
+  /// At `resume` a valid record's history is imported and the assistant
+  /// continues from it; every other outcome empties the history, so a host
+  /// may reuse one [AgentConversation] across controllers or users. A
+  /// record the importer rejects is cleared and reported as a null return:
+  /// the chat starts fresh.
+  ///
+  /// Nothing is touched when a newer controller has claimed the
+  /// conversation, or when this is a load ([restoring] is its generation) and
+  /// this controller was disposed. A record that a new chat or a forget
+  /// overtook while waiting is dropped.
+  Future<StoredConversation?> _replaceConversationHistory(
+    StoredConversation? record, {
+    int? restoring,
+  }) async {
+    while (true) {
+      // A host may reuse one conversation: wait for the run an earlier
+      // controller left behind, then replace what it holds.
+      // ignore: invalid_use_of_internal_member
+      await whenConversationRunSettled(_conversation);
+      final claim = _historyClaims[_conversation];
+      if (claim != null && !identical(claim, _identity)) return null;
+      if (restoring != null) {
+        if (_disposed) return null;
+        if (_chatGeneration != restoring ||
+            !chatRestoreEpochCurrent(_persistence!, _restoreEpoch)) {
+          record = null;
+        }
+      }
+      try {
+        final history =
+            _persistence?.mode == ConversationRestore.resume && record != null
+            ? record.history
+            : const <Message>[];
+        // ignore: invalid_use_of_internal_member
+        _conversation.importHistory(
+          history,
+          from: record?.lastActivityAt ?? chatRestoreClock(),
+        );
+        _historyHolders[_conversation] = _identity;
+        return record;
+      } on StateError {
+        // Another run began in the settling window; wait for that one.
+      } on FormatException {
+        // Stored data the importer refuses is cleared so the next save
+        // replaces it, and the chat starts fresh.
+        _clearStoredRecord();
+        record = null;
+      }
+    }
+  }
+
+  /// Puts the record's rows at the front of the transcript, as ordinary
+  /// entries whose restored identity, stored label and encoded result stay
+  /// private to this controller.
+  void _insertRestoredRows(StoredConversation record) {
+    final restored = <ChatEntry>[];
+    for (final row in record.rows) {
+      final at = DateTime.parse(row['at']! as String);
+      switch (row['kind']! as String) {
+        case 'user':
+          restored.add(
+            UserMessageEntry(
+              id: _nextId(),
+              createdAt: at,
+              text: row['text']! as String,
+            ),
+          );
+        case 'assistant':
+          restored.add(
+            AssistantMessageEntry(
+              id: _nextId(),
+              createdAt: at,
+              text: row['text']! as String,
+              status: AssistantMessageStatus.complete,
+              truncated: (row['truncated'] as bool?) ?? false,
+            ),
+          );
+        case 'action':
+          _restoredActionCount++;
+          final entry = ActionEntry(
+            id: _nextId(),
+            createdAt: at,
+            toolCallId: 'restored-$_restoredActionCount',
+            actionName: row['name']! as String,
+            arguments: (row['arguments']! as Map).cast<String, Object?>(),
+            status: switch (row['status']! as String) {
+              'succeeded' => ActionEntryStatus.succeeded,
+              'failed' => ActionEntryStatus.failed,
+              _ => ActionEntryStatus.declined,
+            },
+          );
+          _restoredLabels[entry.id] = row['label']! as String;
+          final result = row['result'];
+          if (result != null) {
+            _restoredResults[entry.id] = result;
+          }
+          restored.add(entry);
+      }
+    }
+    for (final entry in restored) {
+      _restoredIds.add(entry.id);
+    }
+    _entries.insertAll(0, restored);
+    _decodeRestoredResults();
+  }
+
+  /// Decodes the stored results of restored actions through registered
+  /// codecs, at most once per entry.
+  ///
+  /// A codec may register after loading (views attach late, or bring one
+  /// the first registration lacked), so this also runs from presentation
+  /// registration. It never notifies listeners: the view that registered
+  /// builds right after, and any other view rebuilds on the next
+  /// notification. A decode that throws or answers null is reported and
+  /// leaves the past row in place.
+  void _decodeRestoredResults() {
+    for (final entry in _entries) {
+      if (entry is! ActionEntry) continue;
+      if (!_restoredResults.containsKey(entry.id)) continue;
+      if (_restoredDecoded.contains(entry.id)) continue;
+      final codec = _presentations[entry.actionName]?.resultCodec;
+      if (codec == null) continue;
+      _restoredDecoded.add(entry.id);
+      try {
+        final decoded = codec.fromJson(_restoredResults[entry.id]);
+        // Only a decoded non-null result can carry the full card.
+        if (decoded != null) entry.result = decoded;
+      } catch (error, stackTrace) {
+        _reportDiagnostic(error, stackTrace);
+      }
+    }
+  }
+
+  /// This visit's encoded result of a finished action, or null for none.
+  ///
+  /// Encoded once per entry through the registered codec and cached: the
+  /// codec's answer, or its failure, is never asked for twice. A restored
+  /// entry never re-encodes — its stored value is written back unchanged.
+  Object? _encodedResultFor(ActionEntry entry) {
+    if (entry.result == null) return null;
+    if (_encodedResults.containsKey(entry.id)) {
+      return _encodedResults[entry.id];
+    }
+    if (_restoredIds.contains(entry.id)) return null;
+    final codec = _presentations[entry.actionName]?.resultCodec;
+    if (codec == null) return null;
+    Object? encoded;
+    try {
+      encoded = codec.toJson(entry.result);
+      // Stored rows must survive the record round trip, so the value has
+      // to be a JSON value.
+      jsonEncode(encoded);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      _encodedResults[entry.id] = null;
+      return null;
+    }
+    _encodedResults[entry.id] = encoded;
+    return encoded;
+  }
+
+  /// Clears the stored record, re-noting the pair's epoch so this
+  /// controller's own saves are not skipped by the clear it triggered.
+  void _clearStoredRecord() {
+    final persistence = _persistence!;
+    final before = chatRestoreEpoch(persistence);
+    final cleared = chatClearStoredConversation(persistence);
+    // A forget that already stopped this controller saving stays in force.
+    if (_restoreEpoch == before) _restoreEpoch = before + 1;
+    unawaited(
+      cleared.then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stackTrace) {
+          _reportDiagnostic(error, stackTrace);
+        },
+      ),
+    );
+  }
+
+  /// Queues a save of the current transcript and history without delaying
+  /// the chat. A save is skipped when another controller cleared the pair.
+  void _scheduleSave() {
+    final persistence = _persistence;
+    if (!_storing) return;
+    // Another controller has since put its own history in this conversation.
+    final holder = _historyHolders[_conversation];
+    if (holder != null && !identical(holder, _identity)) return;
+    final record = _buildRecord();
+    unawaited(
+      chatSaveStoredConversation(
+        persistence!,
+        record,
+        notedEpoch: _restoreEpoch,
+      ).then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stackTrace) {
+          _reportDiagnostic(error, stackTrace);
+        },
+      ),
+    );
+  }
+
+  /// Builds the record to save from the finished rows and the exported
+  /// history. Kinds outside the record format — pending confirmations,
+  /// notices, streaming, stopped and incomplete replies, running actions —
+  /// are never written, and no raw result is stored without a codec.
+  StoredConversation _buildRecord() {
+    final rows = <Map<String, Object?>>[];
+    DateTime? lastActivity;
+    for (final entry in _entries) {
+      DateTime at;
+      switch (entry) {
+        case UserMessageEntry(:final text):
+          at = entry.createdAt.toUtc();
+          rows.add({'kind': 'user', 'text': text, 'at': at.toIso8601String()});
+        case AssistantMessageEntry(
+          :final text,
+          :final truncated,
+          :final status,
+        ):
+          if (status != AssistantMessageStatus.complete) continue;
+          at = entry.createdAt.toUtc();
+          rows.add({
+            'kind': 'assistant',
+            'text': text,
+            'at': at.toIso8601String(),
+            if (truncated) 'truncated': true,
+          });
+        case ActionEntry(:final actionName, :final arguments, :final status):
+          if (status == ActionEntryStatus.running) continue;
+          at = entry.createdAt.toUtc();
+          final row = <String, Object?>{
+            'kind': 'action',
+            'name': actionName,
+            'label':
+                _restoredLabels[entry.id] ??
+                _presentationLabels[actionName] ??
+                actionName,
+            'arguments': arguments,
+            'status': switch (status) {
+              ActionEntryStatus.succeeded => 'succeeded',
+              ActionEntryStatus.failed => 'failed',
+              ActionEntryStatus.declined => 'declined',
+              ActionEntryStatus.running => 'running',
+            },
+            'at': at.toIso8601String(),
+          };
+          final encoded = _restoredIds.contains(entry.id)
+              ? _restoredResults[entry.id]
+              : _encodedResultFor(entry);
+          if (encoded != null) {
+            row['result'] = encoded;
+          }
+          rows.add(row);
+        default:
+          // Confirmations and notices are never stored.
+          continue;
+      }
+      if (lastActivity == null || at.isAfter(lastActivity)) {
+        lastActivity = at;
+      }
+    }
+    return StoredConversation(
+      savedAt: chatRestoreClock(),
+      lastActivityAt: lastActivity ?? chatRestoreClock(),
+      rows: rows,
+      history: _conversation.exportHistory(),
+    );
+  }
+
+  /// Keeps recording the finished actions of a run this controller leaves
+  /// behind, then saves them.
+  Future<void> _drainAndSave() async {
+    final drain = _conversation.observedEvents.listen((event) {
+      if (event is ActionFinished) _recordFinishedAction(event.outcome);
+    });
+    try {
+      // A new chat still waiting to clear the history must finish first, or
+      // the old history would be saved with it.
+      final newChat = _newChatDrain;
+      if (newChat != null) {
+        await newChat;
+      } else {
+        // ignore: invalid_use_of_internal_member
+        await whenConversationRunSettled(_conversation);
+      }
+    } finally {
+      unawaited(drain.cancel());
+    }
+    _scheduleSave();
+  }
+
+  /// Records a finished action onto its entry, used only while draining a
+  /// run after dispose.
+  void _recordFinishedAction(ActionOutcome outcome) {
+    ActionEntry? match;
+    for (final entry in _entries) {
+      if (entry is ActionEntry && entry.toolCallId == outcome.toolCallId) {
+        match = entry;
+      }
+    }
+    if (match == null) return;
+    match.result = outcome.result;
+    match.status = switch (outcome.status) {
+      ActionStatus.succeeded => ActionEntryStatus.succeeded,
+      ActionStatus.failed ||
+      ActionStatus.invalidArguments => ActionEntryStatus.failed,
+      ActionStatus.declined => ActionEntryStatus.declined,
+    };
   }
 
   TurnCancellation _beginTurn() {
@@ -403,22 +1060,35 @@ class AgentChatController extends ChangeNotifier {
 
   Future<void> _consume(Stream<AgentEvent> events) async {
     final token = _token;
+    final generation = _chatGeneration;
+    final settled = _runSettled = Completer<void>();
     try {
       await for (final event in events) {
-        if (_disposed) break;
+        if (_disposed || _chatGeneration != generation) break;
         _onEvent(event);
       }
     } catch (error) {
-      if (_disposed) return;
+      if (_disposed || _chatGeneration != generation) return;
       _lastStop = ChatStopDetails(
         reason: TurnStopReason.providerError,
         failure: error is ProviderException ? error.failure : null,
       );
       _failProvider();
     } finally {
+      final stale = _disposed || _chatGeneration != generation;
       if (identical(_token, token)) _token = null;
+      if (identical(_runSettled, settled)) _runSettled = null;
+      settled.complete();
       _releaseHeldOutcomes();
-      if (!_disposed) _rereadBarActions();
+      if (!_disposed) {
+        _rereadBarActions();
+        if (!stale) {
+          // The turn ended: store the finished transcript without delaying
+          // the chat on the save. A run a newer chat cancelled saves
+          // nothing; that chat owns the record now.
+          _scheduleSave();
+        }
+      }
     }
   }
 
@@ -901,4 +1571,74 @@ bool chatBarActionAvailable(AgentChatController controller, String actionName) {
 /// [AgentChatController.lastStop] instead.
 String? chatLastDoneAction(AgentChatController controller) {
   return controller._lastDoneAction;
+}
+
+/// Clock the restore path reads: record expiry and save stamps.
+///
+/// A test seam, hidden from the package export like the functions around
+/// it. Entry creation times stay on the wall clock.
+@visibleForTesting
+DateTime Function() chatRestoreClock = DateTime.now;
+
+/// Current reading of [chatRestoreClock], for the view layer.
+///
+/// Hidden from the package export. The view reads the same clock the
+/// controller does, so a past row's day boundary matches record expiry.
+DateTime chatRestoreNow() => chatRestoreClock();
+
+/// Ids of the entries restored from a stored record, live.
+///
+/// The transcript renders its "Earlier conversation" divider above the
+/// oldest of these and breaks grouping and action chains at the boundary.
+/// Hidden from the package export.
+Set<String> chatRestoredEntryIds(AgentChatController controller) {
+  return controller._restoredIds;
+}
+
+/// Hands a view's [actions] map and resolved [labels] to [controller].
+///
+/// Registrations are merged across views and kept after the views leave, so
+/// saves keep storing presentation labels while the chat is open. A
+/// registration may bring the first codec for a restored action, so stored
+/// results are decoded here too — without notifying listeners, exactly like
+/// [registerChatBarActions]. Hidden from the package export.
+void registerChatPresentations(
+  AgentChatController controller,
+  Map<String, ActionPresentation> actions,
+  Map<String, String> labels,
+) {
+  controller._presentations.addAll(actions);
+  controller._presentationLabels.addAll(labels);
+  controller._decodeRestoredResults();
+}
+
+/// Runs the action of one restored [entry] again through the quick-reply
+/// path.
+///
+/// The past row's Refresh control calls this. Nothing runs while a turn is
+/// in progress or while a run waits for a restore to settle; an
+/// unavailable or unregistered action is refused by that same path, which
+/// asks for confirmation again where the action requires it. Hidden from
+/// the package export.
+void chatRefreshPastAction(AgentChatController controller, ActionEntry entry) {
+  if (controller._disposed || controller._busy) return;
+  unawaited(
+    controller.runQuickReply(
+      QuickReply(
+        id: 'refresh-${entry.id}',
+        label: entry.actionName,
+        actionName: entry.actionName,
+        arguments: entry.arguments,
+      ),
+    ),
+  );
+}
+
+/// The restore mode [controller] was built with, or null without
+/// persistence.
+///
+/// Hidden from the package export: the screen reads it to decide whether
+/// New chat applies.
+ConversationRestore? chatRestoreMode(AgentChatController controller) {
+  return controller._persistence?.mode;
 }

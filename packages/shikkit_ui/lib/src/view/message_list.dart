@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../controller/agent_chat_controller.dart';
 import '../controller/chat_entry.dart';
+import '../controller/chat_phase.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../presentation/action_presentation.dart';
 import '../presentation/result_card_registry.dart';
 import '../theme/agent_chat_theme.dart';
 import 'confirmation_card.dart';
 import 'message_bubble.dart';
+import 'status_banner.dart' show formatChatTimestamp;
 
 /// Consecutive same-sender messages within this window form one time group.
 ///
@@ -15,14 +17,26 @@ import 'message_bubble.dart';
 /// and `ChatEntry` data are untouched.
 const Duration messageGroupWindow = Duration(seconds: 60);
 
+/// Whether [a] and [b] sit on the same side of the earlier-conversation
+/// boundary: both restored, or both of this visit.
+bool _sameRestoreSide(Set<String> restoredIds, ChatEntry a, ChatEntry b) {
+  return restoredIds.contains(a.id) == restoredIds.contains(b.id);
+}
+
 /// Whether the message entry at [index] continues its sender's time group.
 ///
 /// The previous message entry — skipping interstitial action, confirmation,
 /// and notice rows, which do not break a same-sender burst — must be from the
 /// same sender and within [messageGroupWindow]. A message from the other
-/// party always breaks the group.
+/// party always breaks the group, and so does the earlier-conversation
+/// boundary: with [restoredIds], a restored message never groups with one of
+/// the current visit, in either direction.
 @visibleForTesting
-bool continuesMessageGroup(List<ChatEntry> entries, int index) {
+bool continuesMessageGroup(
+  List<ChatEntry> entries,
+  int index, {
+  Set<String> restoredIds = const {},
+}) {
   final entry = entries[index];
   if (entry is! UserMessageEntry && entry is! AssistantMessageEntry) {
     return false;
@@ -30,6 +44,7 @@ bool continuesMessageGroup(List<ChatEntry> entries, int index) {
   for (var i = index - 1; i >= 0; i--) {
     final previous = entries[i];
     if (previous is UserMessageEntry || previous is AssistantMessageEntry) {
+      if (!_sameRestoreSide(restoredIds, previous, entry)) return false;
       return previous.runtimeType == entry.runtimeType &&
           entry.createdAt.difference(previous.createdAt) <= messageGroupWindow;
     }
@@ -38,21 +53,36 @@ bool continuesMessageGroup(List<ChatEntry> entries, int index) {
 }
 
 /// Space below the message entry at [index]: the tight gap when the next row
-/// is the same group's next bubble, the between-group gap otherwise.
+/// is the same group's next bubble, the between-group gap otherwise. A
+/// step across the earlier-conversation boundary is always a between-group
+/// gap.
 @visibleForTesting
 double gapBelowMessage(
   AgentChatTheme theme,
   List<ChatEntry> entries,
-  int index,
-) {
+  int index, {
+  Set<String> restoredIds = const {},
+}) {
   final entry = entries[index];
   if (index + 1 >= entries.length) return theme.gap!;
   final next = entries[index + 1];
+  if (!_sameRestoreSide(restoredIds, next, entry)) return theme.gap!;
   if (next.runtimeType != entry.runtimeType) return theme.gap!;
   if (next.createdAt.difference(entry.createdAt) > messageGroupWindow) {
     return theme.gap!;
   }
   return theme.tightGap!;
+}
+
+/// Whether a model call, action, or confirmation is in progress.
+///
+/// The same phases the quick-reply bar and the embedded view treat as a
+/// run; a past row's Refresh control is disabled while one runs.
+bool _runInProgress(ChatPhase phase) {
+  return phase == ChatPhase.thinking ||
+      phase == ChatPhase.responding ||
+      phase == ChatPhase.runningAction ||
+      phase == ChatPhase.awaitingConfirmation;
 }
 
 /// Reverse transcript that follows the newest row until the user scrolls away.
@@ -121,6 +151,7 @@ class _MessageListState extends State<MessageList> {
     final theme = AgentChatTheme.of(context);
     final strings = ShikKitLocalizations.of(context);
     final entries = widget.controller.entries;
+    final restoredIds = chatRestoredEntryIds(widget.controller);
     // Wide viewports breathe more: the transcript's horizontal inset grows
     // from 16 to 24 once the window reaches 600 dp.
     final horizontal = MediaQuery.sizeOf(context).width >= 600 ? 24.0 : 16.0;
@@ -136,19 +167,42 @@ class _MessageListState extends State<MessageList> {
             itemBuilder: (context, index) {
               final listIndex = entries.length - 1 - index;
               final entry = entries[listIndex];
+              final restored = restoredIds.contains(entry.id);
               // A run of consecutive action entries renders as one chain
               // item, anchored at the run's oldest member; the skipped
               // members would only duplicate it below. The chain keeps the
               // anchor entry's key so per-entry lookups still find it.
+              // Restored actions never chain, and the earlier-conversation
+              // boundary breaks any chain.
               if (entry is ActionEntry &&
+                  !restored &&
                   listIndex > 0 &&
-                  entries[listIndex - 1] is ActionEntry) {
+                  entries[listIndex - 1] is ActionEntry &&
+                  _sameRestoreSide(
+                    restoredIds,
+                    entries[listIndex - 1],
+                    entry,
+                  )) {
                 return const SizedBox.shrink();
               }
-              return KeyedSubtree(
-                key: ValueKey(entry.id),
-                child: _tile(context, entries, listIndex, entry),
-              );
+              // The divider sits above the oldest restored row, heading the
+              // earlier conversation.
+              final startsRestoredBlock =
+                  restored &&
+                  (listIndex == 0 ||
+                      !_sameRestoreSide(
+                        restoredIds,
+                        entries[listIndex - 1],
+                        entry,
+                      ));
+              Widget tile = _tile(context, entries, listIndex, entry);
+              if (startsRestoredBlock) {
+                tile = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [_earlierDivider(context), tile],
+                );
+              }
+              return KeyedSubtree(key: ValueKey(entry.id), child: tile);
             },
           ),
         ),
@@ -198,6 +252,7 @@ class _MessageListState extends State<MessageList> {
     ChatEntry entry,
   ) {
     final strings = ShikKitLocalizations.of(context);
+    final restoredIds = chatRestoredEntryIds(widget.controller);
     return switch (entry) {
       UserMessageEntry() || AssistantMessageEntry() => EnterMotion(
         // A new row fades in only when the list was following the newest
@@ -207,15 +262,23 @@ class _MessageListState extends State<MessageList> {
         enabled: _following,
         child: MessageBubble(
           entry: entry,
-          continuesGroup: continuesMessageGroup(entries, listIndex),
+          continuesGroup: continuesMessageGroup(
+            entries,
+            listIndex,
+            restoredIds: restoredIds,
+          ),
           bottomGap: gapBelowMessage(
             AgentChatTheme.of(context),
             entries,
             listIndex,
+            restoredIds: restoredIds,
           ),
         ),
       ),
-      ActionEntry() => _actionChain(context, entries, listIndex),
+      ActionEntry() =>
+        restoredIds.contains(entry.id)
+            ? _pastRow(context, entries, listIndex, entry, restoredIds)
+            : _actionChain(context, entries, listIndex),
       ConfirmationEntry() => ConfirmationCard(
         entry: entry,
         actions: widget.actions,
@@ -240,6 +303,87 @@ class _MessageListState extends State<MessageList> {
     };
   }
 
+  /// One restored action: a past row with its Refresh control, or the full
+  /// result card when a codec decoded its stored result. Always a
+  /// self-contained card, never part of a live chain.
+  Widget _pastRow(
+    BuildContext context,
+    List<ChatEntry> entries,
+    int listIndex,
+    ActionEntry entry,
+    Set<String> restoredIds,
+  ) {
+    final theme = AgentChatTheme.of(context);
+    var ordinal = 0;
+    for (var i = 0; i <= listIndex && i < entries.length; i++) {
+      final candidate = entries[i];
+      if (candidate is ActionEntry && restoredIds.contains(candidate.id)) {
+        ordinal++;
+      }
+    }
+    return Padding(
+      padding: EdgeInsetsDirectional.only(bottom: theme.gap ?? 0),
+      child: resolveRestoredAction(
+        context,
+        entry: entry,
+        actions: widget.actions,
+        label: actionDisplayLabel(context, entry.actionName, widget.actions),
+        time: formatChatTimestamp(
+          context,
+          entry.createdAt,
+          now: chatRestoreNow(),
+        ),
+        onRefresh: () => chatRefreshPastAction(widget.controller, entry),
+        refreshEnabled: !_runInProgress(widget.controller.phase),
+        toneIndex: ordinal - 1,
+      ),
+    );
+  }
+
+  /// The "Earlier conversation" heading: the transcript meta-row shape —
+  /// hairline rules around a quiet caption — with header semantics.
+  Widget _earlierDivider(BuildContext context) {
+    final theme = AgentChatTheme.of(context);
+    final strings = ShikKitLocalizations.of(context);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    Widget rule() {
+      return Expanded(
+        child: ColoredBox(
+          color: theme.hairlineColor!,
+          child: const SizedBox(height: 1),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        top: theme.tightGap ?? 0,
+        bottom: theme.gap ?? 0,
+      ),
+      child: Semantics(
+        header: true,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 28),
+          child: Row(
+            children: [
+              rule(),
+              Padding(
+                padding: const EdgeInsetsDirectional.symmetric(horizontal: 8),
+                child: Text(
+                  strings.earlierConversation,
+                  style: theme.captionStyle!.copyWith(color: muted),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(width: 8),
+              rule(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// The run of consecutive action entries starting at [listIndex], rendered
   /// as one visually grouped chain container. Presentation only: entry order
   /// and data are untouched, and each row still resolves through the registry,
@@ -250,10 +394,14 @@ class _MessageListState extends State<MessageList> {
     int listIndex,
   ) {
     final theme = AgentChatTheme.of(context);
+    final restoredIds = chatRestoredEntryIds(widget.controller);
     final run = <ActionEntry>[];
     for (var i = listIndex; i < entries.length; i++) {
       final entry = entries[i];
       if (entry is! ActionEntry) break;
+      // The earlier-conversation boundary ends a chain; restored actions
+      // render as past rows of their own.
+      if (i > listIndex && restoredIds.contains(entry.id)) break;
       run.add(entry);
     }
     return Padding(

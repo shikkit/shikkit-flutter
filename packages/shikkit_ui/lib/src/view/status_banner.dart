@@ -11,6 +11,42 @@ import '../presentation/result_card_registry.dart';
 import '../theme/agent_chat_theme.dart';
 import 'message_bubble.dart';
 
+/// Time of day for [moment], prefixed with the medium date when its local
+/// calendar day differs from [now].
+///
+/// The time comes from [MaterialLocalizations], honoring the ambient 24-hour
+/// setting; without Material localizations it falls back to `HH:mm`, and no
+/// date is ever prefixed. Shared by the usage-limit strip and the past
+/// action rows of a restored transcript.
+String formatChatTimestamp(
+  BuildContext context,
+  DateTime moment, {
+  required DateTime now,
+}) {
+  final local = moment.toLocal();
+  final material = Localizations.of<MaterialLocalizations>(
+    context,
+    MaterialLocalizations,
+  );
+  final String time;
+  if (material != null) {
+    time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
+    );
+  } else {
+    time =
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+  }
+  final sameDay =
+      local.year == now.year &&
+      local.month == now.month &&
+      local.day == now.day;
+  if (material == null || sameDay) return time;
+  return '${material.formatMediumDate(local)} $time';
+}
+
 /// Phase feedback: a slim elevated strip for the exceptional states, and a
 /// quiet inline presence row for the routine ones.
 ///
@@ -204,36 +240,9 @@ class _StatusBannerState extends State<StatusBanner> {
     return (strings.errorGeneric, false);
   }
 
-  /// Local continue time for [resetUtc].
-  ///
-  /// The time of day from [MaterialLocalizations], honoring the ambient
-  /// 24-hour setting, prefixed with the medium date when the local calendar
-  /// day differs from today. A past reset time never reaches here. Without
-  /// Material localizations the time falls back to `HH:mm`.
+  /// Local continue time for [resetUtc], on the shared transcript format.
   String _formatResetTime(BuildContext context, DateTime resetUtc) {
-    final local = resetUtc.toLocal();
-    final material = Localizations.of<MaterialLocalizations>(
-      context,
-      MaterialLocalizations,
-    );
-    final String time;
-    if (material != null) {
-      time = material.formatTimeOfDay(
-        TimeOfDay.fromDateTime(local),
-        alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
-      );
-    } else {
-      time =
-          '${local.hour.toString().padLeft(2, '0')}:'
-          '${local.minute.toString().padLeft(2, '0')}';
-    }
-    final now = DateTime.now();
-    final sameDay =
-        local.year == now.year &&
-        local.month == now.month &&
-        local.day == now.day;
-    if (material == null || sameDay) return time;
-    return '${material.formatMediumDate(local)} $time';
+    return formatChatTimestamp(context, resetUtc, now: DateTime.now());
   }
 
   /// The exceptional-state surface: a slim elevated strip in a tonal

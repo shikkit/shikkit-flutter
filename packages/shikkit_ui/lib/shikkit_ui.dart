@@ -6,7 +6,21 @@ export 'src/controller/agent_chat_controller.dart'
         registerChatBarActions,
         unregisterChatBarActions,
         chatBarActionAvailable,
-        chatLastDoneAction;
+        chatLastDoneAction,
+        chatRefreshPastAction,
+        chatRestoreClock,
+        chatRestoreNow,
+        chatRestoredEntryIds,
+        chatRestoreMode,
+        registerChatPresentations;
+export 'src/controller/chat_persistence.dart'
+    hide
+        chatStoreCallLimit,
+        chatRestoreEpoch,
+        chatRestoreEpochCurrent,
+        chatLoadStoredConversation,
+        chatSaveStoredConversation,
+        chatClearStoredConversation;
 export 'src/controller/chat_entry.dart';
 export 'src/controller/chat_phase.dart';
 export 'src/controller/chat_stop_details.dart';

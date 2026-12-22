@@ -120,6 +120,81 @@ Register a card on `ActionPresentation.resultCard`. It is called only after the 
 
 If `resultCard` throws while it is being built, that entry falls back to the default status card. A running or declined action, and an action with no `resultCard`, also use that default card. A throw from a descendant during a later build stays inside that card and does not replace the rest of the transcript.
 
+## Keep the chat between visits
+
+Pass `persistence` on the controller to store one conversation per signed-in user and restore it on the next visit. The default is off: with no `persistence`, or at `ConversationRestore.off`, the store receives no calls at all and the chat behaves exactly as before.
+
+| Level | Setup | What a returning user sees |
+| --- | --- | --- |
+| `off` | omit `persistence` | nothing stored, nothing restored |
+| `show` | `mode: ConversationRestore.show` | the earlier transcript under an "Earlier conversation" divider; the assistant starts fresh |
+| `resume` | `mode: ConversationRestore.resume` | the earlier transcript, and the assistant continues from it |
+
+The ready-made store writes one plain JSON file per key. On a device, get the folder from `path_provider` (`getApplicationSupportDirectory()`); add that package to the host app, the kit does not depend on it.
+
+```dart
+import 'package:path_provider/path_provider.dart';
+import 'package:shikkit_core/file_conversation_store.dart';
+
+final dir = await getApplicationSupportDirectory();
+final controller = AgentChatController(
+  conversation: conversation,
+  persistence: ChatPersistence(
+    store: FileConversationStore('${dir.path}/conversations'),
+    key: userId,
+    mode: ConversationRestore.show,
+    retention: const Duration(days: 7), // the default
+  ),
+);
+```
+
+`key` is the user this chat belongs to — typically the signed-in user's id. Records for different keys never mix, and a record whose last activity is older than `retention` is discarded on load.
+
+Saving happens after each turn ends, in the background; it never delays the chat. Only the first action of a visit can wait for the stored record to be read, and never more than 10 s.
+
+### Sign out with `forgetConversation()`
+
+Call `controller.forgetConversation()` in your sign-out code. It clears the stored record and stops that controller saving; the chat on screen stays as it is, and later turns on that controller save nothing until `startNewChat()`. It works after `dispose()` and in every mode, including `off` when a store was given.
+
+Do not call `store.clear(key)` directly instead: an open chat saves again after its next turn and the record comes back. `forgetConversation()` is also what stops the saves. With no chat on screen, a controller at `off` can make the call.
+
+### New chat
+
+At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar. `startNewChat()` — the same call the button makes — clears the stored record and then saves an empty one, cancels a running turn, and leaves the usage totals and the budget guard alone, so a new chat cannot reset a spend limit.
+
+### What is and is not saved
+
+Saved: the transcript the user sees — user messages, complete assistant replies, and past action rows (action name, label, arguments, status, time) — plus the model history with the shaped (cost-bounded) tool results, so `resume` continues from what the model last saw.
+
+Never saved: pending confirmations, notices, streaming, stopped or incomplete replies, running actions, and results of actions without a codec.
+
+### Result codecs
+
+Without a codec, a past action is restored as a compact row with a Refresh button. Refresh runs the same action with the same arguments and asks for confirmation again where the action requires it. To restore the full result card instead, give the action a `ResultCodec`:
+
+```dart
+'lookup_status': ActionPresentation(
+  label: (context) => 'Lookup status',
+  resultCodec: ResultCodec(
+    toJson: (result) => (result as Map<String, Object?>?)?['status'],
+    fromJson: (json) => {'status': json},
+  ),
+  resultCard: (context, view) => Text('Status: ${(view.result as Map)['status']}'),
+),
+```
+
+`toJson` reduces the finished result to a JSON value when the chat is saved; `fromJson` rebuilds it on restore, and the host `resultCard` draws it under an "Earlier conversation" caption, without a Refresh button. A throw, or a value `jsonEncode` refuses, leaves the result out and is reported once through `onDiagnostic`; the row is shown instead. Codecs reach the controller only through `AgentChatView`'s `actions`, so a controller used without a view stores no result. A later visit without the codec writes the stored value back unchanged, so nothing is lost.
+
+### Encryption, servers, and the web
+
+The kit stores plain JSON and encrypts nothing. To encrypt, or to keep chats on your own server, implement `ConversationStore` (`load`, `save`, `clear`, each by key) and pass your store to `ChatPersistence`; the record's shape and rules are in the `shikkit_core` README, under **Conversation store**. `FileConversationStore` needs `dart:io`, so the web needs its own store.
+
+Saving a full result through a codec stores user data in plain text. What to store, where, and how it is deleted is the host's duty; `forgetConversation()` is the deletion call.
+
+### Cost
+
+`off` and `show` add no tokens. `resume` sends the restored history — bounded by the conversation's history policy — plus a fixed dated line of about 40 tokens on every request. With `HistoryPolicy.unlimited` there is no bound.
+
 ## Quick replies
 
 A chip is a `QuickReply`: `label` (a `String`, or `String Function(BuildContext)`), `actionName`, `arguments`, and optional `isAvailable`. When `isAvailable` returns false the chip is disabled. `icon` is optional.
