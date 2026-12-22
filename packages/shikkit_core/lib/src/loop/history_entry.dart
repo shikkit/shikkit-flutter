@@ -13,6 +13,7 @@ class HistoryEntry {
     required this.fullChars,
     required this.shapedChars,
     this.cleared = false,
+    this.partial = false,
   });
 
   /// Index of the conversation turn this message belongs to.
@@ -29,4 +30,8 @@ class HistoryEntry {
 
   /// True when a stale-result placeholder has been applied.
   final bool cleared;
+
+  /// True for assistant text kept after a cancelled run. It stays in the
+  /// history the model sees, but an export for saving leaves it out.
+  final bool partial;
 }

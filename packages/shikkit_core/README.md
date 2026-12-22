@@ -396,6 +396,46 @@ Observers cannot change the conversation. The `ConfirmationRequested` an observe
 
 `actionOutcomes` is unchanged: it still reports `succeeded` and `failed` only, at the same moments as before. Declined and invalid actions appear on `observedEvents`.
 
+## Conversation store
+
+A conversation can be kept between visits, one record per key (typically the signed-in user's id). The chat-UI side — restore levels, the New chat button, Refresh on a past action — is in the `shikkit_ui` README. The pieces here are the store, the record, and history export and import.
+
+### ConversationStore
+
+```dart
+abstract interface class ConversationStore {
+  Future<StoredConversation?> load(String key);
+  Future<void> save(String key, StoredConversation record);
+  Future<void> clear(String key);
+}
+```
+
+Implement it to keep chats anywhere — an encrypted file, your own server. One conversation is stored per key; `save` receives the whole record and replaces what was there, and `clear` removes it.
+
+### StoredConversation
+
+The record holds `schemaVersion` (1), `savedAt`, `lastActivityAt`, the transcript `rows` (user text, complete assistant text, past action rows with name, label, arguments, status and time), and the model `history` with the shaped tool results. `toJson()` returns a JSON-encodable map; `StoredConversation.fromJson(json)` validates every field and throws `FormatException` on a missing or unknown key, a wrong type, or any broken rule — including an unknown row kind, a `history` role other than `user`, `assistant` or `tool`, tool calls on a non-assistant message, and a tool message whose `toolCallId` answers no unanswered call of the closest earlier assistant message. Stored data is untrusted: pass a record from your own store through `fromJson` before using it. The constructor does not validate.
+
+### FileConversationStore
+
+The ready-made store lives in a separate library because it needs `dart:io`, so the web cannot use it:
+
+```dart
+import 'package:shikkit_core/file_conversation_store.dart';
+
+final store = FileConversationStore('${supportDir.path}/conversations');
+```
+
+It writes one JSON file per key, named by the SHA-256 hex of the UTF-8 key plus `.json`, through a temporary file in the same folder that is renamed into place, and it creates the folder when missing. A file that is not valid UTF-8, JSON, or a record is deleted and loads as null; other I/O errors throw. Calls on one instance run in order.
+
+### exportHistory and importHistory
+
+`conversation.exportHistory()` returns an unmodifiable copy of the current model history — the shaped (cost-bounded) tool results included, partial assistant text kept after a cancel left out.
+
+`conversation.importHistory(messages, from: date)` replaces the history with `messages`; an empty list clears it. A `system` role, a tool message without `toolCallId`, a tool message that answers no unanswered call of the closest earlier assistant message or answers one already answered, and tool calls on a non-assistant message each throw `FormatException` and leave the history unchanged. It throws `StateError` while a streamed run is active. Calls without a result are dropped, and an assistant message left with neither text nor calls is dropped too.
+
+After an import that leaves content, every request carries the line `Earlier messages in this conversation are from <YYYY-MM-DD>. Results in them may be out of date; run the action again for current data.` — the UTC date of `from` — between the host prompt and the built-in preamble. The history policy is applied to the imported history at once, and usage totals and the budget guard are not reset.
+
 ## License
 
 Licensed under Apache-2.0. See [LICENSING.md](https://github.com/shikkit/shikkit-flutter/blob/main/LICENSING.md).

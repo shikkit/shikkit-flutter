@@ -15,6 +15,7 @@ import '../cost/result_shaper.dart';
 import '../events/agent_event.dart';
 import '../events/confirmation_decision.dart';
 import '../events/turn_cancellation.dart';
+import '../persistence/stored_conversation.dart';
 import '../provider/agent_provider.dart';
 import '../provider/messages.dart';
 import '../provider/openai_compatible_provider.dart';
@@ -106,6 +107,20 @@ const String _signedOutQuickReplyId = 'quickreply-signed-out';
 /// Tool message when a call was hidden or is no longer available.
 const String _actionUnavailable = 'The action is currently unavailable.';
 
+bool _isToolMessage(Message message) => message.role == MessageRole.tool;
+
+/// The fixed dated line a resumed conversation carries in its system text,
+/// dated with the UTC date of the restored history's last activity.
+String _resumeLine(DateTime from) {
+  final utc = from.toUtc();
+  String two(int value) => value.toString().padLeft(2, '0');
+  final date =
+      '${utc.year.toString().padLeft(4, '0')}-${two(utc.month)}-${two(utc.day)}';
+  return 'Earlier messages in this conversation are from $date. '
+      'Results in them may be out of date; run the action again for '
+      'current data.';
+}
+
 /// Thrown when [AgentConversation.send] runs for a signed-out user.
 class AgentUnauthenticatedException implements Exception {
   /// Creates an exception with text safe to show the end user.
@@ -162,6 +177,7 @@ class AgentConversation {
   int _currentTurn = 0;
   var _streamActive = false;
   var _nextQuickReply = 1;
+  DateTime? _resumeDate;
 
   /// Succeeded and failed handler results. Sync so a listener is notified
   /// before the run moves on, and so cancelling a run stream cannot drop the
@@ -177,6 +193,15 @@ class AgentConversation {
       StreamController<AgentEvent>.broadcast(sync: true);
   final PrefixTracker _prefixTracker = PrefixTracker();
   final _CachedTally _conversationCache = _CachedTally();
+
+  /// Completed when the active streamed run ends; null while none runs.
+  Completer<void>? _runSettling;
+
+  /// Completes when no streamed run is active; see
+  /// [whenConversationRunSettled].
+  Future<void> _whenRunSettled() {
+    return _runSettling?.future ?? Future<void>.value();
+  }
 
   /// Host instructions sent before the untrusted-data preamble.
   final String systemPrompt;
@@ -198,8 +223,12 @@ class AgentConversation {
   final CostControls? costControls;
 
   String get _systemText {
-    if (systemPrompt.isEmpty) return _untrustedDataPreamble;
-    return '$systemPrompt\n\n$_untrustedDataPreamble';
+    final resumeDate = _resumeDate;
+    return [
+      if (systemPrompt.isNotEmpty) systemPrompt,
+      if (resumeDate != null) _resumeLine(resumeDate),
+      _untrustedDataPreamble,
+    ].join('\n\n');
   }
 
   /// Result ceiling for actions that set none, with or without cost controls.
@@ -220,6 +249,154 @@ class AgentConversation {
 
   /// Whether [isAuthenticated] currently allows a turn.
   Future<bool> isSignedIn() async => _isAuthenticated();
+
+  /// The messages this conversation holds, oldest first, for saving.
+  ///
+  /// An unmodifiable copy of the current history, carrying the shaped
+  /// (model-side) tool results only. Assistant text kept after a cancelled
+  /// run is left out, also once compaction has passed over it. Later turns
+  /// do not change an export already taken.
+  List<Message> exportHistory() {
+    return List<Message>.unmodifiable([
+      for (final entry in _history)
+        if (!entry.partial) entry.message,
+    ]);
+  }
+
+  /// Replaces the history with restored [messages], dated [from].
+  ///
+  /// The messages follow the stored-history rules: user, assistant and tool
+  /// roles only, tool calls on assistant messages, and each tool result
+  /// answering one still-unanswered call of the closest earlier assistant
+  /// message. Anything else throws [FormatException] and leaves this
+  /// conversation unchanged. Calls without a result are dropped, and so is
+  /// an assistant message left with neither text nor calls.
+  ///
+  /// Turns are rebuilt: one starts at each user message, at an assistant
+  /// message whose calls are UI-started (`quickreply-` ids), and after an
+  /// assistant message without calls. The quick-reply counter moves past the
+  /// highest imported `quickreply-N`, request-size memory is reset, and the
+  /// history policy runs at once. Usage totals and the budget guard are not
+  /// touched, so restoring history cannot reset a spend limit.
+  ///
+  /// When the kept history is not empty, the system text of later requests
+  /// carries the fixed dated resume line; an empty import clears the history,
+  /// the line and the request-size memory, which is what a new chat needs.
+  ///
+  /// Throws [StateError] while a streamed run is in progress; wait for
+  /// [whenConversationRunSettled] first.
+  void importHistory(List<Message> messages, {required DateTime from}) {
+    if (_streamActive) {
+      throw StateError('A conversation run is already in progress.');
+    }
+    // The whole list is checked before anything changes, with the same
+    // stored-history rules the record reader applies.
+    validateStoredHistory(messages);
+    if (messages.isEmpty) {
+      _history.clear();
+      _resumeDate = null;
+      _lastPromptTokens = null;
+      _lastRequestCharacters = null;
+      return;
+    }
+
+    final kept = <Message>[];
+    for (var i = 0; i < messages.length; i++) {
+      final message = messages[i];
+      // The results of one reply follow it directly.
+      final answered = <String>{
+        for (final next in messages.skip(i + 1).takeWhile(_isToolMessage))
+          next.toolCallId!,
+      };
+      final calls = message.toolCalls;
+      List<ToolCall>? retained;
+      if (calls != null && message.role == MessageRole.assistant) {
+        retained = [
+          for (final call in calls)
+            if (answered.contains(call.id)) call,
+        ];
+        if (retained.length == calls.length) {
+          kept.add(message);
+          continue;
+        }
+        if (retained.isEmpty) {
+          final text = message.content;
+          if (text == null || text.isEmpty) continue;
+          kept.add(
+            Message(
+              role: message.role,
+              content: text,
+              toolCallId: message.toolCallId,
+            ),
+          );
+          continue;
+        }
+      }
+      kept.add(
+        Message(
+          role: message.role,
+          content: message.content,
+          toolCalls: retained,
+          toolCallId: message.toolCallId,
+        ),
+      );
+    }
+
+    // Rebuilt turns: a turn starts at each user message, at an assistant
+    // message with quick-reply calls, and after an assistant message
+    // without calls.
+    var turn = 0;
+    var afterPlainAssistant = false;
+    final entries = <HistoryEntry>[];
+    for (final message in kept) {
+      final calls = message.toolCalls;
+      final startsTurn =
+          message.role == MessageRole.user ||
+          afterPlainAssistant ||
+          (message.role == MessageRole.assistant &&
+              calls != null &&
+              calls.any((call) => call.id.startsWith('quickreply-')));
+      if (entries.isNotEmpty && startsTurn) turn++;
+      afterPlainAssistant =
+          message.role == MessageRole.assistant &&
+          (calls == null || calls.isEmpty);
+      final chars = _messageChars(message);
+      entries.add(
+        HistoryEntry(
+          turn: turn,
+          message: message,
+          fullChars: chars,
+          shapedChars: chars,
+        ),
+      );
+    }
+
+    // Quick-reply ids never repeat within a resumed history.
+    for (final message in messages) {
+      final calls = message.toolCalls;
+      if (calls == null) continue;
+      for (final call in calls) {
+        final id = call.id;
+        if (!id.startsWith('quickreply-')) continue;
+        final number = int.tryParse(id.substring('quickreply-'.length));
+        if (number != null && number >= _nextQuickReply) {
+          _nextQuickReply = number + 1;
+        }
+      }
+    }
+
+    _history
+      ..clear()
+      ..addAll(entries);
+    if (_nextTurn <= turn) _nextTurn = turn + 1;
+    _currentTurn = turn;
+    _resumeDate = kept.isEmpty ? null : from;
+    _lastPromptTokens = null;
+    _lastRequestCharacters = null;
+    // The policy applies at once. The resume date is set first so the
+    // fixed-size estimate includes the line.
+    _compactHistory();
+  }
 
   /// Whether [actionName] may run now. False for an unregistered name, and
   /// when its condition returns false or throws (which emits
@@ -648,6 +825,7 @@ class AgentConversation {
           return;
         }
         _streamActive = true;
+        _runSettling = Completer<void>();
         unawaited(() async {
           try {
             await run(controller, token);
@@ -657,6 +835,9 @@ class AgentConversation {
             }
           } finally {
             _streamActive = false;
+            final settling = _runSettling;
+            _runSettling = null;
+            settling?.complete();
             if (!controller.isClosed) await controller.close();
           }
         }());
@@ -840,6 +1021,7 @@ class AgentConversation {
         if (read.partialText.isNotEmpty) {
           _remember(
             Message(role: MessageRole.assistant, content: read.partialText),
+            partial: true,
           );
         }
         final callUsage = _cancelUsage(projection, read.partialText.length);
@@ -1585,7 +1767,12 @@ class AgentConversation {
     }
   }
 
-  void _remember(Message message, {int? fullChars, int? shapedChars}) {
+  void _remember(
+    Message message, {
+    int? fullChars,
+    int? shapedChars,
+    bool partial = false,
+  }) {
     final chars = _messageChars(message);
     _history.add(
       HistoryEntry(
@@ -1593,6 +1780,7 @@ class AgentConversation {
         message: message,
         fullChars: fullChars ?? chars,
         shapedChars: shapedChars ?? chars,
+        partial: partial,
       ),
     );
   }
@@ -1782,6 +1970,19 @@ class AgentConversation {
 bool actionAvailabilityNeedsCheck(AgentConversation conversation, String name) {
   final tool = conversation._tools[name];
   return tool != null && tool.availableWhen != null;
+}
+
+/// Completes when no streamed run is active on [conversation].
+///
+/// The chat package waits for this before replacing the history of a
+/// conversation a host may have reused for another visit or user, since
+/// `importHistory` refuses while a run is finishing. Internal, like
+/// [actionAvailabilityNeedsCheck]: not part of the package export, and the
+/// chat package depends on it, so do not change it without updating that
+/// package.
+@internal
+Future<void> whenConversationRunSettled(AgentConversation conversation) {
+  return conversation._whenRunSettled();
 }
 
 /// Tools selected for one model call, in registration order.
