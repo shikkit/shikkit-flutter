@@ -179,7 +179,9 @@ void main() {
     first.dispose();
     expect(store.blobs['u1'], isNotNull);
 
-    now = now.add(const Duration(days: 8));
+    // Entry times come from the wall clock, so the later visit counts from
+    // it too: a fixed date would stop being past the retention.
+    now = DateTime.now().toUtc().add(const Duration(days: 8));
     final returningFixture = ChatFixture(
       responses: const [
         ScriptedStreamResponse(
