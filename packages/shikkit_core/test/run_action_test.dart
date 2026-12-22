@@ -7,6 +7,10 @@ import 'package:test/test.dart';
 
 import 'support/scripted_streaming_provider.dart';
 
+/// A UI-started run key: the tool-call id plus a random 32-hex-character
+/// suffix, so every new run is treated as new.
+final quickReplyKeyShape = RegExp(r'^quickreply-\d+-[0-9a-f]{32}$');
+
 void main() {
   const followUp = ScriptedStreamResponse(
     response: ModelResponse(content: 'Noted', finishReason: 'stop'),
@@ -178,7 +182,9 @@ void main() {
             lookup(
               handler: (args, ctx) {
                 keys.add(ctx.idempotencyKey);
-                expect(ctx.toolCallId, ctx.idempotencyKey);
+                expect(ctx.toolCallId, 'quickreply-${keys.length}');
+                expect(ctx.idempotencyKey, matches(quickReplyKeyShape));
+                expect(ctx.idempotencyKey, startsWith('${ctx.toolCallId}-'));
                 expect(args, {'id': '42'});
                 return {'id': '42', 'status': 'ready'};
               },
@@ -191,7 +197,9 @@ void main() {
         const {'id': '42'},
       ).toList();
 
-      expect(keys, ['quickreply-1']);
+      expect(keys, hasLength(1));
+      expect(keys.single, matches(quickReplyKeyShape));
+      expect(keys.single, startsWith('quickreply-1-'));
       expect(provider.requests, isEmpty);
       expect(usageCalls, 0);
       expect(events.whereType<ThinkingStarted>(), isEmpty);
@@ -215,7 +223,11 @@ void main() {
         'lookup_status',
         const {'id': '42'},
       ).toList();
-      expect(keys, ['quickreply-1', 'quickreply-2']);
+      // Two runs in one conversation never share an idempotency key.
+      expect(keys, hasLength(2));
+      expect(keys[0], isNot(keys[1]));
+      expect(keys[1], matches(quickReplyKeyShape));
+      expect(keys[1], startsWith('quickreply-2-'));
       expect(
         second.whereType<ActionFinished>().single.outcome.toolCallId,
         'quickreply-2',
@@ -270,10 +282,11 @@ void main() {
       expect(events.whereType<ActionStarted>(), isEmpty);
       expect(confirmation.request.actionName, 'submit_request');
       expect(confirmation.request.arguments, {'id': 'abc', 'note': 'hello'});
-      expect(confirmation.request.idempotencyKey, startsWith('quickreply-'));
+      expect(confirmation.request.toolCallId, 'quickreply-1');
+      expect(confirmation.request.idempotencyKey, matches(quickReplyKeyShape));
       expect(
-        confirmation.request.toolCallId,
         confirmation.request.idempotencyKey,
+        startsWith('${confirmation.request.toolCallId}-'),
       );
 
       confirmation.decision.approve();
@@ -291,6 +304,98 @@ void main() {
         events.indexWhere((event) => event is ConfirmationRequested),
         lessThan(events.indexWhere((event) => event is ActionStarted)),
       );
+    },
+  );
+
+  test(
+    'the first run of two separate conversations gets different keys',
+    () async {
+      Future<String> firstKey() async {
+        final keys = <String>[];
+        final conversationUnderTest = conversation(
+          provider: ScriptedStreamingProvider([followUp]),
+          tools: AgentToolRegistry()
+            ..add(
+              lookup(
+                handler: (args, ctx) {
+                  keys.add(ctx.idempotencyKey);
+                  return {'id': '1', 'status': 'ready'};
+                },
+              ),
+            ),
+        );
+        await conversationUnderTest.runActionStream('lookup_status', const {
+          'id': '1',
+        }).toList();
+        expect(keys, hasLength(1));
+        return keys.single;
+      }
+
+      // Both conversations number their first run quickreply-1, yet the
+      // keys must differ.
+      final first = await firstKey();
+      final second = await firstKey();
+      expect(first, startsWith('quickreply-1-'));
+      expect(second, startsWith('quickreply-1-'));
+      expect(first, matches(quickReplyKeyShape));
+      expect(second, matches(quickReplyKeyShape));
+      expect(first, isNot(second));
+    },
+  );
+
+  test(
+    'a run after a declined one does not reuse the declined run key',
+    () async {
+      var runs = 0;
+      final keys = <String>[];
+      final provider = ScriptedStreamingProvider([followUp]);
+      final conversationUnderTest = conversation(
+        provider: provider,
+        tools: AgentToolRegistry()
+          ..add(
+            submit(
+              handler: (args, ctx) {
+                runs++;
+                keys.add(ctx.idempotencyKey);
+                return {'submitted': true};
+              },
+            ),
+          ),
+      );
+
+      final declined = await firstConfirmation(
+        conversationUnderTest.runActionStream('submit_request', const {
+          'id': 'abc',
+          'note': 'hello',
+        }),
+      );
+      final declinedKey = declined.request.idempotencyKey;
+      expect(declinedKey, matches(quickReplyKeyShape));
+      declined.decision.reject();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(runs, 0);
+
+      final requested = Completer<ConfirmationRequested>();
+      final subscription = conversationUnderTest
+          .runActionStream('submit_request', const {
+            'id': 'abc',
+            'note': 'hello',
+          })
+          .listen((event) {
+            if (event is ConfirmationRequested && !requested.isCompleted) {
+              requested.complete(event);
+            }
+          });
+      final confirmation = await requested.future;
+      expect(confirmation.request.toolCallId, 'quickreply-2');
+      expect(confirmation.request.idempotencyKey, isNot(declinedKey));
+      confirmation.decision.approve();
+      await subscription.asFuture<void>();
+
+      expect(runs, 1);
+      expect(keys.single, matches(quickReplyKeyShape));
+      expect(keys.single, isNot(declinedKey));
+      expect(keys.single, confirmation.request.idempotencyKey);
     },
   );
 

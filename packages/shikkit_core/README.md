@@ -140,7 +140,7 @@ final registry = AgentToolRegistry()
   );
 ```
 
-`risk: Risk.critical` always asks for confirmation, including when `requiresConfirmation` is false.
+`risk: Risk.critical` always asks for confirmation, including when `requiresConfirmation` is false. `risk` defaults to `Risk.read`, and only a registered read action is offered Refresh on a restored past-action row in the chat UI: an action that changes data must declare `Risk.write` or `Risk.critical`, or it will be offered Refresh.
 
 Pick distinctive action names (`submit_expense_report`, not `send`): `InjectionScreen.looksLikeInstruction`'s `actionNames` flags any untrusted text containing a registered name, so a name that is an ordinary word flags text that merely contains it.
 
@@ -398,7 +398,7 @@ Observers cannot change the conversation. The `ConfirmationRequested` an observe
 
 ## Conversation store
 
-A conversation can be kept between visits, one record per key (typically the signed-in user's id). The chat-UI side — restore levels, the New chat button, Refresh on a past action — is in the `shikkit_ui` README. The pieces here are the store, the record, and history export and import.
+A conversation can be kept between visits, one record per key (typically the signed-in user's id). The chat-UI side — restore levels, the New chat button, Refresh on a past read-only action — is in the `shikkit_ui` README. The pieces here are the store, the record, and history export and import.
 
 ### ConversationStore
 
