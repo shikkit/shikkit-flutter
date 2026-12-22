@@ -207,6 +207,7 @@ void _clearResult(_Node node) {
     fullChars: node.entry.fullChars,
     shapedChars: node.entry.shapedChars,
     cleared: true,
+    partial: node.entry.partial,
   );
 }
 
@@ -274,6 +275,7 @@ HistoryEntry _cutEntry(
     fullChars: entry.fullChars,
     shapedChars: entry.shapedChars,
     cleared: entry.cleared,
+    partial: entry.partial,
   );
 }
 

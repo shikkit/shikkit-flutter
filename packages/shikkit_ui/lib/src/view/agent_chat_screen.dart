@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../controller/agent_chat_controller.dart';
+import '../controller/chat_persistence.dart';
+import '../controller/chat_phase.dart';
 import '../controller/quick_reply.dart';
+import '../l10n/shikkit_localizations.dart';
 import '../l10n/shikkit_strings.dart';
 import '../presentation/action_presentation.dart';
 import '../theme/agent_chat_theme.dart';
@@ -56,8 +59,17 @@ class AgentChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mode = chatRestoreMode(controller);
+    final restoring =
+        mode == ConversationRestore.show || mode == ConversationRestore.resume;
     return Scaffold(
-      appBar: AppBar(title: title == null ? null : Text(title!)),
+      appBar: AppBar(
+        title: title == null ? null : Text(title!),
+        actions: [
+          if (restoring)
+            _NewChatButton(controller: controller, strings: strings),
+        ],
+      ),
       body: AgentChatView(
         controller: controller,
         actions: actions,
@@ -69,6 +81,34 @@ class AgentChatScreen extends StatelessWidget {
         showStopButton: showStopButton,
         unavailableQuickReplies: unavailableQuickReplies,
       ),
+    );
+  }
+}
+
+/// The app-bar button that starts a new chat.
+///
+/// Disabled while an action is running. Tapping clears the shown chat and,
+/// when a record is stored, replaces it with an empty one.
+class _NewChatButton extends StatelessWidget {
+  const _NewChatButton({required this.controller, this.strings});
+
+  final AgentChatController controller;
+  final ShikKitStrings? strings;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolved = strings ?? ShikKitLocalizations.of(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        return IconButton(
+          tooltip: resolved.newChatLabel,
+          onPressed: controller.phase == ChatPhase.runningAction
+              ? null
+              : () => controller.startNewChat(),
+          icon: const Icon(Icons.add_comment_outlined),
+        );
+      },
     );
   }
 }

@@ -46,4 +46,8 @@ const ShikKitStrings _shikKitStringsEn = ShikKitStrings(
   semanticsAssistantMessage: 'Assistant message',
   semanticsReplyComplete: 'Reply complete',
   semanticsStatusChanged: 'Status: {status}',
+  newChatLabel: 'New chat',
+  earlierConversation: 'Earlier conversation',
+  pastActionRow: '{label} · {time}',
+  refreshLabel: 'Refresh',
 );

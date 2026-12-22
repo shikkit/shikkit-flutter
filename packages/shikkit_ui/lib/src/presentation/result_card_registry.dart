@@ -1,8 +1,11 @@
 import 'package:shikkit_core/shikkit_core.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../controller/chat_entry.dart';
+import '../l10n/shikkit_localizations.dart';
+import '../theme/agent_chat_theme.dart';
 import '../view/action_card.dart';
+import '../view/past_action_row.dart';
 import 'action_presentation.dart';
 
 /// Display name for [actionName].
@@ -103,6 +106,138 @@ ActionResultView? _resultView(ActionEntry entry) {
     result: entry.result,
     status: status,
   );
+}
+
+/// Widget for one restored action.
+///
+/// A decoded non-null result plus a registered [ActionPresentation.resultCard]
+/// shows the full card under the `pastActionRow` caption, with no Refresh
+/// control; anything else — no codec, a null or throwing decode, a missing
+/// card, a declined status, or a card that throws — shows the compact
+/// [PastActionRow] with its Refresh control. [label] and [time] are the
+/// resolved display name and formatted activity time; [onRefresh] runs the
+/// action again, and the control is disabled only while a run is in
+/// progress ([refreshEnabled] false).
+Widget resolveRestoredAction(
+  BuildContext context, {
+  required ActionEntry entry,
+  required Map<String, ActionPresentation> actions,
+  required String label,
+  required String time,
+  required VoidCallback onRefresh,
+  required bool refreshEnabled,
+  int toneIndex = 0,
+}) {
+  final row = PastActionRow(
+    entry: entry,
+    label: label,
+    time: time,
+    toneIndex: toneIndex,
+    onRefresh: onRefresh,
+    refreshEnabled: refreshEnabled,
+  );
+  final builder = actions[entry.actionName]?.resultCard;
+  final view = _resultView(entry);
+  if (builder == null || view == null || entry.result == null) return row;
+  try {
+    return _RestoredResultCard(
+      entry: entry,
+      label: label,
+      time: time,
+      toneIndex: toneIndex,
+      child: builder(context, view),
+    );
+  } catch (_) {
+    return row;
+  }
+}
+
+/// A restored action's full result card: the past-row caption on top, the
+/// host's card below, on one card surface.
+class _RestoredResultCard extends StatelessWidget {
+  const _RestoredResultCard({
+    required this.entry,
+    required this.label,
+    required this.time,
+    required this.toneIndex,
+    required this.child,
+  });
+
+  /// The restored action, for its recorded status.
+  final ActionEntry entry;
+
+  /// Display name, resolved by the caller.
+  final String label;
+
+  /// Formatted activity time, resolved by the caller.
+  final String time;
+
+  /// Position of this action among the restored ones, for tone rotation.
+  final int toneIndex;
+
+  /// Host result card body.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = AgentChatTheme.of(context);
+    final strings = ShikKitLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final status = pastActionStatusColors(
+      theme,
+      scheme,
+      entry.status,
+      toneIndex,
+    );
+    final statusLine = pastActionStatusLine(strings, label, entry.status);
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: theme.cardColor,
+        shape: theme.cardShape!,
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(top: 8, bottom: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              label: '$statusLine, $time',
+              excludeSemantics: true,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    pastActionStatusTile(
+                      theme,
+                      status.background,
+                      status.foreground,
+                      status.side,
+                      status.icon,
+                    ),
+                    SizedBox(width: theme.gap),
+                    Flexible(
+                      child: Text(
+                        strings.pastActionRow(label, time),
+                        style: theme.labelStyle,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: 16,
+                vertical: 8,
+              ),
+              child: _ResultCardBoundary(child: child),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Keeps a custom result card's build failures inside this subtree.

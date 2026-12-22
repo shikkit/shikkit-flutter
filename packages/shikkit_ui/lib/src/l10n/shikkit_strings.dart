@@ -53,6 +53,10 @@ class ShikKitStrings {
     required this.semanticsAssistantMessage,
     required this.semanticsReplyComplete,
     required String semanticsStatusChanged,
+    required this.newChatLabel,
+    required this.earlierConversation,
+    required String pastActionRow,
+    required this.refreshLabel,
   }) : _runningAction = runningAction,
        _confirmationTitle = confirmationTitle,
        _limitReachedUntil = limitReachedUntil,
@@ -61,7 +65,8 @@ class ShikKitStrings {
        _actionDone = actionDone,
        _actionFailed = actionFailed,
        _actionDeclined = actionDeclined,
-       _semanticsStatusChanged = semanticsStatusChanged;
+       _semanticsStatusChanged = semanticsStatusChanged,
+       _pastActionRow = pastActionRow;
 
   /// English copy.
   static const ShikKitStrings en = _shikKitStringsEn;
@@ -215,11 +220,26 @@ class ShikKitStrings {
   String semanticsStatusChanged(String status) =>
       _semanticsStatusChanged.replaceAll('{status}', status);
 
+  /// Tooltip for the control that starts a new chat.
+  final String newChatLabel;
+
+  /// Caption of the divider above the rows of an earlier conversation.
+  final String earlierConversation;
+
+  final String _pastActionRow;
+
+  /// Line for one earlier action: [label] and its recorded [time].
+  String pastActionRow(String label, String time) =>
+      _pastActionRow.replaceAll('{label}', label).replaceAll('{time}', time);
+
+  /// Label for the control that runs an earlier action again.
+  final String refreshLabel;
+
   /// Returns a copy with the given values replaced.
   ///
   /// [runningAction], [confirmationTitle], [limitReachedUntil],
   /// [actionDoneNoReply], [actionRunning], [actionDone], [actionFailed],
-  /// [actionDeclined], and [semanticsStatusChanged] replace
+  /// [actionDeclined], [semanticsStatusChanged], and [pastActionRow] replace
   /// the pattern, not a single filled-in sentence.
   ShikKitStrings copyWith({
     String? inputHint,
@@ -263,6 +283,10 @@ class ShikKitStrings {
     String? semanticsAssistantMessage,
     String? semanticsReplyComplete,
     String? semanticsStatusChanged,
+    String? newChatLabel,
+    String? earlierConversation,
+    String? pastActionRow,
+    String? refreshLabel,
   }) {
     return ShikKitStrings(
       inputHint: inputHint ?? this.inputHint,
@@ -309,6 +333,10 @@ class ShikKitStrings {
       semanticsReplyComplete:
           semanticsReplyComplete ?? this.semanticsReplyComplete,
       semanticsStatusChanged: semanticsStatusChanged ?? _semanticsStatusChanged,
+      newChatLabel: newChatLabel ?? this.newChatLabel,
+      earlierConversation: earlierConversation ?? this.earlierConversation,
+      pastActionRow: pastActionRow ?? _pastActionRow,
+      refreshLabel: refreshLabel ?? this.refreshLabel,
     );
   }
 
@@ -355,7 +383,11 @@ class ShikKitStrings {
         semanticsUserMessage == other.semanticsUserMessage &&
         semanticsAssistantMessage == other.semanticsAssistantMessage &&
         semanticsReplyComplete == other.semanticsReplyComplete &&
-        _semanticsStatusChanged == other._semanticsStatusChanged;
+        _semanticsStatusChanged == other._semanticsStatusChanged &&
+        newChatLabel == other.newChatLabel &&
+        earlierConversation == other.earlierConversation &&
+        _pastActionRow == other._pastActionRow &&
+        refreshLabel == other.refreshLabel;
   }
 
   @override
@@ -401,6 +433,10 @@ class ShikKitStrings {
     semanticsAssistantMessage,
     semanticsReplyComplete,
     _semanticsStatusChanged,
+    newChatLabel,
+    earlierConversation,
+    _pastActionRow,
+    refreshLabel,
   ]);
 
   static String _fill(String pattern, String label) {

@@ -14,6 +14,17 @@ String humanizeActionName(String actionName) {
   return words.join(' ');
 }
 
+/// The theme's status tile shape, carrying [side] when the state draws a
+/// border. A non-rectangular host shape is used as given. Shared by the
+/// live action card and the past action row.
+ShapeBorder actionTileShapeWithSide(AgentChatTheme theme, BorderSide side) {
+  final shape = theme.actionTileShape!;
+  if (side == BorderSide.none || shape is! RoundedRectangleBorder) {
+    return shape;
+  }
+  return RoundedRectangleBorder(borderRadius: shape.borderRadius, side: side);
+}
+
 /// Default action row: a tone tile with the status glyph and a localized
 /// status line.
 ///
@@ -111,7 +122,7 @@ class _ActionCardState extends State<ActionCard> {
         DecoratedBox(
           decoration: ShapeDecoration(
             color: background,
-            shape: _tileShape(theme, side),
+            shape: actionTileShapeWithSide(theme, side),
           ),
           child: SizedBox(
             width: 32,
@@ -155,15 +166,5 @@ class _ActionCardState extends State<ActionCard> {
         value: spinning ? null : 0.75,
       ),
     );
-  }
-
-  /// The tile shape from the theme, carrying [side] when the state draws a
-  /// border. A non-rectangular host shape is used as given.
-  ShapeBorder _tileShape(AgentChatTheme theme, BorderSide side) {
-    final shape = theme.actionTileShape!;
-    if (side == BorderSide.none || shape is! RoundedRectangleBorder) {
-      return shape;
-    }
-    return RoundedRectangleBorder(borderRadius: shape.borderRadius, side: side);
   }
 }

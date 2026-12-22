@@ -11,6 +11,7 @@ import '../l10n/shikkit_localizations.dart';
 import '../l10n/shikkit_strings.dart';
 import '../presentation/action_presentation.dart';
 import '../theme/agent_chat_theme.dart';
+import 'action_card.dart' show humanizeActionName;
 import 'composer.dart';
 import 'message_bubble.dart' show EnterMotion;
 import 'message_list.dart';
@@ -82,6 +83,15 @@ class _AgentChatViewState extends State<AgentChatView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Labels resolve against the ambient localizations, so re-register on
+    // every dependency change. Registrations merge and stay after this
+    // view leaves.
+    _registerPresentations();
+  }
+
+  @override
   void didUpdateWidget(AgentChatView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
@@ -97,6 +107,23 @@ class _AgentChatViewState extends State<AgentChatView> {
       _registeredBarActions = {};
     }
     _syncBarActions();
+    _registerPresentations();
+  }
+
+  /// Hands the actions map and its resolved labels to the controller, for
+  /// the labels stored in saved rows. Hidden from the package export.
+  void _registerPresentations() {
+    final labels = <String, String>{};
+    for (final entry in widget.actions.entries) {
+      String label;
+      try {
+        label = entry.value.label?.call(context) ?? '';
+      } catch (_) {
+        label = '';
+      }
+      labels[entry.key] = label.isEmpty ? humanizeActionName(entry.key) : label;
+    }
+    registerChatPresentations(widget.controller, widget.actions, labels);
   }
 
   @override
@@ -132,10 +159,13 @@ class _AgentChatViewState extends State<AgentChatView> {
   }
 
   void _watchReplies() {
+    final restored = chatRestoredEntryIds(widget.controller);
     for (final entry in widget.controller.entries) {
       if (entry is! AssistantMessageEntry || _watchedReplies.contains(entry)) {
         continue;
       }
+      // Restored replies are not news: they are never announced.
+      if (restored.contains(entry.id)) continue;
       _watchedReplies.add(entry);
       entry.addListener(_onReply);
     }

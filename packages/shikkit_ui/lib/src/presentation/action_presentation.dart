@@ -1,5 +1,30 @@
 import 'package:flutter/widgets.dart';
 
+/// The host's way to save and read one action's result between visits.
+///
+/// A finished result is stored only when the action's presentation carries
+/// a codec: [toJson] reduces the raw handler result to a JSON value, which
+/// is stored with the saved chat, and [fromJson] rebuilds it on restore so
+/// [ActionPresentation.resultCard] can draw the full card. Values that
+/// cannot be encoded, or cannot be read back, are left out and reported to
+/// the controller's diagnostic callback; the past-action row is shown
+/// instead. Codecs reach the controller only through [AgentChatView]'s
+/// `actions`, so a controller used without a view stores no result.
+class ResultCodec {
+  /// Creates a codec.
+  const ResultCodec({required this.toJson, required this.fromJson});
+
+  /// Reduces a finished handler result to a JSON value, or null for none.
+  ///
+  /// A throw, or a value `jsonEncode` refuses, stores no result.
+  final Object? Function(Object? result) toJson;
+
+  /// Rebuilds a stored value for the result card, or null for none.
+  ///
+  /// A throw or a null answer shows the past-action row instead.
+  final Object? Function(Object? json) fromJson;
+}
+
 /// How one registered action is labeled and, later, how its result is drawn.
 class ActionPresentation {
   /// Creates a presentation. Unset fields fall back to the default card.
@@ -7,6 +32,7 @@ class ActionPresentation {
     this.label,
     this.argumentLabels = const {},
     this.resultCard,
+    this.resultCodec,
     this.confirmationDetail,
     this.confirmationText,
   });
@@ -20,6 +46,13 @@ class ActionPresentation {
   /// Custom result body for a succeeded or failed action.
   final Widget Function(BuildContext context, ActionResultView result)?
   resultCard;
+
+  /// How a finished result of this action is saved and read back.
+  ///
+  /// Null (the default) stores no result: the restored action appears as
+  /// the compact past row. Works only through `AgentChatView`, which hands
+  /// presentations to the controller.
+  final ResultCodec? resultCodec;
 
   /// Optional replacement for the confirmation card's arguments block.
   ///
