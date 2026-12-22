@@ -26,7 +26,10 @@ export 'src/events/agent_event.dart';
 export 'src/events/confirmation_decision.dart';
 export 'src/events/turn_cancellation.dart';
 export 'src/loop/agent_conversation.dart'
-    hide actionAvailabilityNeedsCheck, whenConversationRunSettled;
+    hide
+        actionAvailabilityNeedsCheck,
+        actionIsReadOnly,
+        whenConversationRunSettled;
 export 'src/persistence/conversation_store.dart';
 export 'src/persistence/stored_conversation.dart' hide validateStoredHistory;
 export 'src/loop/agent_limits.dart';

@@ -114,17 +114,18 @@ ActionResultView? _resultView(ActionEntry entry) {
 /// shows the full card under the `pastActionRow` caption, with no Refresh
 /// control; anything else — no codec, a null or throwing decode, a missing
 /// card, a declined status, or a card that throws — shows the compact
-/// [PastActionRow] with its Refresh control. [label] and [time] are the
-/// resolved display name and formatted activity time; [onRefresh] runs the
-/// action again, and the control is disabled only while a run is in
-/// progress ([refreshEnabled] false).
+/// [PastActionRow]. [label] and [time] are the resolved display name and
+/// formatted activity time; [onRefresh] runs the action again, and the
+/// control is disabled only while a run is in progress ([refreshEnabled]
+/// false). A null [onRefresh] — an action that is not registered read-only —
+/// shows the row with no Refresh control at all (CR-0028).
 Widget resolveRestoredAction(
   BuildContext context, {
   required ActionEntry entry,
   required Map<String, ActionPresentation> actions,
   required String label,
   required String time,
-  required VoidCallback onRefresh,
+  required VoidCallback? onRefresh,
   required bool refreshEnabled,
   int toneIndex = 0,
 }) {

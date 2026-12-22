@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:meta/meta.dart';
 import 'package:shikkit_annotations/shikkit_annotations.dart';
@@ -106,6 +107,21 @@ const String _signedOutQuickReplyId = 'quickreply-signed-out';
 
 /// Tool message when a call was hidden or is no longer available.
 const String _actionUnavailable = 'The action is currently unavailable.';
+
+/// Source of the random suffix of a UI-started run's idempotency key.
+final Random _retryKeyRandom = Random.secure();
+
+/// One idempotency key per UI-started run: the tool-call id plus 16 random
+/// bytes as 32 lowercase hex characters, so a repeated tap or a rerun of a
+/// restored action is never treated as a retry of an earlier run. The
+/// tool-call id itself does not change.
+String _retryKey(String id) {
+  final suffix = List<int>.generate(
+    16,
+    (_) => _retryKeyRandom.nextInt(256),
+  ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return '$id-$suffix';
+}
 
 bool _isToolMessage(Message message) => message.role == MessageRole.tool;
 
@@ -573,6 +589,10 @@ class AgentConversation {
     }
 
     final id = 'quickreply-${_nextQuickReply++}';
+    // Every UI-started run is a new run: its idempotency key carries a
+    // random suffix, while tool-call ids, history entries and events keep
+    // [id].
+    final idempotencyKey = _retryKey(id);
     final tool = _tools[actionName];
     if (tool == null) {
       final outcome = _directOutcome(
@@ -624,7 +644,7 @@ class AgentConversation {
             actionName: tool.name,
             description: tool.description,
             arguments: confirmed,
-            idempotencyKey: id,
+            idempotencyKey: idempotencyKey,
             confirmationText: tool.confirmationText,
           ),
           decision: decision,
@@ -700,7 +720,7 @@ class AgentConversation {
     try {
       final result = await tool.handler(
         arguments,
-        ActionContext(toolCallId: id, idempotencyKey: id),
+        ActionContext(toolCallId: id, idempotencyKey: idempotencyKey),
       );
       final shaped = shapeResult(
         result: result,
@@ -1970,6 +1990,19 @@ class AgentConversation {
 bool actionAvailabilityNeedsCheck(AgentConversation conversation, String name) {
   final tool = conversation._tools[name];
   return tool != null && tool.availableWhen != null;
+}
+
+/// Whether [conversation] currently registers [name] as a read-only
+/// action ([Risk.read]).
+///
+/// True only for a registered tool whose risk is read: an unregistered
+/// name and every data-changing classification are false. The chat
+/// package reads this to decide whether a restored past action may be run
+/// again, so do not change it without updating that package.
+@internal
+bool actionIsReadOnly(AgentConversation conversation, String name) {
+  final tool = conversation._tools[name];
+  return tool != null && tool.risk == Risk.read;
 }
 
 /// Completes when no streamed run is active on [conversation].
