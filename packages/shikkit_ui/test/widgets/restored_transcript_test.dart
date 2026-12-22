@@ -260,6 +260,23 @@ void main() {
         .getSemantics(find.byType(PastActionRow).first)
         .getSemanticsData();
     expect(declined.label, contains('Submit request was declined'));
+
+    // Only the read row carries a Refresh control (CR-0028): the critical
+    // submit_request row has none.
+    expect(
+      find.descendant(
+        of: find.byType(PastActionRow).first,
+        matching: find.byType(TextButton),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(PastActionRow).last,
+        matching: find.byType(TextButton),
+      ),
+      findsOneWidget,
+    );
     controller.dispose();
   });
 
@@ -286,8 +303,8 @@ void main() {
       stored: record(at: now.subtract(const Duration(hours: 25))),
     );
 
-    // The row's own line is its first text: the Refresh control that
-    // closes the row adds a second one.
+    // The row's own line is its first text; the Refresh control of a read
+    // row adds a second one.
     final rowText = tester.widget<Text>(
       find
           .descendant(

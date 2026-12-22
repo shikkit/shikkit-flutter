@@ -170,7 +170,7 @@ Never saved: pending confirmations, notices, streaming, stopped or incomplete re
 
 ### Result codecs
 
-Without a codec, a past action is restored as a compact row with a Refresh button. Refresh runs the same action with the same arguments and asks for confirmation again where the action requires it. To restore the full result card instead, give the action a `ResultCodec`:
+Without a codec, a past action is restored as a compact row. `risk` defaults to `Risk.read`, and only a registered read action carries a Refresh button: Refresh runs the same action with the same arguments and asks for confirmation again where the action requires it. An action that changes data must declare `Risk.write` or `Risk.critical`, or it will be offered Refresh; `write`, `critical` and unregistered rows show the action name, time and status only. To restore the full result card instead, give the action a `ResultCodec`:
 
 ```dart
 'lookup_status': ActionPresentation(

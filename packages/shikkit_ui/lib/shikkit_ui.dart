@@ -7,6 +7,7 @@ export 'src/controller/agent_chat_controller.dart'
         unregisterChatBarActions,
         chatBarActionAvailable,
         chatLastDoneAction,
+        chatOffersRefresh,
         chatRefreshPastAction,
         chatRestoreClock,
         chatRestoreNow,

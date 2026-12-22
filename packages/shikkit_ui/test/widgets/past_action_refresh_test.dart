@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:ui' show SemanticsFlag;
 
+// Risk is declared in shikkit_annotations and is not exported by
+// shikkit_core. This package does not depend on annotations directly.
+// ignore: depend_on_referenced_packages
+import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
 // Restore seams are hidden from the package export on purpose.
@@ -60,6 +64,55 @@ void main() {
     of: find.byType(PastActionRow),
     matching: find.byType(TextButton),
   );
+
+  /// The past row whose line reads `<label> · <time>`.
+  Finder pastRow(String label) => find.ancestor(
+    of: find.textContaining('$label · '),
+    matching: find.byType(PastActionRow),
+  );
+
+  /// A conversation registering one read, one write and one critical
+  /// action — the three classifications Refresh keys on (CR-0028).
+  AgentConversation conversationWithRisks({bool unavailableRead = false}) {
+    return AgentConversation(
+      provider: ScriptedStreamingProvider(const []),
+      tools: AgentToolRegistry()
+        ..add(
+          AgentTool(
+            name: 'lookup_status',
+            description: 'Look up the status of one item.',
+            params: [ParamSpec.string('id', 'Item id.')],
+            availableWhen: unavailableRead ? () => false : null,
+            handler: (args, _) => {'id': args['id'], 'status': 'ready'},
+          ),
+        )
+        ..add(
+          AgentTool(
+            name: 'update_note',
+            description: 'Change the note of one item.',
+            params: [
+              ParamSpec.string('id', 'Item id.'),
+              ParamSpec.string('note', 'New note.'),
+            ],
+            risk: Risk.write,
+            handler: (args, _) => {'updated': true},
+          ),
+        )
+        ..add(
+          AgentTool(
+            name: 'submit_request',
+            description: 'Submit a request for one item.',
+            params: [
+              ParamSpec.string('id', 'Item id.'),
+              ParamSpec.string('note', 'Note to attach.'),
+            ],
+            risk: Risk.critical,
+            handler: (args, _) => {'submitted': true},
+          ),
+        ),
+      isAuthenticated: () => true,
+    );
+  }
 
   /// Pumps a chat whose controller restores [stored] at `show`, and waits
   /// for the restored rows to be on screen.
@@ -295,6 +348,119 @@ void main() {
         .getCenter(find.textContaining('Lookup status · '))
         .dx;
     expect(tester.getCenter(refreshButton()).dx, lessThan(lineCenter));
+    controller.dispose();
+  });
+
+  testWidgets('only a read row carries the Refresh control', (tester) async {
+    final handle = tester.ensureSemantics();
+    final controller = await pumpRestored(
+      tester,
+      stored: record([
+        {'kind': 'user', 'text': 'Where is my order?', 'at': iso(now)},
+        actionRow(name: 'lookup_status'),
+        actionRow(name: 'update_note'),
+        actionRow(name: 'submit_request'),
+        actionRow(name: 'ghost_action'),
+      ]),
+      conversation: conversationWithRisks(),
+    );
+
+    expect(find.byType(PastActionRow), findsNWidgets(4));
+    // Exactly one control in the transcript: the read row's.
+    expect(find.text('Refresh'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: pastRow('Lookup status'),
+        matching: find.byType(TextButton),
+      ),
+      findsOneWidget,
+    );
+    for (final label in ['Update note', 'Submit request', 'Ghost action']) {
+      final row = pastRow(label);
+      expect(
+        find.descendant(of: row, matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      // The row keeps its line and its spoken status; only the control is
+      // absent.
+      expect(find.textContaining('$label · '), findsOneWidget);
+      expect(
+        tester.getSemantics(row).getSemanticsData().label,
+        contains('$label is done'),
+      );
+    }
+    expect(
+      tester.getSemantics(pastRow('Lookup status')).getSemanticsData().label,
+      contains('Lookup status is done'),
+    );
+    handle.dispose();
+    controller.dispose();
+  });
+
+  testWidgets('a read action that is unavailable keeps the control', (
+    tester,
+  ) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record([
+        {'kind': 'user', 'text': 'Where is my order?', 'at': iso(now)},
+        actionRow(),
+      ]),
+      conversation: conversationWithRisks(unavailableRead: true),
+    );
+
+    expect(refreshButton(), findsOneWidget);
+    expect(find.text('Refresh'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('a declined row follows the same rule as a succeeded one', (
+    tester,
+  ) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record([
+        {'kind': 'user', 'text': 'Where is my order?', 'at': iso(now)},
+        actionRow(status: 'declined'),
+        actionRow(name: 'update_note', status: 'declined'),
+      ]),
+      conversation: conversationWithRisks(),
+    );
+
+    expect(
+      find.descendant(
+        of: pastRow('Lookup status'),
+        matching: find.byType(TextButton),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: pastRow('Update note'),
+        matching: find.byType(TextButton),
+      ),
+      findsNothing,
+    );
+    controller.dispose();
+  });
+
+  testWidgets('Arabic RTL lays out a row without the control', (tester) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record([
+        {'kind': 'user', 'text': 'Where is my order?', 'at': iso(now)},
+        actionRow(name: 'update_note'),
+      ]),
+      conversation: conversationWithRisks(),
+      locale: const Locale('ar'),
+      textDirection: TextDirection.rtl,
+      strings: ShikKitStrings.ar,
+    );
+
+    expect(find.text('تحديث'), findsNothing);
+    expect(refreshButton(), findsNothing);
+    expect(find.textContaining('Update note · '), findsOneWidget);
+    expect(tester.takeException(), isNull);
     controller.dispose();
   });
 }

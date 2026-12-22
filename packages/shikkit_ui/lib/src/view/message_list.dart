@@ -303,9 +303,10 @@ class _MessageListState extends State<MessageList> {
     };
   }
 
-  /// One restored action: a past row with its Refresh control, or the full
-  /// result card when a codec decoded its stored result. Always a
-  /// self-contained card, never part of a live chain.
+  /// One restored action: a past row, with its Refresh control only when
+  /// the action is registered read-only, or the full result card when a
+  /// codec decoded its stored result. Always a self-contained card, never
+  /// part of a live chain.
   Widget _pastRow(
     BuildContext context,
     List<ChatEntry> entries,
@@ -333,7 +334,9 @@ class _MessageListState extends State<MessageList> {
           entry.createdAt,
           now: chatRestoreNow(),
         ),
-        onRefresh: () => chatRefreshPastAction(widget.controller, entry),
+        onRefresh: chatOffersRefresh(widget.controller, entry)
+            ? () => chatRefreshPastAction(widget.controller, entry)
+            : null,
         refreshEnabled: !_runInProgress(widget.controller.phase),
         toneIndex: ordinal - 1,
       ),

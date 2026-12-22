@@ -92,11 +92,15 @@ Widget pastActionStatusTile(
 /// actions never join a live action chain. It shows the
 /// `pastActionRow(label, time)` line with the status glyph and tone of the
 /// live card, says its recorded status in semantics, never by color alone,
-/// and closes with a Refresh control that runs the action again. The label
-/// is the current presentation label, else the humanized action name; the
-/// stored label is never shown.
+/// and closes with a Refresh control that runs the action again — but only
+/// when [onRefresh] is set: a row whose action is not registered read-only
+/// carries no control at all, so a data change can never be repeated by
+/// accident (CR-0028). The label is the current presentation label, else
+/// the humanized action name; the stored label is never shown.
 class PastActionRow extends StatelessWidget {
   /// Creates a row for a finished, restored [entry].
+  ///
+  /// A null [onRefresh] builds the row without its Refresh control.
   const PastActionRow({
     super.key,
     required this.entry,
@@ -119,8 +123,9 @@ class PastActionRow extends StatelessWidget {
   /// Position of this action among the restored ones, for tone rotation.
   final int toneIndex;
 
-  /// Runs this row's action again with its stored arguments.
-  final VoidCallback onRefresh;
+  /// Runs this row's action again with its stored arguments, or null for
+  /// an action that must not be offered Refresh.
+  final VoidCallback? onRefresh;
 
   /// False only while a run is in progress.
   final bool refreshEnabled;
@@ -140,7 +145,9 @@ class PastActionRow extends StatelessWidget {
     final statusLine = pastActionStatusLine(strings, label, entry.status);
 
     // The row's own status reading keeps its label; the Refresh control
-    // stays a separate node so both are reachable.
+    // stays a separate node so both are reachable. Without one the row
+    // ends at its line — no disabled stand-in that would suggest Refresh.
+    final refresh = onRefresh;
     return Semantics(
       label: '$statusLine, $time',
       explicitChildNodes: true,
@@ -173,12 +180,13 @@ class PastActionRow extends StatelessWidget {
                   ),
                 ),
               ),
-              _RefreshControl(
-                label: label,
-                refreshLabel: strings.refreshLabel,
-                onRefresh: onRefresh,
-                enabled: refreshEnabled,
-              ),
+              if (refresh != null)
+                _RefreshControl(
+                  label: label,
+                  refreshLabel: strings.refreshLabel,
+                  onRefresh: refresh,
+                  enabled: refreshEnabled,
+                ),
             ],
           ),
         ),

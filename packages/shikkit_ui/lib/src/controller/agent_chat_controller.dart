@@ -1612,16 +1612,38 @@ void registerChatPresentations(
   controller._decodeRestoredResults();
 }
 
+/// Whether a Refresh control may be offered for the restored [entry].
+///
+/// True only while the action's name is registered in [controller]'s
+/// conversation as a read-only action: a data-changing action — write or
+/// critical, confirmation or not — and an unregistered name are never
+/// offered Refresh (CR-0028). The current registration decides, so a chat
+/// saved under an older classification needs no conversion. A failing
+/// check — the conversation's registry is private, and a stand-in object
+/// has none — reports and reads as no Refresh. Hidden from the package
+/// export: hosts read the rendered rows, not this.
+bool chatOffersRefresh(AgentChatController controller, ActionEntry entry) {
+  try {
+    // ignore: invalid_use_of_internal_member
+    return actionIsReadOnly(controller._conversation, entry.actionName);
+  } catch (error, stackTrace) {
+    controller._reportDiagnostic(error, stackTrace);
+    return false;
+  }
+}
+
 /// Runs the action of one restored [entry] again through the quick-reply
 /// path.
 ///
-/// The past row's Refresh control calls this. Nothing runs while a turn is
-/// in progress or while a run waits for a restore to settle; an
-/// unavailable or unregistered action is refused by that same path, which
-/// asks for confirmation again where the action requires it. Hidden from
-/// the package export.
+/// The past row's Refresh control calls this, and only for an action that
+/// [chatOffersRefresh] accepts: a registered read-only one. Nothing runs
+/// while a turn is in progress or while a run waits for a restore to
+/// settle; an unavailable action is refused by that same path, which asks
+/// for confirmation again where the action requires it. Hidden from the
+/// package export.
 void chatRefreshPastAction(AgentChatController controller, ActionEntry entry) {
   if (controller._disposed || controller._busy) return;
+  if (!chatOffersRefresh(controller, entry)) return;
   unawaited(
     controller.runQuickReply(
       QuickReply(
