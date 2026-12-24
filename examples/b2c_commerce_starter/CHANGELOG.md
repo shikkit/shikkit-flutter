@@ -1,5 +1,9 @@
 This example is the former `agent_kit_commerce` package. `agent_kit_commerce` 0.2.0 is the final published release and stays on pub.dev; the package is retired from the workspace. It is relocated here as a copy-paste template on `shikkit_core` 1.3.0 primitives. One intentional behavior change: product references in model context are now opaque `p1`-style refs via `OpaqueRefRegistry`.
 
+## 0.3.0
+
+- `submit_order` now declares the outcome of what it returns, through `AgentTool.outcomeOf` (needs `shikkit_core` 1.12.0). A placed order is `succeeded`, a notice of an unknown outcome is `unknown`, and every other notice is `failed`, so the assistant is no longer told that a rejected or stale order went through. Nothing else in the tools changed.
+
 ## 0.2.0
 
 - `CommerceStrings.orderConfirmation` (en/ar) and preset wording for `submit_order`: a plain sentence on the confirmation card, overridable through `CommerceLocalizations.withOverrides`.
