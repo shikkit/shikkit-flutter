@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.7.0
+  shikkit_ui: ^0.7.1
 ```
 
 ## Create the controller
@@ -28,7 +28,7 @@ final controller = AgentChatController(
 );
 ```
 
-`onActionCompleted` runs once after each action whose handler finishes. `onDiagnostic` receives quick-reply argument failures and errors thrown by `onActionCompleted`. Both are optional; details are below.
+`onActionCompleted` runs once after each action whose handler finishes. `onDiagnostic` receives quick-reply argument failures, errors thrown by `onActionCompleted`, and a failed sign-in check. Both are optional; details are below.
 
 ```dart
 @override
@@ -37,6 +37,8 @@ void dispose() {
   super.dispose();
 }
 ```
+
+Each signed-in user needs their own `AgentConversation`, and one conversation is never shared between users: it holds the model history and the usage totals of the user it was created for.
 
 ## Place the chat
 
@@ -118,6 +120,10 @@ Register a card on `ActionPresentation.resultCard`. It is called only after the 
 
 `ActionResultStatus` is `succeeded` or `failed`. On failure, `result` is null.
 
+The app owns the controls inside a card. The kit only draws what `resultCard` returns: it does not run, disable, or refresh those controls, and it does not tell the assistant what the user did with them. An action reads the app's current state when it runs, so the app updates that state itself when a control changes something.
+
+Text typed in a card's own field stays there while the chat is open: through new messages, a confirmation card, another action, and scrolling the card off screen and back. It is not saved with the chat, so it is gone once the chat is closed, and a new chat clears it with the transcript.
+
 If `resultCard` throws while it is being built, that entry falls back to the default status card. A running or declined action, and an action with no `resultCard`, also use that default card. A throw from a descendant during a later build stays inside that card and does not replace the rest of the transcript.
 
 ## Keep the chat between visits
@@ -150,7 +156,11 @@ final controller = AgentChatController(
 
 `key` is the user this chat belongs to — typically the signed-in user's id. Records for different keys never mix, and a record whose last activity is older than `retention` is discarded on load.
 
-Saving happens after each turn ends, in the background; it never delays the chat. Only the first action of a visit can wait for the stored record to be read, and never more than 10 s.
+Saving happens after each turn ends, in the background; it never delays the chat. A visit that ends while a run is still active — the user leaves during an action, for example — saves once that run has ended, so the action is in the saved chat once.
+
+Only the first message or quick reply of a visit can wait for the stored record: at most 10 s for the last save of a chat just left, then at most 10 s for the read, and as long as a run is still active on the same conversation. A message sent during that wait appears at once and runs afterwards. `forgetConversation()` and `startNewChat()` never wait for the save of the chat just left. After the 10 s, the visit opens on whatever is stored at that moment.
+
+When the store does not answer at opening, or the read fails in any other way, the error goes to `onDiagnostic`, the stored record is left as it is, and that visit saves nothing over it: messages are answered, but nothing of the visit is stored until `startNewChat()` turns saving back on. A damaged record is different: it is cleared, and the visit is saved.
 
 ### Sign out with `forgetConversation()`
 
@@ -308,6 +318,13 @@ onActionCompleted: (ActionOutcome outcome) {
 `stop()` cancels the in-progress model call and keeps any partial reply. Pending confirmations are rejected first, so those handlers do not run.
 
 Detaching the last `AgentChatView` does the same on the next microtask, unless an action is still running. A running handler is allowed to finish. The follow-up model call is cancelled. A reparent in the same frame that attaches again before that microtask does not cancel.
+
+Stop can land at any moment of a run, and the chat keeps working after it:
+
+- A message sent while an earlier run is still ending appears in the chat at once and runs after that run has ended. This includes a run a closed screen left on the same conversation, such as an action that is still running. At most one run waits, and Stop on the waiting message keeps it in the chat and runs nothing. A provider without streaming cannot be cancelled, so after Stop the next message waits until that provider returns.
+- The text leaves the input field only when its message appears in the chat. It stays in the field whenever the send is not accepted: the user is signed out, the sign-in check fails, or another send or a quick reply came first.
+- A sign-in check that fails inside `send()`, `runQuickReply()`, or the check made when the controller is created goes to `onDiagnostic`. The call ends normally and the chat stays usable.
+- What a stopped run reports later lands nowhere: its text, confirmation request, or error is dropped, a confirmation it asks for is refused, and only an action that had already started still fills its own card. `phase` and `lastStop` follow the newest run.
 
 The composer shows Stop while the phase is thinking, responding, or waiting for confirmation, and only when `showStopButton` is true. After a provider error, `retry()` continues the last turn when `canRetry` is true.
 

@@ -1,3 +1,14 @@
+## 0.7.1
+
+- Fixed (CR-0027): the chat keeps answering after Stop. A message sent while an earlier run is still ending appears at once and runs after that run has ended, including a run a closed screen left on the same conversation, such as an action still running. At most one run waits, and Stop on the waiting message keeps it in the chat and runs nothing.
+- Fixed (CR-0027): what a stopped run reports later lands on nothing newer. Its text, confirmation request, or error is dropped, a confirmation it asks for is refused, only an action that had already started still fills its own card, and `phase` and `lastStop` follow the newest run.
+- Fixed (CR-0027): typed text leaves the input field only when its message appears in the chat. It stays in the field when the send is not accepted: the user is signed out, the sign-in check fails, or another send or a quick reply came first. While a sign-in check runs, `canSend` and `canRetry` are false, and of a message and a quick reply that overlap the first one runs.
+- Fixed (CR-0027): a sign-in check that fails inside `send()`, `runQuickReply()`, or at the controller's creation goes to `onDiagnostic`. The call ends normally and the chat stays usable.
+- Fixed (CR-0027): with restore on, a visit that ends during a running action saves the action once the run has ended, and the next visit waits for that save, at most 10 s, before it reads the record, so the action is back once. `forgetConversation()` and `startNewChat()` do not wait for it.
+- Fixed (CR-0027): with restore on, a record the store does not answer for, or cannot read, is left as it is. The error goes to `onDiagnostic`, that visit saves nothing over it, and `startNewChat()` turns saving back on. A damaged record is cleared and replaced, as before.
+- Fixed (CR-0027): text typed in a card's own field stays there while the chat is open, through new messages, a confirmation card, another action, and scrolling the card off screen and back.
+- Requires `shikkit_core: ^1.10.1` (a cancelled streamed run ends without waiting for the provider).
+
 ## 0.7.0
 
 - Added (CR-0023): three new banner messages, in English and Arabic, replaceable like the kit's other texts — `limitReached` ("You've reached your usage limit. Try again later."), `limitReachedUntil(String time)`, and `actionDoneNoReply(String label)`. Breaking for hosts that call the `ShikKitStrings` constructor directly: the three fields are required constructor parameters. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
