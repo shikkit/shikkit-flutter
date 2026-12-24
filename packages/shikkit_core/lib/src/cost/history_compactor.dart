@@ -44,19 +44,28 @@ class HistoryCompactor {
   /// Compacts [entries] under [policy].
   ///
   /// A null [policy], or a policy with no limits, returns [entries] unchanged.
+  /// A policy whose [HistoryPolicy.olderTurns] is [OlderTurns.summarize] always
+  /// has a limit: [HistoryPolicy.maxTokens], else 6000 estimated tokens.
   /// [fixedChars] is the system text plus tool definitions. It is not part of
   /// the history estimate; when that size alone exceeds [HistoryPolicy.maxTokens]
   /// the result includes [FixedPartsExceedLimit]. When [dropWhenStillOver] is
   /// set and shortening cannot reach the trim target, the oldest unprotected
   /// turns are removed whole until it is met or none remain.
+  ///
+  /// [carriedChars] is the size of messages sent with the history that are not
+  /// entries, such as the summary of earlier conversation. They count toward
+  /// the limit, the trim target and [HistoryLimitUnmet], and are never reduced
+  /// here.
   HistoryCompaction compact(
     List<HistoryEntry> entries, {
     HistoryPolicy? policy,
     int fixedChars = 0,
     bool dropWhenStillOver = false,
+    int carriedChars = 0,
   }) {
     if (policy == null ||
-        (policy.maxTurns == null &&
+        (policy.olderTurns != OlderTurns.summarize &&
+            policy.maxTurns == null &&
             policy.maxTokens == null &&
             policy.staleResultAfterTurns == null)) {
       return HistoryCompaction(
@@ -88,20 +97,27 @@ class HistoryCompactor {
             .where((turn) => !protected.contains(turn))
             .take(excess);
         for (final turn in victims) {
-          _applyOlder(working, turn, policy);
+          // Turns over the count leave whole under drop and summarize: a
+          // shortened turn is half in and half out, and cannot be summarized.
+          _applyOlder(
+            working,
+            turn,
+            policy,
+            whole: policy.olderTurns != OlderTurns.shorten,
+          );
         }
       }
     }
 
-    final maxTokens = policy.maxTokens;
-    if (maxTokens != null && _overLimit(working, maxTokens)) {
+    final maxTokens = policy.maxTokens ?? _summarizeLimit(policy);
+    if (maxTokens != null && _overLimit(working, maxTokens, carriedChars)) {
       for (final node in working) {
-        if (_atTarget(working, maxTokens)) break;
+        if (_atTarget(working, maxTokens, carriedChars)) break;
         if (node.removed || protected.contains(node.entry.turn)) continue;
         _clearResult(node);
       }
       final stalled = <int>{};
-      while (!_atTarget(working, maxTokens)) {
+      while (!_atTarget(working, maxTokens, carriedChars)) {
         final turn = _oldestReducible(
           working,
           protected,
@@ -111,11 +127,16 @@ class HistoryCompactor {
         );
         if (turn == null) break;
         final before = _chars(working);
-        _applyOlder(working, turn, policy);
+        _applyOlder(
+          working,
+          turn,
+          policy,
+          whole: policy.olderTurns == OlderTurns.drop,
+        );
         if (_chars(working) >= before) stalled.add(turn);
       }
       if (dropWhenStillOver) {
-        while (!_atTarget(working, maxTokens)) {
+        while (!_atTarget(working, maxTokens, carriedChars)) {
           final turn = _oldestUnprotected(working, protected, current);
           if (turn == null) break;
           for (final node in working) {
@@ -131,7 +152,8 @@ class HistoryCompactor {
       if (fixedTokens > maxTokens) {
         diagnostics.add(FixedPartsExceedLimit(fixedTokens, maxTokens));
       }
-      final protectedTokens = _charsOf(working, protected) ~/ 4;
+      final protectedTokens =
+          (_charsOf(working, protected) + carriedChars) ~/ 4;
       if (protectedTokens > maxTokens) {
         diagnostics.add(HistoryLimitUnmet(protectedTokens, maxTokens));
       }
@@ -193,26 +215,50 @@ List<int> _turnOrder(List<_Node> nodes) {
   return turns;
 }
 
+/// Replaces the result of [node] by [HistoryCompactor.placeholder], followed
+/// by the outcome when it is known.
+///
+/// A result that already starts with the placeholder is left as it is, so a
+/// later pass does not state the outcome twice. A successful result is JSON
+/// and cannot start with it.
 void _clearResult(_Node node) {
   final message = node.entry.message;
   if (message.role != MessageRole.tool) return;
-  if (message.content == HistoryCompactor.placeholder) return;
+  if (message.content?.startsWith(HistoryCompactor.placeholder) ?? false) {
+    return;
+  }
+  final outcome = node.entry.outcome;
   node.entry = HistoryEntry(
     turn: node.entry.turn,
     message: Message(
       role: MessageRole.tool,
       toolCallId: message.toolCallId,
-      content: HistoryCompactor.placeholder,
+      content:
+          '${HistoryCompactor.placeholder}'
+          '${outcome == null ? '' : ' Outcome: ${outcomeWord(outcome)}.'}',
     ),
     fullChars: node.entry.fullChars,
     shapedChars: node.entry.shapedChars,
     cleared: true,
     partial: node.entry.partial,
+    outcome: outcome,
   );
 }
 
-void _applyOlder(List<_Node> nodes, int turn, HistoryPolicy policy) {
-  if (policy.olderTurns == OlderTurns.drop) {
+/// Token limit of a policy that summarizes and names none.
+int? _summarizeLimit(HistoryPolicy policy) {
+  return policy.olderTurns == OlderTurns.summarize ? 6000 : null;
+}
+
+/// Reduces [turn]: removed whole, or shortened to a short user and assistant
+/// pair under [HistoryPolicy.shortenToChars].
+void _applyOlder(
+  List<_Node> nodes,
+  int turn,
+  HistoryPolicy policy, {
+  required bool whole,
+}) {
+  if (whole) {
     for (final node in nodes) {
       if (node.entry.turn == turn) node.removed = true;
     }
@@ -276,6 +322,7 @@ HistoryEntry _cutEntry(
     shapedChars: entry.shapedChars,
     cleared: entry.cleared,
     partial: entry.partial,
+    outcome: entry.outcome,
   );
 }
 
@@ -333,12 +380,13 @@ bool _shortenWouldChange(List<_Node> nodes, int turn, int limit) {
   return calls != null && calls.isNotEmpty;
 }
 
-bool _overLimit(List<_Node> nodes, int maxTokens) {
-  return _chars(nodes) / 4 > maxTokens;
+bool _overLimit(List<_Node> nodes, int maxTokens, int carriedChars) {
+  return (_chars(nodes) + carriedChars) / 4 > maxTokens;
 }
 
-bool _atTarget(List<_Node> nodes, int maxTokens) {
-  return _chars(nodes) / 4 <= maxTokens * HistoryCompactor.tokenHysteresis;
+bool _atTarget(List<_Node> nodes, int maxTokens, int carriedChars) {
+  return (_chars(nodes) + carriedChars) / 4 <=
+      maxTokens * HistoryCompactor.tokenHysteresis;
 }
 
 int _charsOf(List<_Node> nodes, Set<int> turns) {

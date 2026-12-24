@@ -304,6 +304,7 @@ AgentTool _submitOrder(CheckoutService checkout, _ResultFeed feed) {
         'Place your order using your saved delivery and payment details.',
     params: [ParamSpec.string('draft_id', 'Draft returned by prepare_order')],
     resultMapper: feed.map,
+    outcomeOf: _outcomeOfSubmission,
     handler: (args, ctx) async {
       try {
         final draftId = args['draft_id']! as String;
@@ -314,6 +315,21 @@ AgentTool _submitOrder(CheckoutService checkout, _ResultFeed feed) {
     },
   );
 }
+
+/// What order submission reports about the value it returned.
+///
+/// A placed order succeeded: an [Order], or a notice that it was placed
+/// before. A notice of an unknown outcome is unknown, because the order may
+/// or may not exist. Every other notice means the call placed no order, so
+/// it failed. Anything else is unknown. Without this the assistant would be
+/// told a rejected order succeeded.
+ReturnedOutcome _outcomeOfSubmission(Object? result) => switch (result) {
+  Order() => ReturnedOutcome.succeeded,
+  ToolNotice(status: 'placed') => ReturnedOutcome.succeeded,
+  ToolNotice(status: 'unknown_outcome') => ReturnedOutcome.unknown,
+  ToolNotice() => ReturnedOutcome.failed,
+  _ => ReturnedOutcome.unknown,
+};
 
 List<ParamSpec> _inlineAddressParams() {
   return [

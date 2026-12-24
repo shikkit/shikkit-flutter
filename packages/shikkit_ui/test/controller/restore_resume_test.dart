@@ -215,7 +215,11 @@ void main() {
     await pumpEventQueue();
     await controller.send('What now?');
 
-    final sent = fixture.provider.requests.single.history;
+    // The reply's request is the first model call. The history is still at
+    // 75% of the limit after it, so the reply started a summary of earlier
+    // conversation in the background: that call is the only other one.
+    final requests = fixture.provider.requests;
+    final sent = requests.first.history;
     var sentChars = 0;
     for (final message in sent) {
       sentChars += message.content?.length ?? 0;
@@ -223,6 +227,18 @@ void main() {
     expect(sentChars, lessThan(12 * 2 * 1600));
     expect(sent.last.content, 'What now?');
     expect(sent[sent.length - 2].content, contains('answer 11'));
+    expect(
+      requests
+          .skip(1)
+          .every(
+            (request) =>
+                request.system?.startsWith(
+                  'You keep the memory of a chat assistant.',
+                ) ??
+                false,
+          ),
+      isTrue,
+    );
   });
 
   test('show then resume sends only what was saved as history', () async {

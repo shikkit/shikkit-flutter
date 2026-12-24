@@ -549,6 +549,270 @@ void main() {
     _expectPaired(compacted.entries);
     _expectNoForeignText(entries, compacted.entries);
   });
+
+  group('OlderTurns.summarize', () {
+    List<HistoryEntry> stalledTurns() => [
+      for (var i = 0; i < 10; i++) ...[
+        _user(i, 'u$i-${'p' * 28}'),
+        _assistant(i, 'a$i-${'q' * 28}'),
+      ],
+      _user(10, 'current'),
+    ];
+
+    test('shortens first, then drops whole turns when the caller allows', () {
+      final entries = stalledTurns();
+      const policy = HistoryPolicy(
+        maxTokens: 60,
+        olderTurns: OlderTurns.summarize,
+        shortenToChars: 20,
+        keepRecentTurns: 1,
+      );
+
+      final compacted = compactor.compact(
+        entries,
+        policy: policy,
+        dropWhenStillOver: true,
+      );
+
+      // Shortening runs over every unprotected turn first. It stalls above
+      // the 0.8 target, so the oldest turns are then removed whole.
+      expect(_turns(compacted.entries), [6, 7, 8, 9, 10]);
+      List<int> lengthOf(int turn) => [
+        for (final entry in compacted.entries)
+          if (entry.turn == turn) entry.message.content!.length,
+      ];
+      // Turns 6 to 8 stay in their shortened form; the most recent
+      // completed turn is protected and stays in full.
+      expect(lengthOf(6), [20, 20]);
+      expect(lengthOf(8), [20, 20]);
+      expect(lengthOf(9), [31, 31]);
+      expect(compacted.entries.last.message.content, 'current');
+      expect(
+        _chars(compacted.entries) / 4,
+        lessThanOrEqualTo(60 * HistoryCompactor.tokenHysteresis),
+      );
+      _expectPaired(compacted.entries);
+      _expectNoForeignText(entries, compacted.entries);
+    });
+
+    test(
+      'keeps the shortened turns when the caller does not allow dropping',
+      () {
+        final entries = stalledTurns();
+        const policy = HistoryPolicy(
+          maxTokens: 60,
+          olderTurns: OlderTurns.summarize,
+          shortenToChars: 20,
+          keepRecentTurns: 1,
+        );
+
+        final compacted = compactor.compact(entries, policy: policy);
+
+        expect(_turns(compacted.entries), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        // Nine shortened turns, the protected last completed turn in full.
+        expect(_chars(compacted.entries), 9 * 40 + 62 + 'current'.length);
+        _expectPaired(compacted.entries);
+        _expectNoForeignText(entries, compacted.entries);
+      },
+    );
+
+    test('a policy with no other limit still bounds at 6000', () {
+      final entries = [
+        for (var i = 0; i < 200; i++) ...[
+          _user(i, 'u' * 100),
+          _assistant(i, 'a' * 100),
+        ],
+      ];
+      const summarize = HistoryPolicy(olderTurns: OlderTurns.summarize);
+
+      final compacted = compactor.compact(
+        entries,
+        policy: summarize,
+        dropWhenStillOver: true,
+      );
+
+      // 40000 characters is 10000 estimated tokens. Shortening changes
+      // nothing here (100 is under the cap), so whole turns go until the
+      // rest is at the 0.8 target of 6000: 96 turns, 19200 characters.
+      expect(_turns(compacted.entries), [for (var i = 104; i < 200; i++) i]);
+      expect(_chars(compacted.entries), 19200);
+      expect(compacted.droppedStaleChars, 0);
+      expect(compacted.droppedTextChars, 104 * 200);
+      expect(compacted.diagnostics, isEmpty);
+
+      // The same policy without the summarize choice has no limits at all.
+      final unlimited = compactor.compact(
+        entries,
+        policy: const HistoryPolicy(),
+        dropWhenStillOver: true,
+      );
+      expect(unlimited.entries, same(entries));
+    });
+
+    test('with no other limit, a result over 6000 tokens is cleared', () {
+      final entries = [
+        _user(0, 'old'),
+        _call(0, 'c0', '{}'),
+        _result(0, 'c0', 'R' * 24000),
+        _assistant(0, 'old-answer'),
+        _user(1, 'recent'),
+        _assistant(1, 'recent-answer'),
+        _user(2, 'current'),
+      ];
+      final compacted = compactor.compact(
+        entries,
+        policy: const HistoryPolicy(olderTurns: OlderTurns.summarize),
+      );
+
+      expect(_tools(compacted.entries).single.message.content, placeholder);
+      expect(_turns(compacted.entries), [0, 1, 2]);
+      expect(compacted.droppedStaleChars, 24000 - placeholder.length);
+      expect(compacted.droppedTextChars, 0);
+    });
+
+    test('turns over maxTurns are removed whole, not shortened', () {
+      final entries = [
+        _user(0, 'U' * 50),
+        _call(0, 'c0', '{"q":"old"}'),
+        _result(0, 'c0', 'R' * 90),
+        _assistant(0, 'A' * 50),
+        _user(1, 'keep-full'),
+        _assistant(1, 'still-full'),
+        _user(2, 'current'),
+      ];
+      final compacted = compactor.compact(
+        entries,
+        policy: const HistoryPolicy(
+          maxTurns: 1,
+          keepRecentTurns: 1,
+          olderTurns: OlderTurns.summarize,
+          shortenToChars: 20,
+        ),
+      );
+
+      expect(_turns(compacted.entries), [1, 2]);
+      expect(compacted.droppedStaleChars, 90);
+      expect(compacted.droppedTextChars, 50 + '{"q":"old"}'.length + 50);
+      expect(compacted.diagnostics, isEmpty);
+    });
+
+    test('carriedChars counts in the over-limit and target checks', () {
+      final entries = [
+        for (var i = 0; i < 5; i++) ...[
+          _user(i, 'u$i-${'p' * 28}'),
+          _assistant(i, 'a$i-${'q' * 28}'),
+        ],
+        _user(5, 'now'),
+      ];
+      // 313 characters alone is 78 estimated tokens: under the limit of
+      // 100 and under the 0.8 target, so nothing changes.
+      const policy = HistoryPolicy(
+        maxTokens: 100,
+        olderTurns: OlderTurns.summarize,
+        shortenToChars: 20,
+        keepRecentTurns: 1,
+      );
+      final alone = compactor.compact(entries, policy: policy);
+      expect(alone.entries.map(_snapshot), entries.map(_snapshot));
+      expect(alone.droppedTextChars, 0);
+
+      // With 100 carried characters the whole is over the limit, and the
+      // target is 320 characters including them: every unprotected turn is
+      // shortened. That reaches 225, still over the target, because the
+      // most recent completed turn is protected and stays in full.
+      final carried = compactor.compact(
+        entries,
+        policy: policy,
+        carriedChars: 100,
+      );
+      expect(_turns(carried.entries), [0, 1, 2, 3, 4, 5]);
+      expect(
+        _contents(carried.entries.where((entry) => entry.turn <= 3)),
+        everyElement(hasLength(20)),
+      );
+      expect(_chars(carried.entries), 225);
+      expect(_contents(carried.entries), contains('now'));
+      // Only history is reduced: the removed text is history text, and the
+      // carried characters never appear in the output or the savings.
+      expect(carried.droppedTextChars, 4 * 22);
+      expect(carried.droppedStaleChars, 0);
+      _expectNoForeignText(entries, carried.entries);
+    });
+
+    test('carriedChars is part of the HistoryLimitUnmet estimate', () {
+      final entries = [
+        _user(0, 'P' * 400),
+        _assistant(0, 'Q' * 400),
+        _user(1, 'C' * 40),
+      ];
+      const policy = HistoryPolicy(maxTokens: 10, keepRecentTurns: 1);
+
+      final alone = compactor.compact(entries, policy: policy);
+      final carried = compactor.compact(
+        entries,
+        policy: policy,
+        carriedChars: 80,
+        dropWhenStillOver: true,
+      );
+
+      expect(
+        alone.diagnostics.whereType<HistoryLimitUnmet>().single.estimatedTokens,
+        840 ~/ 4,
+      );
+      expect(carried.entries.map(_snapshot), entries.map(_snapshot));
+      expect(carried.droppedStaleChars, 0);
+      expect(carried.droppedTextChars, 0);
+      expect(
+        carried.diagnostics.whereType<HistoryLimitUnmet>().single,
+        isA<HistoryLimitUnmet>()
+            .having((diag) => diag.estimatedTokens, 'estimatedTokens', 920 ~/ 4)
+            .having((diag) => diag.limit, 'limit', 10),
+      );
+    });
+
+    test('the token limit treats summarize as shorten', () {
+      final entries = [
+        _user(0, 'U' * 300),
+        _call(0, 'c0', '{}'),
+        _result(0, 'c0', 'r' * 50),
+        _assistant(0, 'A' * 300),
+        _user(1, 'U' * 200),
+        _assistant(1, 'B' * 200),
+        _user(2, 'NOW'),
+      ];
+      HistoryCompaction run(OlderTurns olderTurns) => compactor.compact(
+        entries,
+        policy: HistoryPolicy(
+          maxTokens: 60,
+          keepRecentTurns: 0,
+          olderTurns: olderTurns,
+          shortenToChars: 20,
+        ),
+        carriedChars: 20,
+      );
+
+      final shortened = run(OlderTurns.shorten);
+      final summarized = run(OlderTurns.summarize);
+      final dropped = run(OlderTurns.drop);
+
+      expect(shortened.diagnostics, isEmpty);
+      expect(shortened.droppedTextChars, greaterThan(0));
+      expect(
+        summarized.entries.map(_snapshot),
+        shortened.entries.map(_snapshot),
+      );
+      expect(summarized.droppedStaleChars, shortened.droppedStaleChars);
+      expect(summarized.droppedTextChars, shortened.droppedTextChars);
+      expect(
+        summarized.diagnostics.map((diag) => diag.toString()),
+        shortened.diagnostics.map((diag) => diag.toString()),
+      );
+      // Drop is a different result and stays what it was: whole turns go,
+      // including one that shortening would have kept in short.
+      expect(_turns(dropped.entries), [2]);
+      expect(dropped.entries.single.message.content, 'NOW');
+    });
+  });
 }
 
 List<HistoryEntry> _conversation() {

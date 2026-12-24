@@ -1,3 +1,4 @@
+import '../events/agent_event.dart';
 import '../provider/messages.dart';
 
 /// One history message plus the sizes later savings accounting reads.
@@ -14,6 +15,7 @@ class HistoryEntry {
     required this.shapedChars,
     this.cleared = false,
     this.partial = false,
+    this.outcome,
   });
 
   /// Index of the conversation turn this message belongs to.
@@ -34,4 +36,21 @@ class HistoryEntry {
   /// True for assistant text kept after a cancelled run. It stays in the
   /// history the model sees, but an export for saving leaves it out.
   final bool partial;
+
+  /// How the action of a tool result ended. Null for any other message, and
+  /// for a result whose outcome is not known.
+  final ActionStatus? outcome;
 }
+
+/// The word the model is told for [outcome]: in a cleared result, in the
+/// action list of a summary and in a summary request.
+///
+/// `invalidArguments` reads `not run`: the action did not run. A null
+/// outcome reads `unknown`.
+String outcomeWord(ActionStatus? outcome) => switch (outcome) {
+  ActionStatus.succeeded => 'succeeded',
+  ActionStatus.failed => 'failed',
+  ActionStatus.declined => 'declined by the user',
+  ActionStatus.invalidArguments => 'not run',
+  null => 'unknown',
+};

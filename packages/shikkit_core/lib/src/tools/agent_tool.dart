@@ -6,6 +6,18 @@ import 'param_schema.dart';
 
 final RegExp _toolName = RegExp(r'^[a-zA-Z0-9_]{1,64}$');
 
+/// How an action that returned ended, as its outcome function reports it.
+enum ReturnedOutcome {
+  /// The action did what it was asked to.
+  succeeded,
+
+  /// The action ran and did not do it.
+  failed,
+
+  /// The result does not say.
+  unknown,
+}
+
 /// One action the model may call.
 class AgentTool {
   /// Creates a tool.
@@ -22,6 +34,7 @@ class AgentTool {
     this.resultView,
     this.availableWhen,
     this.confirmationText,
+    this.outcomeOf,
   }) : name = _checkName(name),
        params = List<ParamSpec>.unmodifiable(params);
 
@@ -67,12 +80,30 @@ class AgentTool {
   /// the card resolves its text.
   final String? confirmationText;
 
+  /// Says how the action ended from the value its handler returned.
+  ///
+  /// It runs once per returned result, with the raw value before any result
+  /// mapping, for actions the model asked for and actions started from the
+  /// interface. It is not run when the handler threw, when the user
+  /// declined, or when the action did not run. Without it a returned result
+  /// counts as [ReturnedOutcome.succeeded]; when it throws, the outcome is
+  /// unknown and the chat goes on.
+  ///
+  /// It changes only what the model is told later about this result: an old
+  /// result that is replaced by a short note keeps the outcome, and a
+  /// summary of earlier conversation lists it. The result the model first
+  /// receives, [ActionOutcome.status], the events and the result cards are
+  /// not changed. Give it to an action that reports a refusal by returning,
+  /// or the model is told the action succeeded.
+  final ReturnedOutcome Function(Object? result)? outcomeOf;
+
   /// True when the host must confirm this call before it runs.
   ///
   /// Critical actions always need confirmation.
   bool get needsConfirmation => requiresConfirmation || risk == Risk.critical;
 
-  /// Returns a copy with [resultMapper], [resultView], or [availableWhen] replaced.
+  /// Returns a copy with [resultMapper], [resultView], [availableWhen] or
+  /// [outcomeOf] replaced.
   ///
   /// Omitted arguments keep the current value. Name, description, parameters,
   /// handler, risk, and [requiresConfirmation] stay as they are, so
@@ -81,6 +112,7 @@ class AgentTool {
     Object? Function(Object? result)? resultMapper,
     ResultView? resultView,
     FutureOr<bool> Function()? availableWhen,
+    ReturnedOutcome Function(Object? result)? outcomeOf,
   }) {
     return AgentTool(
       name: name,
@@ -93,6 +125,7 @@ class AgentTool {
       resultView: resultView ?? this.resultView,
       availableWhen: availableWhen ?? this.availableWhen,
       confirmationText: confirmationText,
+      outcomeOf: outcomeOf ?? this.outcomeOf,
     );
   }
 

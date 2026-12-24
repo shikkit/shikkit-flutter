@@ -133,8 +133,10 @@ Pass `persistence` on the controller to store one conversation per signed-in use
 | Level | Setup | What a returning user sees |
 | --- | --- | --- |
 | `off` | omit `persistence` | nothing stored, nothing restored |
-| `show` | `mode: ConversationRestore.show` | the earlier transcript under an "Earlier conversation" divider; the assistant starts fresh |
-| `resume` | `mode: ConversationRestore.resume` | the earlier transcript, and the assistant continues from it |
+| `show` | `mode: ConversationRestore.show` | the earlier transcript under an "Earlier conversation" divider; the assistant starts fresh and knows nothing of it |
+| `resume` | `mode: ConversationRestore.resume` | the earlier transcript, and the assistant continues from it, with what it remembers of the chat's start |
+
+A long chat is summarized: once its history is at 75% of the limit, the conversation replaces the oldest turns by a summary written by one extra model call, so the assistant still knows what was said at the start (see **Summary of earlier conversation** in the `shikkit_core` README). That summary is part of the saved chat and is saved and restored with it. At `resume` the assistant gets it back. At `show` the earlier transcript is only shown: the assistant is told nothing of it, not of its summary, so use `resume` if the assistant should remember the start of a long chat.
 
 The ready-made store writes one plain JSON file per key. On a device, get the folder from `path_provider` (`getApplicationSupportDirectory()`); add that package to the host app, the kit does not depend on it.
 
@@ -170,13 +172,13 @@ Do not call `store.clear(key)` directly instead: an open chat saves again after 
 
 ### New chat
 
-At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar. `startNewChat()` — the same call the button makes — clears the stored record and then saves an empty one, cancels a running turn, and leaves the usage totals and the budget guard alone, so a new chat cannot reset a spend limit.
+At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar. `startNewChat()` — the same call the button makes — clears the stored record and then saves an empty one, cancels a running turn, and leaves the usage totals and the budget guard alone, so a new chat cannot reset a spend limit. The new chat holds no summary of the chat before, not even one that was still being written.
 
 ### What is and is not saved
 
-Saved: the transcript the user sees — user messages, complete assistant replies, and past action rows (action name, label, arguments, status, time) — plus the model history with the shaped (cost-bounded) tool results, so `resume` continues from what the model last saw.
+Saved: the transcript the user sees — user messages, complete assistant replies, and past action rows (action name, label, arguments, status, time) — plus the model history with the shaped (cost-bounded) tool results, so `resume` continues from what the model last saw. The summary of earlier conversation, when the chat has one, is the first two messages of that history.
 
-Never saved: pending confirmations, notices, streaming, stopped or incomplete replies, running actions, and results of actions without a codec.
+Never saved: pending confirmations, notices, streaming, stopped or incomplete replies, running actions, and results of actions without a codec. A summary that is still being written, or is written and not yet used, is not saved either; the messages it stands for still are, so nothing is lost.
 
 ### Result codecs
 
@@ -203,7 +205,7 @@ Saving a full result through a codec stores user data in plain text. What to sto
 
 ### Cost
 
-`off` and `show` add no tokens. `resume` sends the restored history — bounded by the conversation's history policy — plus a fixed dated line of about 40 tokens on every request. With `HistoryPolicy.unlimited` there is no bound.
+`off` and `show` add no tokens. `resume` sends the restored history — bounded by the conversation's history policy — plus a fixed dated line of about 40 tokens on every request. With `HistoryPolicy.unlimited` there is no bound. A long chat makes an occasional extra model call to write its summary, which makes the whole chat cheaper; to turn that off, set the conversation's history policy to `OlderTurns.shorten` or `OlderTurns.drop`, as the `shikkit_core` README describes.
 
 ## Quick replies
 
