@@ -1,6 +1,6 @@
 name: shikkit_ui
 description: "Drop-in chat interface for ShikKit assistants: streaming replies, confirmation cards, quick replies, theming, translations, and RTL."
-version: 0.7.1
+version: 0.7.2
 repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_ui
 homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_ui
 issue_tracker: https://github.com/shikkit/shikkit-flutter/issues
