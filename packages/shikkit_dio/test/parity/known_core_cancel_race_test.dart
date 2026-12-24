@@ -1,14 +1,15 @@
 @TestOn('vm')
-/// Repro for KI-1 (research.md §Known issues): core's `_readModel` cancel
-/// race, to be fixed by M1-8 / core 1.4.1.
+/// Regression guard for KI-1 (research.md §Known issues): core's `_readModel`
+/// used to lose a mid-body user cancel to a subscription-cancel race.
 ///
-/// A user cancel mid-SSE-body races core's `_readModel` subscription cancel
-/// against the abort-triggered stream error. The error can be thrown from
+/// A user cancel mid-SSE-body raced core's `_readModel` subscription cancel
+/// against the abort-triggered stream error. The error could be thrown from
 /// `OpenAiCompatibleProvider.completeStream` into an already-cancelled
-/// subscription: the caller sees an unhandled ProviderException and the turn
-/// never finishes. IOClient reproduces it identically — it is a core defect,
-/// not an adapter one. When the follow-up core spec fixes it, delete the
-/// `skip:` markers and these tests are the proof.
+/// subscription: the caller saw an unhandled ProviderException and the turn
+/// never finished. IOClient reproduced it identically — it was a core defect,
+/// not an adapter one. Core 1.10.1 ends a cancelled run at once, and these
+/// tests are the proof: the turn finishes cancelled with no failure, the
+/// stream closes, and the socket is closed, on both clients.
 library;
 
 import 'dart:async';
@@ -23,59 +24,57 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:test/test.dart';
 
-const _skip =
-    'KI-1 (research.md §Known issues): core _readModel cancel race; '
-    'fixed by M1-8 / core 1.4.1';
-
 void main() {
   final clients = <String, http.BaseClient Function()>{
     'IOClient': IOClient.new,
     'ShikKitDioClient': () => ShikKitDioClient(Dio()),
   };
   for (final entry in clients.entries) {
-    test('${entry.key}: a user cancel mid-body ends the turn cancelled '
-        '(correct behaviour once core is fixed)', () async {
-      final server = await _Server.bind(respond: _respondChunkThenStall);
-      addTearDown(server.dispose);
+    test(
+      '${entry.key}: a user cancel mid-body ends the turn cancelled',
+      () async {
+        final server = await _Server.bind(respond: _respondChunkThenStall);
+        addTearDown(server.dispose);
 
-      final provider = OpenAiCompatibleProvider(
-        ProviderConfig.proxy(
-          baseUrl: Uri.parse('http://127.0.0.1:${server.port}/v1'),
-          model: 'demo-model',
-          tokenProvider: () async => 'test-token',
-        ),
-        client: entry.value(),
-        timeout: const Duration(seconds: 10),
-        warningSink: (_) {},
-      );
-      final conversation = AgentConversation(
-        provider: provider,
-        tools: AgentToolRegistry(),
-        isAuthenticated: () async => true,
-      );
+        final provider = OpenAiCompatibleProvider(
+          ProviderConfig.proxy(
+            baseUrl: Uri.parse('http://127.0.0.1:${server.port}/v1'),
+            model: 'demo-model',
+            tokenProvider: () async => 'test-token',
+          ),
+          client: entry.value(),
+          timeout: const Duration(seconds: 10),
+          warningSink: (_) {},
+        );
+        final conversation = AgentConversation(
+          provider: provider,
+          tools: AgentToolRegistry(),
+          isAuthenticated: () async => true,
+        );
 
-      final cancellation = TurnCancellation();
-      TurnResult? turnResult;
-      await for (final event in conversation.sendStream(
-        'hello',
-        cancellation: cancellation,
-      )) {
-        if (event is TextDelta) {
-          cancellation.cancel();
+        final cancellation = TurnCancellation();
+        TurnResult? turnResult;
+        await for (final event in conversation.sendStream(
+          'hello',
+          cancellation: cancellation,
+        )) {
+          if (event is TextDelta) {
+            cancellation.cancel();
+          }
+          if (event is TurnFinished) {
+            turnResult = event.result;
+          }
         }
-        if (event is TurnFinished) {
-          turnResult = event.result;
-        }
-      }
 
-      final result = turnResult;
-      if (result == null) fail('the turn must finish');
-      expect(result.stopReason, TurnStopReason.cancelled);
-      expect(result.failure, isNull);
-      await server.connections.single.closed.future.timeout(
-        const Duration(seconds: 2),
-      );
-    }, skip: _skip);
+        final result = turnResult;
+        if (result == null) fail('the turn must finish');
+        expect(result.stopReason, TurnStopReason.cancelled);
+        expect(result.failure, isNull);
+        await server.connections.single.closed.future.timeout(
+          const Duration(seconds: 2),
+        );
+      },
+    );
   }
 }
 

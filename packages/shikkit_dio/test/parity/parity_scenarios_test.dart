@@ -3,10 +3,8 @@
 ///
 /// One scenario list, executed once per [clientFactories] entry against a
 /// fresh loopback server. Assertions are core-level (`TurnResult.stopReason`,
-/// failure kind, `ProviderFailure.resetAt`). Mid-body user cancel follows
-/// research.md §Known issues KI-1: the outcome string is compared, not an
-/// absolute cancelled turn. No `MockClient` — abort, timeout, and cancel
-/// scenarios use the real socket server (spec 012 D5).
+/// failure kind, `ProviderFailure.resetAt`). No `MockClient` — abort, timeout,
+/// and cancel scenarios use the real socket server (spec 012 D5).
 library;
 
 import 'dart:async';
@@ -170,8 +168,8 @@ void main() {
       // Cancel only after the request is on the wire, while the server is
       // still stalling. That is before any response headers. Empirically
       // IOClient yields cancelled / failure null (the SSE-loop race in
-      // research.md KI-1 does not apply: `_openStream` returns null on
-      // callerAborted). Absolute assertion, not the outcome-string fallback.
+      // research.md KI-1 did not apply here: `_openStream` returns null on
+      // callerAborted).
       final captures = <String, _Capture>{};
       for (final entry in clientFactories.entries) {
         final session = await _open(
@@ -202,23 +200,51 @@ void main() {
 
   group('p09 user cancel mid-body', () {
     test('both factories', () async {
-      // research.md §Known issues KI-1: core's `_readModel` cancels the
-      // completeStream subscription in the same turn the abort fires, so a
-      // mid-body user cancel currently yields no finished turn and an
-      // unhandled ProviderException — identically on IOClient. Do not assert
-      // cancelled / failure null. Same outcome-string approach as T019.
-      final outcomes = <String, String>{};
+      // The path research.md §Known issues KI-1 described: core used to await
+      // the provider's stream closing after a cancel, and a mid-body cancel
+      // lost the run to it — no finished turn and an unhandled error. Core
+      // ends a cancelled run at once now and ignores a close that fails or
+      // never finishes, so the turn finishes cancelled with no failure, the
+      // run's stream closes by itself, nothing reaches the app as an unhandled
+      // error, and the socket is closed.
+      final captures = <String, _Capture>{};
       for (final entry in clientFactories.entries) {
-        final run = await _runMidBodyCancelTurn(entry.value);
-        expect(run.socketClosed, isTrue, reason: entry.key);
-        outcomes[entry.key] = run.outcome;
+        final session = await _open(
+          factory: entry.value,
+          respond: respondChunkedThenStall,
+        );
+        Object? unhandled;
+        var unhandledCount = 0;
+        _Capture? capture;
+        try {
+          await runZonedGuarded(
+            () async {
+              capture = await _collect(session, cancelAtFirstDelta: true);
+            },
+            (Object error, StackTrace _) {
+              unhandledCount += 1;
+              unhandled = error;
+            },
+          );
+          final taken = capture!;
+          final result = _requireResult(taken);
+          expect(taken.deltas, [stalledDelta], reason: entry.key);
+          expect(
+            result.stopReason,
+            TurnStopReason.cancelled,
+            reason: entry.key,
+          );
+          expect(result.failure, isNull, reason: entry.key);
+          expect(taken.streamDone, isTrue, reason: entry.key);
+          expect(taken.streamError, isNull, reason: entry.key);
+          expect(unhandledCount, 0, reason: '$unhandled');
+          await _expectSocketsClosed(session.server);
+          captures[entry.key] = taken;
+        } finally {
+          await session.close();
+        }
       }
-      expect(
-        outcomes['IOClient'],
-        'delta|no-turn|no-done|unhandled:ProviderException',
-        reason: 'current core behaviour, research.md KI-1',
-      );
-      expect(outcomes['ShikKitDioClient'], outcomes['IOClient']);
+      _expectSame(captures);
     });
   });
 
@@ -241,8 +267,8 @@ void main() {
       _expectSame(timedOut);
 
       // (ii) User cancel after the request is received and before the
-      // provider timeout elapses. Pre-headers, so KI-1's SSE-loop race does
-      // not apply; IOClient yields cancelled / failure null.
+      // provider timeout elapses. Pre-headers, so KI-1's SSE-loop race did
+      // not apply; core yields cancelled / failure null.
       final cancelled = <String, _Capture>{};
       for (final entry in clientFactories.entries) {
         final session = await _open(
@@ -692,9 +718,12 @@ class _Capture {
   final Object? streamError;
 }
 
+/// Collects one run. With [cancelAtFirstDelta], the user cancels as soon as
+/// the first text delta arrives, while the server holds the body open.
 Future<_Capture> _collect(
   _Session session, {
   Duration limit = const Duration(seconds: 5),
+  bool cancelAtFirstDelta = false,
 }) async {
   final deltas = <String>[];
   bool? truncated;
@@ -706,7 +735,10 @@ Future<_Capture> _collect(
       .sendStream('hello', cancellation: session.cancellation)
       .listen(
         (event) {
-          if (event is TextDelta) deltas.add(event.text);
+          if (event is TextDelta) {
+            deltas.add(event.text);
+            if (cancelAtFirstDelta) session.cancellation.cancel();
+          }
           if (event is TextCompleted) truncated = event.truncated;
           if (event is TurnFinished) result = event.result;
         },
@@ -734,101 +766,4 @@ Future<_Capture> _collect(
     streamDone: streamDone,
     streamError: streamError,
   );
-}
-
-/// T019's outcome string: delta, turn/no-turn, done/no-done, unhandled type.
-/// Copied in shape from `shikkit_dio_client_test.dart` `_runMidBodyCancelTurn`.
-Future<({String outcome, bool socketClosed})> _runMidBodyCancelTurn(
-  ClientFactory factory,
-) async {
-  final server = await LoopbackServer.bind(respond: respondChunkedThenStall);
-  Object? unhandled;
-  var unhandledCount = 0;
-  TurnResult? turnResult;
-  var sawDelta = false;
-  var streamDone = false;
-
-  final client = factory();
-  await runZonedGuarded(
-    () async {
-      final provider = OpenAiCompatibleProvider(
-        ProviderConfig.proxy(
-          baseUrl: Uri.parse('http://127.0.0.1:${server.port}/v1'),
-          model: 'demo-model',
-          tokenProvider: () async => 'test-token',
-        ),
-        client: client,
-        timeout: const Duration(seconds: 10),
-        warningSink: (_) {},
-      );
-      final conversation = AgentConversation(
-        provider: provider,
-        tools: AgentToolRegistry(),
-        isAuthenticated: () async => true,
-      );
-      final cancellation = TurnCancellation();
-      final finished = Completer<void>();
-      late final StreamSubscription<AgentEvent> sub;
-      sub = conversation
-          .sendStream('hello', cancellation: cancellation)
-          .listen(
-            (event) {
-              if (event is TextDelta && !sawDelta) {
-                sawDelta = true;
-                cancellation.cancel();
-              }
-              if (event is TurnFinished) {
-                turnResult = event.result;
-                if (!finished.isCompleted) finished.complete();
-              }
-            },
-            onDone: () {
-              streamDone = true;
-              if (!finished.isCompleted) finished.complete();
-            },
-            onError: (Object error, StackTrace _) {
-              if (!finished.isCompleted) finished.complete();
-            },
-          );
-      await finished.future.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () {},
-      );
-      await sub.cancel().timeout(const Duration(seconds: 2), onTimeout: () {});
-      try {
-        await server.connections.single.closed.future.timeout(
-          const Duration(seconds: 2),
-        );
-      } on TimeoutException {
-        // Recorded below as socketClosed == false.
-      }
-    },
-    (Object error, StackTrace _) {
-      unhandledCount += 1;
-      unhandled = error;
-    },
-  );
-
-  try {
-    final socketClosed =
-        server.connections.length == 1 &&
-        server.connections.single.closed.isCompleted &&
-        server.openCount == 0;
-    final result = turnResult;
-    final outcome = [
-      sawDelta ? 'delta' : 'no-delta',
-      result == null
-          ? 'no-turn'
-          : 'turn:${result.stopReason.name}/'
-                'failure:${result.failure?.kind.name}',
-      streamDone ? 'done' : 'no-done',
-      unhandledCount == 0
-          ? 'no-unhandled'
-          : 'unhandled:${unhandled.runtimeType}',
-    ].join('|');
-    return (outcome: outcome, socketClosed: socketClosed);
-  } finally {
-    await server.dispose();
-    client.close();
-  }
 }
