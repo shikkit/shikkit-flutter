@@ -7,11 +7,19 @@ enum OlderTurns {
 
   /// Keep a short user and assistant pair.
   shorten,
+
+  /// Replace older turns by a summary written by one extra model call.
+  ///
+  /// While no summary is ready, older turns are shortened and then dropped,
+  /// as [shorten] does when dropping is allowed. With no [HistoryPolicy.maxTokens]
+  /// the limit is 6000 estimated tokens.
+  summarize,
 }
 
 /// Limits on how much earlier conversation is sent again.
 ///
-/// Every limit is optional. With none set, the policy changes nothing.
+/// Every limit is optional. With none set, the policy changes nothing, except
+/// that [OlderTurns.summarize] on its own keeps a limit of 6000.
 /// [maxTokens] is an estimate (characters ÷ 4) of history only.
 class HistoryPolicy {
   /// Creates a history policy.
@@ -59,17 +67,19 @@ class HistoryPolicy {
 
 /// The history policy a conversation uses when the developer sets none.
 ///
-/// Earlier conversation stays at or under 6000 estimated tokens, results
-/// older than two turns are cleared, older turns are shortened to a short
-/// user and assistant pair, and the oldest turns are left out when
-/// shortening is not enough. The current turn and the most recent
-/// completed turn are always sent in full. Hidden from the package export:
-/// hosts that want every turn sent should use [HistoryPolicy.unlimited].
+/// Earlier conversation stays at or under 6000 estimated tokens, and results
+/// older than two turns are cleared. Older turns are summarized: after a
+/// completed reply at 75% of the limit, one background model call replaces
+/// the oldest turns by a summary. Until a summary is ready, older turns are
+/// shortened to a short user and assistant pair and, when that is not
+/// enough, left out. The current turn and the most recent completed turn are
+/// always sent in full. Hidden from the package export: hosts that want
+/// every turn sent should use [HistoryPolicy.unlimited].
 @internal
 const standardHistoryPolicy = HistoryPolicy(
   maxTokens: 6000,
   staleResultAfterTurns: 2,
-  olderTurns: OlderTurns.shorten,
+  olderTurns: OlderTurns.summarize,
   shortenToChars: 200,
   keepRecentTurns: 1,
 );

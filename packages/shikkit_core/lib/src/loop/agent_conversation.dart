@@ -27,6 +27,7 @@ import '../tools/tool_registry.dart';
 import 'agent_limits.dart';
 import 'confirmation.dart';
 import 'history_entry.dart';
+import 'history_summary.dart';
 import 'turn_result.dart';
 
 /// Shown when [AgentProvider.complete] throws. Developer detail stays out.
@@ -112,10 +113,26 @@ const String _actionUnavailable = 'The action is currently unavailable.';
 /// conversation that offers it.
 const String _appStateName = 'app_state';
 
+/// Tool message for a handler that threw, when no error serializer is set.
+/// Recognised again when a chat is restored.
+const String _toolFailed = '{"error":"tool_execution_failed"}';
+
 /// Result sent for the state when the app fails to give it. Fixed text with
 /// no detail of the failure.
 const String _appStateUnavailable =
     '{"status":"error","code":"app_state_unavailable"}';
+
+/// Diagnostic text when the spending guard did not allow a summary.
+const String _summaryRefused =
+    'The summary of earlier conversation was not written: '
+    'refused by budget guard.';
+
+/// Diagnostic text when the summary reply held no usable text.
+const String _summaryEmpty =
+    'The summary of earlier conversation was not written: empty reply.';
+
+/// Turns after a failed summary's own before the next one may be requested.
+const int _summaryFailedRetryTurns = 10;
 
 /// How long the app has to answer [AgentConversation.currentState].
 const Duration _appStateLimit = Duration(seconds: 5);
@@ -236,6 +253,24 @@ class AgentConversation {
   var _nextQuickReply = 1;
   DateTime? _resumeDate;
 
+  /// Summary of the turns that were folded before this one. Null until the
+  /// first summary is used. Sent first in every request; never an entry of
+  /// [_history], so compaction cannot cut it.
+  Summary? _summary;
+
+  /// The summary being written, or written and waiting for the next run.
+  /// Null otherwise. At most one exists.
+  SummaryJob? _summaryJob;
+
+  /// First turn a summary may be requested again after one that failed.
+  int? _summaryRetryTurn;
+
+  /// Usage of the summary calls that finished since the last usage report,
+  /// added to the next turn that reports. Kept across a new chat: the calls
+  /// were made.
+  UsageReport? _pendingSummaryUsage;
+  _CachedTally _pendingSummaryCache = _CachedTally();
+
   /// Succeeded and failed handler results. Sync so a listener is notified
   /// before the run moves on, and so cancelling a run stream cannot drop the
   /// outcome. Broadcast: no buffering when nobody is listening, and [add]
@@ -341,8 +376,15 @@ class AgentConversation {
   /// (model-side) tool results only. Assistant text kept after a cancelled
   /// run is left out, also once compaction has passed over it. Later turns
   /// do not change an export already taken.
+  ///
+  /// When a summary of earlier conversation is in use, its two messages come
+  /// first, once; [importHistory] takes them back as that summary. A summary
+  /// still being written, or written and not yet used, is not part of it: the
+  /// turns it will replace still are.
   List<Message> exportHistory() {
+    final summary = _summary;
     return List<Message>.unmodifiable([
+      if (summary != null) ...summaryPair(summary),
       for (final entry in _history)
         if (!entry.partial) entry.message,
     ]);
@@ -368,6 +410,14 @@ class AgentConversation {
   /// carries the fixed dated resume line; an empty import clears the history,
   /// the line and the request-size memory, which is what a new chat needs.
   ///
+  /// A summary of earlier conversation belongs to one chat. The saved chat
+  /// starts with it when it has one, the first two messages of what
+  /// [exportHistory] returned; they are restored as that chat's summary and
+  /// no longer count as messages. The import discards any summary this
+  /// conversation had, and any still being written or waiting to be used: a
+  /// reply that arrives later is ignored. A new chat, an empty import, thus
+  /// holds none.
+  ///
   /// Throws [StateError] while a streamed run is in progress; wait for
   /// [whenConversationRunSettled] first.
   void importHistory(List<Message> messages, {required DateTime from}) {
@@ -377,20 +427,33 @@ class AgentConversation {
     // The whole list is checked before anything changes, with the same
     // stored-history rules the record reader applies.
     validateStoredHistory(messages);
-    if (messages.isEmpty) {
+    // The summary belongs to the chat that is left, not to the one that
+    // came before it. What is pending is usage of calls already made.
+    _summaryJob = null;
+    _summaryRetryTurn = null;
+    _summary = null;
+    var rest = messages;
+    if (messages.length >= 2) {
+      final restored = summaryOfPair(messages[0], messages[1]);
+      if (restored != null) {
+        _summary = restored;
+        rest = messages.sublist(2);
+      }
+    }
+    if (rest.isEmpty) {
       _history.clear();
-      _resumeDate = null;
+      _resumeDate = _summary == null ? null : from;
       _lastPromptTokens = null;
       _lastRequestCharacters = null;
       return;
     }
 
     final kept = <Message>[];
-    for (var i = 0; i < messages.length; i++) {
-      final message = messages[i];
+    for (var i = 0; i < rest.length; i++) {
+      final message = rest[i];
       // The results of one reply follow it directly.
       final answered = <String>{
-        for (final next in messages.skip(i + 1).takeWhile(_isToolMessage))
+        for (final next in rest.skip(i + 1).takeWhile(_isToolMessage))
           next.toolCallId!,
       };
       final calls = message.toolCalls;
@@ -452,12 +515,15 @@ class AgentConversation {
           message: message,
           fullChars: chars,
           shapedChars: chars,
+          outcome: message.role == MessageRole.tool
+              ? _restoredOutcomeOf(entries, message)
+              : null,
         ),
       );
     }
 
     // Quick-reply ids never repeat within a resumed history.
-    for (final message in messages) {
+    for (final message in rest) {
       final calls = message.toolCalls;
       if (calls == null) continue;
       for (final call in calls) {
@@ -475,7 +541,7 @@ class AgentConversation {
       ..addAll(entries);
     if (_nextTurn <= turn) _nextTurn = turn + 1;
     _currentTurn = turn;
-    _resumeDate = kept.isEmpty ? null : from;
+    _resumeDate = kept.isEmpty && _summary == null ? null : from;
     _lastPromptTokens = null;
     _lastRequestCharacters = null;
     // The policy applies at once. The resume date is set first so the
@@ -728,6 +794,7 @@ class AgentConversation {
           arguments: confirmed,
           status: ActionStatus.declined,
           toolContent: _userDeclined,
+          tool: tool,
         );
       }
     }
@@ -740,6 +807,7 @@ class AgentConversation {
         arguments: confirmed,
         status: ActionStatus.declined,
         toolContent: _userDeclined,
+        tool: tool,
       );
     }
 
@@ -761,6 +829,7 @@ class AgentConversation {
           arguments: confirmed,
           status: ActionStatus.declined,
           toolContent: _userDeclined,
+          tool: tool,
         );
       }
       if (!allowed) {
@@ -811,6 +880,7 @@ class AgentConversation {
         toolContent: shaped.json,
         fullChars: shaped.fullChars,
         shapedChars: shaped.shapedChars,
+        tool: tool,
       );
     } catch (error) {
       emit(costControls, ToolExecutionFailed(tool.name, error));
@@ -822,6 +892,7 @@ class AgentConversation {
         status: ActionStatus.failed,
         error: error.toString(),
         toolContent: _safeToolError(costControls, tool, error),
+        tool: tool,
       );
     }
   }
@@ -837,6 +908,7 @@ class AgentConversation {
     String? error,
     int? fullChars,
     int? shapedChars,
+    AgentTool? tool,
   }) {
     final outcome = _directOutcome(
       id: id,
@@ -865,8 +937,81 @@ class AgentConversation {
       _toolResult(id, toolContent),
       fullChars: fullChars,
       shapedChars: shapedChars,
+      // A result the handler returned is read by the outcome function; every
+      // other end of the run is its own outcome.
+      outcome: tool != null && status == ActionStatus.succeeded
+          ? _returnedOutcome(tool, result)
+          : status,
     );
     return outcome;
+  }
+
+  /// Outcome recorded for a result the handler of [tool] returned.
+  ///
+  /// Without an outcome function the result counts as succeeded. With one,
+  /// it reads the raw result once: `succeeded` and `failed` as they are,
+  /// `unknown` or a throw as not known. A throw shows nobody anything and
+  /// stops nothing.
+  ActionStatus? _returnedOutcome(AgentTool tool, Object? result) {
+    final outcomeOf = tool.outcomeOf;
+    if (outcomeOf == null) return ActionStatus.succeeded;
+    final ReturnedOutcome returned;
+    try {
+      returned = outcomeOf(result);
+    } catch (_) {
+      return null;
+    }
+    return switch (returned) {
+      ReturnedOutcome.succeeded => ActionStatus.succeeded,
+      ReturnedOutcome.failed => ActionStatus.failed,
+      ReturnedOutcome.unknown => null,
+    };
+  }
+
+  /// Outcome of the restored tool result [result], which follows [entries].
+  ///
+  /// The fixed texts of a declined, failed or not-run call are recognised
+  /// first. A cleared result keeps the outcome it states. Any other result
+  /// is succeeded only when its action is registered, has no outcome
+  /// function, and the chat has no error serializer: a custom failure text
+  /// looks like any other result. Otherwise the outcome is not known.
+  ActionStatus? _restoredOutcomeOf(List<HistoryEntry> entries, Message result) {
+    final content = result.content ?? '';
+    if (content == _userDeclined) return ActionStatus.declined;
+    if (content == _toolFailed) return ActionStatus.failed;
+    for (final prefix in const [
+      _actionUnavailable,
+      "Unknown tool '",
+      'Invalid arguments: ',
+      "Missing required parameter '",
+      "Parameter '",
+      "Unknown parameter '",
+    ]) {
+      if (content.startsWith(prefix)) return ActionStatus.invalidArguments;
+    }
+    final placeholder = HistoryCompactor.placeholder;
+    if (content.startsWith(placeholder)) {
+      final stated = content.substring(placeholder.length);
+      for (final status in ActionStatus.values) {
+        if (stated == ' Outcome: ${outcomeWord(status)}.') return status;
+      }
+      return null;
+    }
+    // The action of the nearest earlier call with this id.
+    final id = result.toolCallId;
+    AgentTool? tool;
+    search:
+    for (final entry in entries.reversed) {
+      for (final call in entry.message.toolCalls ?? const <ToolCall>[]) {
+        if (call.id != id) continue;
+        tool = _tools[call.name];
+        break search;
+      }
+    }
+    if (tool == null || tool.outcomeOf != null) return null;
+    return costControls?.errorSerializer == null
+        ? ActionStatus.succeeded
+        : null;
   }
 
   ActionOutcome _directOutcome({
@@ -959,6 +1104,9 @@ class AgentConversation {
     // check is repeated here.
     _checkAppStateName();
     final state = await _readAppState(cancellation);
+    // A summary that is ready belongs to the start of this run: the turns it
+    // replaced leave before the new message is added and compacted.
+    _applySummaryJob();
 
     // continueTurn resumes the last turn instead of opening a new one, so the
     // current user message and action results stay in the current turn and a
@@ -994,6 +1142,7 @@ class AgentConversation {
         userMessage: userMessage,
         calls: calls,
         events: events,
+        turnCache: turnCache,
         reportUsage: reportUsage ?? (!streaming || madeModelCall),
         failure: failure,
       );
@@ -1020,6 +1169,7 @@ class AgentConversation {
               policy: sizeRefusalPolicy,
               fixedChars: _fixedChars(),
               dropWhenStillOver: true,
+              carriedChars: _carriedChars,
             )
             .entries;
       }
@@ -1068,11 +1218,13 @@ class AgentConversation {
           shortenToChars: inUse.shortenToChars,
         );
         final refusedChars = _historyChars(_history);
+        final carriedChars = _carriedChars;
         final compacted = const HistoryCompactor().compact(
           _history,
           policy: tight,
           fixedChars: _fixedChars(),
           dropWhenStillOver: true,
+          carriedChars: carriedChars,
         );
         // Retry only when the view is really smaller: with nothing to
         // shorten, sending again would fail identically.
@@ -1094,7 +1246,10 @@ class AgentConversation {
           _lastRequestCharacters = requestCharacters;
           emit(
             costControls,
-            HistoryLimitUnmet(refusedChars ~/ 4, tight.maxTokens!),
+            HistoryLimitUnmet(
+              (refusedChars + carriedChars) ~/ 4,
+              tight.maxTokens!,
+            ),
           );
           read = await _readModel(
             request: request,
@@ -1277,9 +1432,10 @@ class AgentConversation {
   ///
   /// The pair is built for this request only and never enters [_history].
   /// Without a user message in [view], it goes at the end. A null [state]
-  /// gives the view's messages alone, as before.
+  /// adds nothing. The summary of earlier conversation, when one is in use,
+  /// is first, ahead of the view and of the state pair.
   List<Message> _requestHistory(List<HistoryEntry> view, String? state) {
-    final messages = [for (final entry in view) entry.message];
+    final messages = <Message>[for (final entry in view) entry.message];
     if (state != null) {
       var index = messages.length - 1;
       while (index >= 0 && messages[index].role != MessageRole.user) {
@@ -1290,6 +1446,8 @@ class AgentConversation {
         _appStatePair(state),
       );
     }
+    final summary = _summary;
+    if (summary != null) messages.insertAll(0, summaryPair(summary));
     return List<Message>.unmodifiable(messages);
   }
 
@@ -1354,12 +1512,26 @@ class AgentConversation {
     required TurnStopReason stopReason,
     required int steps,
     required UsageReport turn,
+    required _CachedTally turnCache,
     String? userMessage,
     List<ModelCallInfo> calls = const [],
     StreamController<AgentEvent>? events,
     bool reportUsage = true,
     ProviderFailure? failure,
   }) {
+    // A summary call adds no step and no call record: its usage is reported
+    // with the next turn that reports, in the turn and in the total.
+    final pending = _pendingSummaryUsage;
+    if (reportUsage && pending != null) {
+      _pendingSummaryUsage = null;
+      _pendingSummaryCache = _CachedTally();
+      _addCached(_conversationCache, pending);
+      turn = _addUsage(
+        turn,
+        pending,
+        cachedInputTokens: _addCached(turnCache, pending),
+      );
+    }
     _conversationUsage = _addUsage(
       _conversationUsage,
       turn,
@@ -1376,7 +1548,248 @@ class AgentConversation {
       failure: failure,
     );
     _emit(events, TurnFinished(result));
+    if (stopReason == TurnStopReason.completed) _startSummaryJob();
     return result;
+  }
+
+  /// Estimated-size basis of the summary pair in use. It is sent with the
+  /// history and counts toward its limit, though no pass can reduce it.
+  int get _carriedChars => summaryPairChars(_summary);
+
+  /// Requests a summary after a completed reply, when the history is at or
+  /// over 75% of its limit.
+  ///
+  /// Nothing starts under a policy that does not summarize, while a summary
+  /// is in progress or waiting to be used, before the retry turn after a
+  /// failed one, or when no turn can be folded. The spending guard is asked
+  /// before the call, like before a chat call. The call runs in the
+  /// background: it delays no reply, adds no event, no call record and no
+  /// step, and leaves the request-size memory alone.
+  void _startSummaryJob() {
+    if (_summaryJob != null) return;
+    final policy = costControls?.history ?? standardHistoryPolicy;
+    if (policy.olderTurns != OlderTurns.summarize) return;
+    final retryTurn = _summaryRetryTurn;
+    if (retryTurn != null && _currentTurn < retryTurn) return;
+    final limit = policy.maxTokens ?? 6000;
+    if ((_historyChars(_history) + _carriedChars) / 4 < 0.75 * limit) return;
+    final lastFoldedTurn = _lastFoldableTurn(policy, limit);
+    if (lastFoldedTurn == null) return;
+
+    final folded = [
+      for (final entry in _history)
+        if (entry.turn <= lastFoldedTurn) entry,
+    ];
+    // The list is written here, by the kit: the lines of the summary in
+    // use, then one line for each folded call of an action that changes
+    // data now. The text of the summary is what the model writes.
+    final job = SummaryJob(
+      startedAtTurn: _currentTurn,
+      lastFoldedTurn: lastFoldedTurn,
+      actions: summaryActionLines(
+        folded,
+        earlier: _summary?.actions ?? const [],
+        listed: (name) {
+          final tool = _tools[name];
+          return tool != null && tool.risk != Risk.read;
+        },
+      ),
+    );
+    final request = summaryRequest(
+      summarySoFar: _summary?.text ?? '',
+      folded: folded,
+    );
+    _summaryJob = job;
+    // The call is a model call like any other: the spending guard is asked
+    // first, and a refusal is one failed summary.
+    final characters = _requestCharacters(request);
+    StateError? refusal;
+    try {
+      refusal = _summaryRefusal(characters);
+    } catch (error) {
+      // The reply is complete: a guard that throws here fails the summary
+      // only, not the run.
+      refusal = StateError(
+        'The summary of earlier conversation was not written: '
+        'budget guard failed (${error.runtimeType}).',
+      );
+    }
+    if (refusal != null) {
+      _failSummaryJob(job, refusal);
+      return;
+    }
+    unawaited(_writeSummary(request, characters, job));
+  }
+
+  /// Why the spending guard does not allow a summary request of [characters]
+  /// serialized characters, or null when it does.
+  ///
+  /// A conversation budget guard blocks the chat for good once its `check`
+  /// says no, and a background call must not do that to the user's next
+  /// reply. So for that guard the summary's worst case is compared with the
+  /// room that is left first: with none, the summary counts as refused and
+  /// `check` is not asked. Any other guard is asked as a chat call is.
+  StateError? _summaryRefusal(int characters) {
+    final guard = budget;
+    if (guard == null) return null;
+    var projected = 0.0;
+    if (guard is ConversationBudgetGuard) {
+      projected = guard
+          .project(
+            requestCharacters: characters,
+            maxResponseTokens: summaryMaxTokens,
+            inputTokensHint: characters ~/ 4,
+          )
+          .estimatedCostUsd;
+      final roomGone =
+          guard.spentUsd >= guard.limitUsd ||
+          guard.spentUsd + projected > guard.limitUsd;
+      if (roomGone) return StateError(_summaryRefused);
+    }
+    return guard.check(projected) ? null : StateError(_summaryRefused);
+  }
+
+  /// Last turn a summary requested now would replace, or null when no turn
+  /// can be folded.
+  ///
+  /// Whole turns go, oldest first, until the rest of the history is at or
+  /// under 35% of [limit]. The summary already in use is not part of the
+  /// rest. The last `max(2, keepRecentTurns)` turns are never folded.
+  int? _lastFoldableTurn(HistoryPolicy policy, int limit) {
+    final charsOfTurn = <int, int>{};
+    for (final entry in _history) {
+      final turn = entry.turn;
+      charsOfTurn[turn] =
+          (charsOfTurn[turn] ?? 0) + _messageChars(entry.message);
+    }
+    final turns = charsOfTurn.keys.toList();
+    final protected = max(2, policy.keepRecentTurns);
+    final foldable = turns.length - protected;
+    if (foldable <= 0) return null;
+    final target = 0.35 * limit;
+    final historyChars = charsOfTurn.values.fold<int>(
+      0,
+      (sum, chars) => sum + chars,
+    );
+    var foldedChars = 0;
+    for (var i = 0; i < foldable; i++) {
+      if ((historyChars - foldedChars) / 4 <= target) {
+        return i == 0 ? null : turns[i - 1];
+      }
+      foldedChars += charsOfTurn[turns[i]]!;
+    }
+    return turns[foldable - 1];
+  }
+
+  /// Takes the reply of the summary [request] of [characters] serialized
+  /// characters for [job].
+  ///
+  /// Every reply counts only while [job] is still the conversation's: one
+  /// dropped since is ignored. The usage is recorded when the call returns,
+  /// whatever becomes of the result, because it was spent. A call that
+  /// failed, or a reply with no usable text, is one failed summary: it
+  /// leaves no job, so the shorten and drop rules apply meanwhile.
+  Future<void> _writeSummary(
+    ModelRequest request,
+    int characters,
+    SummaryJob job,
+  ) async {
+    try {
+      // The provider's synchronous throw lands in the same path as a
+      // failed future.
+      final response = await Future<ModelResponse>.sync(
+        () => _provider.complete(request),
+      );
+      _recordSummaryUsage(response, characters);
+      if (!identical(_summaryJob, job)) return;
+      final text = summaryTextOf(response);
+      if (text == null) {
+        _failSummaryJob(job, StateError(_summaryEmpty));
+        return;
+      }
+      job.result = Summary(text: text, actions: job.actions);
+    } catch (error) {
+      if (!identical(_summaryJob, job)) return;
+      // The type of what was thrown is named; its text may hold the
+      // request or the provider's detail, and is not passed on.
+      _failSummaryJob(
+        job,
+        StateError(
+          'The summary of earlier conversation was not written: '
+          'call failed (${error.runtimeType}).',
+        ),
+      );
+    }
+  }
+
+  /// Records the usage of a summary call that returned [response].
+  ///
+  /// The provider's figures when it gave any, else an estimate from the
+  /// request's size and the reply's length. The guard is told at once; the
+  /// usage waits in [_pendingSummaryUsage] for the next turn that reports.
+  /// The conversation's prompt-size memory is left alone: the next reply is
+  /// not projected from the summary's prompt.
+  void _recordSummaryUsage(ModelResponse response, int characters) {
+    final reported = response.usage;
+    final cached = reported?.cachedPromptTokens;
+    final inputTokens = reported?.promptTokens ?? characters ~/ 4;
+    final outputTokens =
+        reported?.completionTokens ?? (response.content ?? '').length ~/ 4;
+    final usage = UsageReport(
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      estimatedCostUsd: _priced(inputTokens, outputTokens, cached),
+      source: reported == null ? UsageSource.estimated : UsageSource.provider,
+      cachedInputTokens: cached,
+    );
+    budget?.record(usage);
+    _addCached(_pendingSummaryCache, usage);
+    final pending = _pendingSummaryUsage;
+    _pendingSummaryUsage = _addUsage(
+      pending ?? _zeroUsage,
+      usage,
+      cachedInputTokens: _pendingSummaryCache.value,
+    );
+  }
+
+  /// Ends [job] as failed, while it is still the conversation's.
+  ///
+  /// No summary is retried before the reply of the turn ten turns after the
+  /// one that started this. The developer's diagnostics get the reason; the
+  /// user is told nothing.
+  void _failSummaryJob(SummaryJob job, StateError error) {
+    if (!identical(_summaryJob, job)) return;
+    _summaryJob = null;
+    _summaryRetryTurn = job.startedAtTurn + _summaryFailedRetryTurns;
+    emit(costControls, ShapingFailed(earlierConversationName, error));
+  }
+
+  /// Uses a summary that is ready: its folded turns leave the history and
+  /// the pair takes their place.
+  ///
+  /// The removed tool-result characters count as cleared results. The other
+  /// removed characters count as history text, less what the pair grew.
+  void _applySummaryJob() {
+    final job = _summaryJob;
+    final summary = job?.result;
+    if (job == null || summary == null) return;
+    _summaryJob = null;
+    var toolChars = 0;
+    var otherChars = 0;
+    _history.removeWhere((entry) {
+      if (entry.turn > job.lastFoldedTurn) return false;
+      final chars = _messageChars(entry.message);
+      if (entry.message.role == MessageRole.tool) {
+        toolChars += chars;
+      } else {
+        otherChars += chars;
+      }
+      return true;
+    });
+    final growth = summaryPairChars(summary) - _carriedChars;
+    _summary = summary;
+    _droppedStaleChars += toolChars;
+    _droppedTextChars += max(0, otherChars - growth);
   }
 
   UsageReport _projectionFor(int characters) {
@@ -1385,7 +1798,10 @@ class AgentConversation {
       return guard.project(
         requestCharacters: characters,
         maxResponseTokens: limits.maxResponseTokens,
-        inputTokensHint: _inputTokensHint(characters),
+        // The guard's last prompt may be a summary request's, which says
+        // nothing about this reply. Without a scaled estimate, the
+        // conversation's own last prompt is the hint.
+        inputTokensHint: _inputTokensHint(characters) ?? _lastPromptTokens,
       );
     }
     final inputTokens = _lastPromptTokens ?? characters ~/ 4;
@@ -1524,7 +1940,10 @@ class AgentConversation {
           _invalidOutcome(call, _argumentMap(call.argumentsJson), text),
         ),
       );
-      _remember(_toolResult(call.id, text));
+      _remember(
+        _toolResult(call.id, text),
+        outcome: ActionStatus.invalidArguments,
+      );
       return;
     }
     if (!offeredNames.contains(tool.name) || !await _conditionAllows(tool)) {
@@ -1538,7 +1957,10 @@ class AgentConversation {
           ),
         ),
       );
-      _remember(_toolResult(call.id, _actionUnavailable));
+      _remember(
+        _toolResult(call.id, _actionUnavailable),
+        outcome: ActionStatus.invalidArguments,
+      );
       return;
     }
 
@@ -1548,13 +1970,19 @@ class AgentConversation {
     } on FormatException catch (error) {
       final text = 'Invalid arguments: ${error.message}';
       _emit(events, ActionFinished(_invalidOutcome(call, const {}, text)));
-      _remember(_toolResult(call.id, text));
+      _remember(
+        _toolResult(call.id, text),
+        outcome: ActionStatus.invalidArguments,
+      );
       return;
     }
     if (decoded is! Map) {
       const text = 'Invalid arguments: arguments must be a JSON object.';
       _emit(events, ActionFinished(_invalidOutcome(call, const {}, text)));
-      _remember(_toolResult(call.id, text));
+      _remember(
+        _toolResult(call.id, text),
+        outcome: ActionStatus.invalidArguments,
+      );
       return;
     }
 
@@ -1563,7 +1991,10 @@ class AgentConversation {
     if (problems.isNotEmpty) {
       final text = problems.join('\n');
       _emit(events, ActionFinished(_invalidOutcome(call, arguments, text)));
-      _remember(_toolResult(call.id, text));
+      _remember(
+        _toolResult(call.id, text),
+        outcome: ActionStatus.invalidArguments,
+      );
       return;
     }
 
@@ -1611,7 +2042,10 @@ class AgentConversation {
             ),
           ),
         );
-        _remember(_toolResult(call.id, _userDeclined));
+        _remember(
+          _toolResult(call.id, _userDeclined),
+          outcome: ActionStatus.declined,
+        );
         return;
       }
       // The approval may have taken time: check the condition again before
@@ -1629,7 +2063,10 @@ class AgentConversation {
             _invalidOutcome(call, confirmedArguments, _actionUnavailable),
           ),
         );
-        _remember(_toolResult(call.id, _actionUnavailable));
+        _remember(
+          _toolResult(call.id, _actionUnavailable),
+          outcome: ActionStatus.invalidArguments,
+        );
         return;
       }
     }
@@ -1645,7 +2082,10 @@ class AgentConversation {
           ),
         ),
       );
-      _remember(_toolResult(call.id, _userDeclined));
+      _remember(
+        _toolResult(call.id, _userDeclined),
+        outcome: ActionStatus.declined,
+      );
       return;
     }
 
@@ -1686,6 +2126,7 @@ class AgentConversation {
         _toolResult(call.id, shaped.json),
         fullChars: shaped.fullChars,
         shapedChars: shaped.shapedChars,
+        outcome: _returnedOutcome(tool, result),
       );
     } catch (error) {
       emit(costControls, ToolExecutionFailed(tool.name, error));
@@ -1699,6 +2140,7 @@ class AgentConversation {
       _emit(events, ActionFinished(outcome));
       _remember(
         _toolResult(call.id, _safeToolError(costControls, tool, error)),
+        outcome: ActionStatus.failed,
       );
     }
   }
@@ -1957,11 +2399,16 @@ class AgentConversation {
     }
   }
 
+  /// Adds [message] to the history of the current turn.
+  ///
+  /// [outcome] is how the action of a tool result ended; null when it is not
+  /// known and for every other message.
   void _remember(
     Message message, {
     int? fullChars,
     int? shapedChars,
     bool partial = false,
+    ActionStatus? outcome,
   }) {
     final chars = _messageChars(message);
     _history.add(
@@ -1971,6 +2418,7 @@ class AgentConversation {
         fullChars: fullChars ?? chars,
         shapedChars: shapedChars ?? chars,
         partial: partial,
+        outcome: outcome,
       ),
     );
   }
@@ -2098,7 +2546,12 @@ class AgentConversation {
       _history,
       policy: configured ?? standardHistoryPolicy,
       fixedChars: _fixedChars(),
-      dropWhenStillOver: configured == null,
+      // Only the standard policy and one that summarizes may drop whole
+      // turns when shortening is not enough. An app's own shorten policy
+      // never drops.
+      dropWhenStillOver:
+          configured == null || configured.olderTurns == OlderTurns.summarize,
+      carriedChars: _carriedChars,
     );
     if (!identical(compacted.entries, _history)) {
       _history
@@ -2258,7 +2711,7 @@ String _safeToolError(CostControls? controls, AgentTool tool, Object error) {
       // Fall through to the default payload.
     }
   }
-  return jsonEncode(const {'error': 'tool_execution_failed'});
+  return _toolFailed;
 }
 
 /// One model call as seen by the turn runner.

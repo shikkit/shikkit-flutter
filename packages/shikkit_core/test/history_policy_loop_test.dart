@@ -152,11 +152,13 @@ void main() {
     }
 
     expect(resultBody.length, 82);
-    expect(turns[1].calls.first.savings.staleResultTokens, 11);
+    // A cleared result keeps its outcome, so it saves 24 of the 82
+    // characters, not 44.
+    expect(turns[1].calls.first.savings.staleResultTokens, 6);
     expect(turns[1].calls.first.savings.historyTextTokens, 0);
-    expect(turns[2].calls.first.savings.staleResultTokens, 31);
+    expect(turns[2].calls.first.savings.staleResultTokens, 26);
     expect(turns[2].calls.first.savings.historyTextTokens, 1);
-    expect(turns[1].calls.last.savings.staleResultTokens, 11);
+    expect(turns[1].calls.last.savings.staleResultTokens, 6);
     expect(turns[2].calls.last.savings.historyTextTokens, 1);
   });
 

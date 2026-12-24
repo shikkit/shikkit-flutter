@@ -230,7 +230,7 @@ Records nest at most three levels deep (a list of records counts as one level); 
 
 ## Cost controls
 
-Pass `costControls` on `AgentConversation`. With no history setting — including `CostControls()` without `history` — the conversation applies a standard policy that keeps earlier conversation at or under 6000 estimated tokens; pass `HistoryPolicy.unlimited` to send everything. A `ResultView` on one action still applies when `costControls` is null, and the 8000-character result ceiling applies with and without cost controls.
+Pass `costControls` on `AgentConversation`. With no history setting — including `CostControls()` without `history` — the conversation applies a standard policy that keeps earlier conversation at or under 6000 estimated tokens and, in a long chat, replaces the oldest turns by a summary written by one extra model call; pass `HistoryPolicy.unlimited` to send everything. A `ResultView` on one action still applies when `costControls` is null, and the 8000-character result ceiling applies with and without cost controls.
 
 ### ResultView
 
@@ -273,14 +273,72 @@ final conversation = AgentConversation(
       maxTokens: 4000,
       staleResultAfterTurns: 2,
       keepRecentTurns: 1,
-      olderTurns: OlderTurns.drop,
+      olderTurns: OlderTurns.summarize,
       shortenToChars: 200,
     ),
   ),
 );
 ```
 
-A conversation with no `history` setting uses a standard policy: `maxTokens: 6000`, `staleResultAfterTurns: 2`, `olderTurns: OlderTurns.shorten`, `shortenToChars: 200`, `keepRecentTurns: 1`, and the oldest unprotected turns dropped whole when shortening alone cannot reach the bound. Nothing disappears from what the user sees; only the request is smaller. Pass `history: HistoryPolicy.unlimited` to send the full conversation every time, which matches the behavior before the default existed apart from the result ceiling.
+A conversation with no `history` setting uses a standard policy: `maxTokens: 6000`, `staleResultAfterTurns: 2`, `olderTurns: OlderTurns.summarize`, `shortenToChars: 200`, `keepRecentTurns: 1`. Results older than two turns are cleared first, then older turns are summarized (see the next section); until a summary is ready they are shortened, and the oldest unprotected turns are dropped whole when shortening alone cannot reach the bound. Nothing disappears from what the user sees; only the request is smaller. Pass `history: HistoryPolicy.unlimited` to send the full conversation every time, which matches the behavior before the default existed apart from the result ceiling.
+
+A `history` setting of your own is applied as written and makes no summary call unless it sets `olderTurns: OlderTurns.summarize`. `OlderTurns.drop` removes whole unprotected turns after stale results are cleared, `OlderTurns.shorten` keeps a short user and assistant pair and never drops a turn, and `OlderTurns.summarize` summarizes, shortening and then dropping while no summary is ready. A policy that summarizes and sets no `maxTokens` has a limit of 6000 estimated tokens. `maxTurns` keeps its meaning under every value: turns past the count are removed whole, and they are not summarized.
+
+### Summary of earlier conversation
+
+With `olderTurns: OlderTurns.summarize`, a long chat is summarized instead of only cut, so the assistant still knows what was said at its start.
+
+- **When.** After a reply that completed, when the history is at 75% of its limit (4500 estimated tokens for the standard policy) or more, the conversation makes one model call in the background with its own provider. The call folds whole turns from the oldest until the rest is at about 35% of the limit, and never the last two turns (more when `keepRecentTurns` is higher than two). No reply waits for it, one is written at a time, and it is used from the next message the user sends. A reply that failed or was stopped starts none.
+- **What the model receives.** The folded turns leave the history. In their place, first in every request, is the result of a call named `earlier_conversation`: a fixed note, the summary text (at most 2400 characters) and an action list. The kit writes the list itself: one line for each folded action that changes data (`risk` `write` or `critical`), with its name, arguments and outcome, the last 40 lines. A later summary takes the earlier one in, so there is never more than one.
+- **Cost.** One extra call per summary, with no tools and at most 1024 output tokens. In a trial of 130 messages it came to 1 to 4 extra calls, 1.6% to 5.6% of what the chat spent, and the whole chat was 11% to 16% cheaper because each request carried less. These are estimates without prompt-cache discounts; each new summary also changes the start of the history, so the provider's cache of it is rebuilt once. The spending guard (`BudgetGuard`) is asked before the call and told its usage, which is added to the usage reported for the next message. The call is never streamed and adds no step, event or call record.
+- **What the user sees.** Nothing: no row, text, progress sign or setting.
+- **When it fails.** A provider error, a refusal by the spending guard or an empty reply costs the user nothing. The chat goes on with the shorten and drop rules, `onDiagnostic` receives one `ShapingFailed` whose `toolName` is `earlier_conversation`, and the next try is ten turns later. Over the limit with no summary ready, older turns are shortened and then dropped, as before.
+- **One chat.** The summary belongs to one chat and is not memory across chats. It is saved and restored with the chat, as the first two messages of `exportHistory()`. A new chat (an empty `importHistory`) or any other import discards the summary of the chat before, including one still being written.
+- **Reserved name.** Do not register an action named `earlier_conversation`: that name carries the summary.
+
+To turn it off, set the history policy to shorten or to drop, or send everything:
+
+```dart
+costControls: const CostControls(
+  // The standard policy as it was before summaries: no extra call, and old
+  // turns are only cut.
+  history: HistoryPolicy(
+    maxTokens: 6000,
+    staleResultAfterTurns: 2,
+    olderTurns: OlderTurns.shorten,
+    shortenToChars: 200,
+    keepRecentTurns: 1,
+  ),
+),
+```
+
+A test with a fake provider that scripts a fixed queue of replies can see one more `complete` call in a long chat. The request is recognized by its `system` text, which starts with `You keep the memory of a chat assistant.`; answer it with its own reply or an error.
+
+### Outcome of an action result
+
+How an action ended is kept with its result, so the assistant can still tell whether an earlier action succeeded, failed, was declined by the user or did not run. A result that is cleared reads `[Earlier result omitted to save cost.]` followed, when the outcome is known, by one space and `Outcome: succeeded.`, `Outcome: failed.`, `Outcome: declined by the user.` or `Outcome: not run.` The same outcome is in the action list of a summary. An outcome that cannot be known states none in a cleared result and reads `unknown` in the action list.
+
+A handler that throws failed, and a handler that returns succeeded. An action that reports a refusal by returning a value needs an outcome function, or the model is told it succeeded:
+
+```dart
+AgentTool(
+  name: 'submit_order',
+  description: 'Submit the cart as an order',
+  params: const [],
+  risk: Risk.critical,
+  outcomeOf: (result) => switch (result) {
+    Order() => ReturnedOutcome.succeeded,
+    Notice(code: 'unknown_outcome') => ReturnedOutcome.unknown,
+    Notice() => ReturnedOutcome.failed,
+    _ => ReturnedOutcome.unknown,
+  },
+  handler: (args, ctx) => store.submit(args),
+);
+```
+
+`outcomeOf` runs once per returned result, with the raw value before any result mapping, for actions the model asked for and for actions started from the interface. It does not run when the handler threw, when the user declined or when the action did not run. A throw inside it means unknown and the chat goes on. It changes only what the model is told later about this result: the result the model first receives, the outcome stream, the events and the result cards stay as they are. It is not an annotation field: give a generated action one with `AgentTool.copyWith(outcomeOf: ...)`, as for `availableWhen`.
+
+In a restored chat the outcome is recovered only when it can be told for certain: from the fixed declined, failed and not-run texts and from a cleared result. An uncleared result of an action that has an outcome function counts as unknown, and so does one of an action that is not registered at the time of the restore.
 
 When the relay refuses a request as too large (HTTP 413), the conversation retries exactly once with a tighter, request-only view of the same history — half the token bound in use (floor 500), results kept for one turn — without running any action again and without changing the stored history. A second refusal ends the turn with the provider error. The refusal is reported once as `HistoryLimitUnmet` through `onDiagnostic`.
 
@@ -290,17 +348,17 @@ Starting values:
 - `maxTokens: 4000` — history-only ceiling (characters ÷ 4), about 16 KB of replayed turns, so a long chat stops growing with every turn.
 - `staleResultAfterTurns: 2` — tool results older than two completed turns are replaced first, which is where most of the prompt growth sits.
 - `keepRecentTurns: 1` — the latest completed turn stays verbatim; the turn in progress is always left alone.
-- `olderTurns: OlderTurns.drop` — whole unprotected turns are removed after stale results are cleared, which removes more than a shortened recap.
-- `shortenToChars: 200` — used only when `olderTurns` is `OlderTurns.shorten`; two hundred characters is a one-line reminder of that turn (minimum 20).
+- `olderTurns` — what happens to unprotected turns after stale results are cleared. `OlderTurns.drop` removes them whole, which removes more than a shortened recap; `OlderTurns.shorten` keeps a short user and assistant pair; `OlderTurns.summarize` replaces them by a summary, and shortens and then drops them while no summary is ready.
+- `shortenToChars: 200` — used when `olderTurns` is `OlderTurns.shorten` or `OlderTurns.summarize`; two hundred characters is a one-line reminder of that turn (minimum 20).
 - Leave `maxTurns` unset at first — the token ceiling is enough until you want a hard turn window regardless of size.
 
-`HistoryPolicy` with none of `maxTurns`, `maxTokens`, or `staleResultAfterTurns` set changes nothing. Compaction runs once at the start of `send`, after the new user message and before the first model call, so every call inside that turn shares one history prefix. Stale tool results become `[Earlier result omitted to save cost.]` before any user or assistant text is dropped or shortened. The current turn and the last `keepRecentTurns` completed turns are never modified.
+`HistoryPolicy` with none of `maxTurns`, `maxTokens`, or `staleResultAfterTurns` set changes nothing, except that `olderTurns: OlderTurns.summarize` on its own keeps a limit of 6000 estimated tokens. Compaction runs once at the start of `send`, after the new user message and before the first model call, so every call inside that turn shares one history prefix. Stale tool results become `[Earlier result omitted to save cost.]`, with the outcome of the action after it when known, before any user or assistant text is dropped or shortened. The current turn and the last `keepRecentTurns` completed turns are never modified.
 
 `onDiagnostic` receives `ShapingFailed`, `ViewMismatch`, `AvailabilityFailed`, `HistoryLimitUnmet`, and `FixedPartsExceedLimit`. A throw from the callback is ignored.
 
 ### availableWhen
 
-Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, or `availableWhen` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`. A UI-started run of a withheld action is refused the same way, before validation and confirmation. For an action that asks for confirmation, the condition is evaluated again after the approval and before the handler runs: a false result or a throw ends the call as unavailable exactly as a refusal — the handler does not run, the outcome is `invalidArguments` with the error `The action is currently unavailable.`, a model-requested call receives that text as its tool result, a UI-started run adds nothing to the history, and a throw also emits `AvailabilityFailed`. Cancelling while the second check is pending declines the call as any cancellation does; a rejected card, an action without a condition, and an action without a confirmation behave as before. `conversation.isActionAvailable(name)` answers whether an action may run right now — false for an unregistered name, a false condition, or a throw — which is what a chat screen reads before offering a chip.
+Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, `availableWhen` or `outcomeOf` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`. A UI-started run of a withheld action is refused the same way, before validation and confirmation. For an action that asks for confirmation, the condition is evaluated again after the approval and before the handler runs: a false result or a throw ends the call as unavailable exactly as a refusal — the handler does not run, the outcome is `invalidArguments` with the error `The action is currently unavailable.`, a model-requested call receives that text as its tool result, a UI-started run adds nothing to the history, and a throw also emits `AvailabilityFailed`. Cancelling while the second check is pending declines the call as any cancellation does; a rejected card, an action without a condition, and an action without a confirmation behave as before. `conversation.isActionAvailable(name)` answers whether an action may run right now — false for an unregistered name, a false condition, or a throw — which is what a chat screen reads before offering a chip.
 
 ```dart
 registry.addAll([
@@ -465,9 +523,11 @@ It writes one JSON file per key, named by the SHA-256 hex of the UTF-8 key plus 
 
 ### exportHistory and importHistory
 
-`conversation.exportHistory()` returns an unmodifiable copy of the current model history — the shaped (cost-bounded) tool results included, partial assistant text kept after a cancel left out.
+`conversation.exportHistory()` returns an unmodifiable copy of the current model history — the shaped (cost-bounded) tool results included, partial assistant text kept after a cancel left out. When a summary of earlier conversation is in use, its two messages (a call named `earlier_conversation` and its result) come first, once. A summary still being written, or written and not yet used, is not part of the export: the turns it will replace still are.
 
 `conversation.importHistory(messages, from: date)` replaces the history with `messages`; an empty list clears it. A `system` role, a tool message without `toolCallId`, a tool message that answers no unanswered call of the closest earlier assistant message or answers one already answered, and tool calls on a non-assistant message each throw `FormatException` and leave the history unchanged. It throws `StateError` while a streamed run is active. Calls without a result are dropped, and an assistant message left with neither text nor calls is dropped too.
+
+A summary of earlier conversation is restored with the chat it belongs to: when `messages` start with the two messages of a summary, they become that chat's summary again and are no longer ordinary messages. Anything else that looks like them stays an ordinary message. Every import, empty or not, discards the summary this conversation had and any still being written, so a new chat holds none.
 
 After an import that leaves content, every request carries the line `Earlier messages in this conversation are from <YYYY-MM-DD>. Results in them may be out of date; run the action again for current data.` — the UTC date of `from` — between the host prompt and the built-in preamble. The history policy is applied to the imported history at once, and usage totals and the budget guard are not reset.
 

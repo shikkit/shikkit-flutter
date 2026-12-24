@@ -18,9 +18,12 @@ class CostControls {
 
   /// How earlier turns are compacted. Null applies the package's standard
   /// policy: earlier conversation stays at or under 6000 estimated tokens,
-  /// results older than two turns are cleared, and older turns are
-  /// shortened and, when that is not enough, left out. Set
-  /// `HistoryPolicy.unlimited` to send every turn instead.
+  /// results older than two turns are cleared, and older turns are replaced
+  /// by a summary written by one extra model call after a completed reply at
+  /// 75% of the limit. Until a summary is ready, older turns are shortened
+  /// and, when that is not enough, left out. A policy set here is applied as
+  /// written: one that does not use [OlderTurns.summarize] makes no summary
+  /// call. Set `HistoryPolicy.unlimited` to send every turn instead.
   final HistoryPolicy? history;
 
   /// Character ceiling for an action result when the action sets none.

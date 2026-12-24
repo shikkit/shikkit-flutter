@@ -5,14 +5,26 @@ import 'package:shikkit_core/src/cost/history_compactor.dart';
 import 'package:test/test.dart';
 
 import 'support/scripted_provider.dart';
+import 'support/summary_failing_provider.dart';
+
+/// A result cleared under the default policy: the placeholder and, since
+/// the action succeeded, its outcome.
+const _cleared = '${HistoryCompactor.placeholder} Outcome: succeeded.';
 
 /// The default history policy: with no history settings, earlier
 /// conversation stays bounded and stale results stop being resent.
+///
+/// The provider of a long chat is wrapped in [SummaryFailingProvider]: the
+/// default policy asks for a summary of older turns once the history is at
+/// 75% of the bound, and that call must not take a scripted reply. A summary
+/// that fails leaves the chat on the shorten and drop rules, which these
+/// tests bound.
 void main() {
   test(
     '50 turns of ceiling-size results stay within the default bound',
     () async {
-      final provider = ScriptedProvider(_turnScript(51));
+      final scripted = ScriptedProvider(_turnScript(51));
+      final provider = SummaryFailingProvider(scripted);
       var resultIndex = 0;
       final conversation = _conversation(
         provider,
@@ -24,23 +36,23 @@ void main() {
       }
       await conversation.send('final');
 
-      final request = provider.requests[100];
+      // Summaries were asked for, and none was written.
+      expect(provider.summaryRequests, isNotEmpty);
+      final request = scripted.requests[100];
       expect(request.history.last.content, 'final');
       final earlierChars = _chars(request.history) - 'final'.length;
       expect(earlierChars ~/ 4, lessThanOrEqualTo(6000));
       // No result older than two turns: everything but the last completed
-      // turn's result became the placeholder.
-      expect(
-        _toolTexts(
-          request,
-        ).where((text) => text != HistoryCompactor.placeholder),
-        [_shapedResult(49)],
-      );
+      // turn's result was cleared, keeping its outcome.
+      expect(_toolTexts(request).where((text) => text != _cleared), [
+        _shapedResult(49),
+      ]);
     },
   );
 
   test('300 turns keep the same bound', () async {
-    final provider = ScriptedProvider(_turnScript(301));
+    final scripted = ScriptedProvider(_turnScript(301));
+    final provider = SummaryFailingProvider(scripted);
     var resultIndex = 0;
     final conversation = _conversation(
       provider,
@@ -52,13 +64,13 @@ void main() {
     }
     await conversation.send('final');
 
-    final request = provider.requests[600];
+    expect(provider.summaryRequests, isNotEmpty);
+    final request = scripted.requests[600];
     final earlierChars = _chars(request.history) - 'final'.length;
     expect(earlierChars ~/ 4, lessThanOrEqualTo(6000));
-    expect(
-      _toolTexts(request).where((text) => text != HistoryCompactor.placeholder),
-      [_shapedResult(299)],
-    );
+    expect(_toolTexts(request).where((text) => text != _cleared), [
+      _shapedResult(299),
+    ]);
   });
 
   test('CostControls() without history uses the same default', () async {
@@ -103,7 +115,11 @@ void main() {
     final toolTexts = _toolTexts(request);
     expect(toolTexts, hasLength(50));
     expect(toolTexts.first, _shapedResult(0));
-    expect(toolTexts, isNot(contains(HistoryCompactor.placeholder)));
+    // No result is cleared, with or without an outcome.
+    expect(
+      toolTexts.any((text) => text.startsWith(HistoryCompactor.placeholder)),
+      isFalse,
+    );
     expect(_chars(request.history) ~/ 4, greaterThan(45000));
   });
 
@@ -217,10 +233,10 @@ void main() {
     final currentChars = _shapedResult(19).length + '{}'.length;
     final earlierChars = _chars(request.history) - currentChars;
     expect(earlierChars ~/ 4, lessThanOrEqualTo(6000));
-    expect(
-      _toolTexts(request).where((text) => text != HistoryCompactor.placeholder),
-      [_shapedResult(18), _shapedResult(19)],
-    );
+    expect(_toolTexts(request).where((text) => text != _cleared), [
+      _shapedResult(18),
+      _shapedResult(19),
+    ]);
   });
 
   test('a runActionStream run counts as a turn of its own', () async {
@@ -242,8 +258,8 @@ void main() {
 
     final request = provider.requests[4];
     expect(_toolTexts(request), [
-      HistoryCompactor.placeholder,
-      HistoryCompactor.placeholder,
+      _cleared,
+      _cleared,
       jsonEncode(quickReplyResult),
     ]);
   });
@@ -280,7 +296,7 @@ String _resultText(int turn, {int chars = 7900}) {
 String _shapedResult(int turn) => jsonEncode(_resultText(turn));
 
 AgentConversation _conversation(
-  ScriptedProvider provider, {
+  AgentProvider provider, {
   CostControls? costControls,
   AgentLimits limits = const AgentLimits(),
   Object? Function(Map<String, Object?> args, Object ctx)? handler,
