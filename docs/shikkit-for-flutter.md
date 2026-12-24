@@ -18,7 +18,7 @@ The key idea is an **annotation-based approach**: the host app developer annotat
 ### Goals
 - Drop-in integration into any Flutter app, regardless of backend, state management, or data models.
 - Turn any Dart function into an agent action using annotations.
-- Support multiple LLM providers; the developer owns the key and the provider choice.
+- Work with any LLM service that offers an OpenAI-compatible endpoint; the developer owns the key and the provider choice.
 - Keep LLM spend predictable and capped (budgets, limits, usage tracking).
 - Keep risky actions (such as placing an order) safe behind explicit user confirmation.
 
@@ -133,7 +133,7 @@ Both produce the same tool definition; on the generated path the handler receive
 |---|---|---|
 | `shikkit_annotations` | `@AgentAction`, `@Param`, `Risk`, etc. Pure Dart, tiny. | runtime |
 | `shikkit_generator` | `source_gen` builder | `dev_dependency` |
-| `shikkit_core` | Agent loop, provider adapters, budget guard, confirmation flow, and safety/commit primitives (untrusted-text sanitization, injection screening, opaque reference registry, two-phase commit store, commit ledger). Headless. | runtime |
+| `shikkit_core` | Agent loop, provider interface with one OpenAI-compatible adapter, budget guard, confirmation flow, and safety/commit primitives (untrusted-text sanitization, injection screening, opaque reference registry, two-phase commit store, commit ledger). Headless. | runtime |
 | `shikkit_ui` | Optional chat widget, themable, card builder registry | runtime (optional) |
 | `shikkit_dio` | Opt-in Dio transport adapter (`ShikKitDioClient`) for apps whose networking stack is already Dio. Pure Dart. | runtime (optional) |
 | `examples/b2c_commerce_starter` | B2C reference template: prompts, contracts, and product/cart/order cards to copy into a host app. Not a dependency. | non-published workspace example (`publish_to: none`) |
@@ -180,7 +180,7 @@ The first integration target is a real host app that stays in its original repo.
 
 ### Two layers
 
-1. **Generic kit layer (domain-agnostic):** annotations, generator, loop, adapters, budget guard, confirmation, and safety/commit primitives. Nothing here mentions products or carts, so non-commerce apps can use it too.
+1. **Generic kit layer (domain-agnostic):** annotations, generator, loop, provider adapter, budget guard, confirmation, and safety/commit primitives. Nothing here mentions products or carts, so non-commerce apps can use it too.
 2. **Domain presets (host-owned):** tuned system prompts, contracts, and ready-made chat cards belong to the host app. `examples/b2c_commerce_starter` is the B2C reference template, copied into the app rather than depended on.
 
 ### Agent loop (simplified)
@@ -201,16 +201,18 @@ user message
 | Host app variation | How the kit absorbs it |
 |---|---|
 | Backend (REST, GraphQL, Firebase, Shopify, WooCommerce, custom) | Annotated functions wrap whatever the app already calls. No backend changes required. |
-| Data models | Small standard DTOs (`id`, `title`, `price`, `image`); host maps its models via a `resultMapper`. |
+| Data models | The app keeps its own models. `resultMapper` or `resultView` on an action chooses what is sent back to the model. |
 | State management (Bloc, Riverpod, Provider, GetX) | Core is headless, exposing a plain `Stream` / `ChangeNotifier`. Thin adapters on request. |
-| Auth | Host provides a token provider / `userId` callback. Actions use the app's existing authenticated services. |
-| Navigation and theming | Chat widget inherits `Theme`; card builders overridable via a `Map<Type, WidgetBuilder>` registry. |
+| Auth | Host provides a token provider and an `isAuthenticated` check. Actions use the app's existing authenticated services. |
+| Navigation and theming | Chat widget inherits `Theme`; each action can supply its own result card (`ActionPresentation.resultCard`), registered by action name. |
 | Cart behavior (local vs server) | Host decides what `addToCart` means. A hook refreshes app UI after agent actions. |
 | Languages / RTL | All package strings localizable; RTL tested early. |
 | LLM provider and key | Injected by the developer: direct key or proxy URL. |
 
 ### Provider support
-Thin adapters using plain HTTP + SSE streaming for **OpenAI, Anthropic, Gemini**, and any **OpenAI-compatible** endpoint (OpenRouter, Groq, DeepSeek, Ollama). Internally, a normalized message/tool format hides provider differences and avoids heavy SDK dependencies.
+The kit ships one provider adapter, `OpenAiCompatibleProvider`: plain HTTP + SSE streaming for endpoints that speak the OpenAI chat-completions format. OpenRouter, Groq, DeepSeek and Ollama offer such endpoints; the kit is not tested against each of them, so check streaming and tool calls with the one you choose.
+
+There is no adapter for the native Anthropic or Gemini APIs. For another format, implement `AgentProvider` (or `StreamingAgentProvider` for streamed replies) in your app, or use proxy mode with a backend that translates the format. The internal message and tool format is provider-neutral, so the agent loop does not change.
 
 ---
 
@@ -233,15 +235,14 @@ Which backend stack should the reference proxy cover first? **Dart.** The wire c
 
 Cost is tokens × number of LLM round trips. A request like *"find a cheap blue jacket and order it"* can need 3–5 calls. Levers, roughly ordered by impact:
 
-1. **Cheap models by default.** Small/flash-tier models handle tool-calling over a few well-described tools. Support routing: small model for most turns, larger model on request or on failure.
+1. **Cheap models.** Small/flash-tier models handle tool-calling over a few well-described tools. The app sets the model name in `ProviderConfig`; the kit does not switch models by itself.
 2. **Prompt caching.** Order the prompt as: system prompt → tool definitions → history, so provider prefix caching applies.
 3. **Few, lean tools.** Tool schemas are billed on every call. Keep descriptions short; optionally expose only state-relevant tools (e.g. no `submitOrder` with an empty cart).
 4. **Shrink tool results.** Return the top 5 products with 4–5 fields, not full catalog JSON. A `resultMapper` on the annotation controls this. This is often the largest hidden cost.
-5. **History management.** Sliding window, summarization of old turns, dropping old tool results.
+5. **History management.** A limit on how much earlier conversation is sent, older turns shortened to a set length or left out, old tool results cleared. No model call is spent on this.
 6. **Hard limits.** Max iterations per turn, `max_tokens` cap, per-session and per-user daily budgets, kill switch.
 7. **Skip the LLM when possible.** Quick-reply chips and UI buttons can call actions directly.
 8. **Usage tracking.** Read token usage from each response, estimate cost using a configurable price table, and expose an `onUsage` callback plus a `BudgetGuard`.
-9. **Optional response caching** for repeated FAQ-style questions.
 
 ### Conversation cost controls
 
@@ -268,13 +269,13 @@ Every savings token figure is an estimate (characters ÷ 4). `CostSavings.estima
 | Risk | Mitigation |
 |---|---|
 | Key leakage / cost abuse | Proxy mode, per-user quotas |
-| Latency from multi-step tool loops | Streaming, parallel tool calls, small models |
+| Latency from multi-step tool loops | Streaming, small models, several tool calls handled in one step (they run one after another) |
 | Hallucinated arguments (wrong IDs) | Strict schemas, enums, validation, clear error messages fed back to the model |
 | Codegen edge cases (generics, nested types) | Limit supported types in v1, clear build errors |
-| Provider API differences | Normalized internal format with per-provider adapters |
+| Provider API differences | Normalized internal format behind the `AgentProvider` interface; one adapter is shipped (OpenAI-compatible) |
 | `build_runner` setup friction | Short quick-start, setup command, no-codegen fallback |
 | Support burden from many app architectures | Small, stable public API |
-| Rich results in chat (cards, not just text) | Typed results mapped to UI via the builder registry, decided early to avoid breaking changes |
+| Rich results in chat (cards, not just text) | Typed results mapped to UI via the builder registry by action name, decided early to avoid breaking changes |
 | Dependency drift (`analyzer`, `source_gen`, Flutter versions) | Pin supported ranges; test on stable and beta |
 | Backend needed for production | Ship the reference proxy for common stacks |
 
@@ -294,13 +295,13 @@ Partial overlap exists with Firebase AI Logic, `langchain_dart`, and Flutter's o
 ## 12. MVP Scope
 
 1. Annotations + generator (top-level functions)
-2. One OpenAI-compatible provider adapter, then Anthropic or Gemini
+2. One OpenAI-compatible provider adapter
 3. Agent loop with iteration cap, usage tracking, `BudgetGuard`
 4. Confirmation flow for critical actions
 5. Basic chat widget
 6. Reference proxy
 
-**After MVP:** remaining providers, history summarization, dynamic tool exposure, cost dashboard / debug overlay, more state-management adapters.
+**After MVP:** adapters for other provider formats, history summarization, dynamic tool exposure, cost dashboard / debug overlay, more state-management adapters.
 
 ---
 
