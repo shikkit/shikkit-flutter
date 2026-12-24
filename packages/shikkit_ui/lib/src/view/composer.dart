@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../controller/agent_chat_controller.dart';
+import '../controller/chat_entry.dart';
 import '../controller/chat_phase.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../theme/agent_chat_theme.dart';
@@ -40,6 +43,17 @@ class Composer extends StatefulWidget {
 class _ComposerState extends State<Composer> {
   final TextEditingController _text = TextEditingController();
 
+  /// The text of the send still waiting for its message to appear in the
+  /// chat, with the ids the chat held when it was sent.
+  ///
+  /// Null when nothing waits. The field is cleared once a new message with
+  /// that text appears, and only if it still holds exactly that text.
+  ({String text, Set<String> ids})? _sent;
+
+  /// Counts the sends made, so one that ends late cannot drop the memory of
+  /// a newer one.
+  var _sends = 0;
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +65,7 @@ class _ComposerState extends State<Composer> {
   void didUpdateWidget(Composer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.controller, widget.controller)) return;
+    _sent = null;
     if (!oldWidget.controller.isDisposed) {
       oldWidget.controller.removeListener(_onController);
     }
@@ -69,6 +84,25 @@ class _ComposerState extends State<Composer> {
 
   void _onController() {
     if (!mounted || widget.controller.isDisposed) return;
+    final sent = _sent;
+    if (sent != null) {
+      final controller = widget.controller;
+      // Rows of an earlier visit get ids of their own and may hold the same
+      // text; they are not the message that was sent.
+      final restored = chatRestoredEntryIds(controller);
+      final shown = controller.entries.any(
+        (entry) =>
+            entry is UserMessageEntry &&
+            entry.text == sent.text &&
+            !sent.ids.contains(entry.id) &&
+            !restored.contains(entry.id),
+      );
+      if (shown) {
+        // Whatever was typed since is not that message: it stays.
+        if (_text.text == sent.text) _text.clear();
+        _sent = null;
+      }
+    }
     setState(() {});
   }
 
@@ -78,10 +112,21 @@ class _ComposerState extends State<Composer> {
   }
 
   void _send() {
+    final controller = widget.controller;
     final text = _text.text;
-    if (text.trim().isEmpty || !widget.controller.canSend) return;
-    _text.clear();
-    widget.controller.send(text);
+    if (text.trim().isEmpty || !controller.canSend) return;
+    final count = ++_sends;
+    _sent = (
+      text: text,
+      ids: {for (final entry in controller.entries) entry.id},
+    );
+    // The text leaves the field only once its message is in the chat.
+    unawaited(
+      controller.send(text).whenComplete(() {
+        // That send is over: its message was shown, or it never will be.
+        if (_sends == count) _sent = null;
+      }),
+    );
   }
 
   @override

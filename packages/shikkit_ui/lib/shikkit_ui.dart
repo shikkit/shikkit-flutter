@@ -21,6 +21,7 @@ export 'src/controller/chat_persistence.dart'
         chatRestoreEpochCurrent,
         chatLoadStoredConversation,
         chatSaveStoredConversation,
+        chatTrackLeaveSave,
         chatClearStoredConversation;
 export 'src/controller/chat_entry.dart';
 export 'src/controller/chat_phase.dart';

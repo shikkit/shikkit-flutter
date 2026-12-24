@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shikkit_core/shikkit_core.dart';
 
 /// How a controller treats a conversation saved on an earlier visit.
@@ -86,17 +88,78 @@ bool chatRestoreEpochCurrent(ChatPersistence persistence, int noted) {
   return _queueFor(persistence)._epoch == noted;
 }
 
-/// Loads the stored record through the pair's queue.
+/// Saves a controller of the pair still has to make after its chat was left,
+/// by key and held on the store like [_recordQueues].
 ///
-/// Completes with the record, null when nothing is stored, the store's
-/// error, or a `TimeoutException` after [chatStoreCallLimit]. The caller
-/// decides what each outcome means.
-Future<StoredConversation?> chatLoadStoredConversation(
-  ChatPersistence persistence,
-) {
+/// A visit that ends while a run is active saves once that run has ended. The
+/// next visit of the same pair reads the record after that save, so the chat
+/// it restores holds what the last one finished.
+final Expando<Map<String, Future<void>>> _leaveSaves = Expando();
+
+/// The leave-save still pending for the pair, or null when there is none.
+Future<void>? _pendingLeaveSave(ChatPersistence persistence) {
+  final byKey =
+      _leaveSaves[persistence.store] ?? const <String, Future<void>>{};
+  return byKey[persistence.key];
+}
+
+/// Tracks [save], the save a controller of the pair makes after its chat was
+/// left.
+///
+/// A load of the same pair waits for it (see [chatLoadStoredConversation]).
+/// Each save is combined with the one tracked before it, so a load always
+/// waits for all of them. The tracked future never fails: a save reports its
+/// own error. The entry is dropped once that future completes, unless a
+/// newer save was tracked meanwhile.
+void chatTrackLeaveSave(ChatPersistence persistence, Future<void> save) {
+  Future<void> quietly(Future<void> future) =>
+      future.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  final byKey = _leaveSaves[persistence.store] ??= <String, Future<void>>{};
+  final pending = byKey[persistence.key];
+  final tracked = pending == null
+      ? quietly(save)
+      : Future.wait<void>([pending, quietly(save)]);
+  byKey[persistence.key] = tracked;
+  unawaited(
+    tracked.then((_) {
+      if (identical(byKey[persistence.key], tracked)) {
+        byKey.remove(persistence.key);
+      }
+    }),
+  );
+}
+
+/// Queues the read through the pair's queue, bounded like every store call.
+Future<StoredConversation?> _readStored(ChatPersistence persistence) {
   return _queueFor(persistence)
       ._enqueue(() => persistence.store.load(persistence.key))
       .timeout(chatStoreCallLimit);
+}
+
+/// Loads the stored record through the pair's queue.
+///
+/// A save a controller of the pair still has to make after its chat was left
+/// is awaited first, for at most [chatStoreCallLimit]: past that the record
+/// is read as it is. The wait sits outside the queue, so a clear or a new
+/// chat never waits behind it. With no such save nothing is awaited.
+///
+/// Completes with the record, null when nothing is stored, the store's
+/// error, or a `TimeoutException` when the store does not answer within
+/// [chatStoreCallLimit] of the read being queued. The caller decides what
+/// each outcome means.
+Future<StoredConversation?> chatLoadStoredConversation(
+  ChatPersistence persistence,
+) {
+  final leaveSave = _pendingLeaveSave(persistence);
+  if (leaveSave == null) return _readStored(persistence);
+  return () async {
+    try {
+      await leaveSave.timeout(chatStoreCallLimit);
+    } on TimeoutException {
+      // The chat just left is still being saved: read what is stored now.
+    }
+    return _readStored(persistence);
+  }();
 }
 
 /// Queues a save through the pair's queue.

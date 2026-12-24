@@ -54,7 +54,16 @@ class AgentChatController extends ChangeNotifier {
       _restoreEpoch = chatRestoreEpoch(persistence!);
       unawaited(_restoreSavedConversation());
     }
-    unawaited(refreshAuth());
+    // The check runs on its own here, with no caller to tell: a failure goes
+    // to the host's diagnostics instead of escaping as an unhandled error.
+    unawaited(
+      refreshAuth().then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stackTrace) {
+          _reportDiagnostic(error, stackTrace);
+        },
+      ),
+    );
   }
 
   final AgentConversation _conversation;
@@ -77,6 +86,9 @@ class AgentChatController extends ChangeNotifier {
 
   /// The pair's epoch noted when restoring began, read before every save so
   /// a chat another controller cleared never comes back.
+  ///
+  /// Minus one after a load the store could not answer, a value the pair
+  /// never holds, so that visit saves nothing over the unread record.
   var _restoreEpoch = 0;
 
   /// The one run that waits for loading to settle before starting.
@@ -128,13 +140,22 @@ class AgentChatController extends ChangeNotifier {
   /// Developer-facing failure hook.
   ///
   /// Invalid quick-reply arguments are reported here. The transcript shows a
-  /// generic failure instead of the validation text.
+  /// generic failure instead of the validation text. So is a sign-in check
+  /// that fails inside [send] or [runQuickReply], or the check made when the
+  /// controller is created: those calls then end without running anything.
   final void Function(Object error, StackTrace stackTrace)? onDiagnostic;
 
   final List<ChatEntry> _entries = [];
   ChatPhase _phase = ChatPhase.idle;
   ChatStopDetails? _lastStop;
   TurnCancellation? _token;
+
+  /// The newest run, from the moment it begins.
+  ///
+  /// Never cleared by a run ending: a stopped run can still report events
+  /// while the next one waits, and only the newest run may change the phase,
+  /// [lastStop], the notices, the offer to retry or a pending tap check.
+  TurnCancellation? _newestRun;
 
   /// Completes when the run [_consume] currently drains has fully unwound,
   /// including the window after [send] where the stream has not begun yet.
@@ -145,11 +166,28 @@ class AgentChatController extends ChangeNotifier {
   var _retryable = false;
   String? _lastDoneAction;
   var _disposed = false;
-  var _quickReply = false;
+
+  /// The run a quick reply started, while that run is in flight.
+  ///
+  /// Null when no quick reply runs. Only the run that set it clears it, so a
+  /// newer run never inherits it. While it is set and not cancelled another
+  /// tap is ignored: it would queue the same action behind the first.
+  TurnCancellation? _quickReply;
+
+  /// Whether a tapped reply's run has begun and is neither finished nor
+  /// cancelled.
+  bool get _quickReplyInFlight => _quickReply?.isCancelled == false;
+
   var _id = 0;
   var _releaseOutcomesAfterRun = false;
   var _notifications = 0;
   var _pendingTapCheck = false;
+
+  /// True while a send or a quick reply waits for its sign-in check.
+  ///
+  /// The turn belongs to that call meanwhile: no second run can be accepted
+  /// before the first one is known to be allowed.
+  var _checkingSignIn = false;
   StreamSubscription<ActionOutcome>? _outcomeSubscription;
 
   /// Availability snapshot of quick-reply actions: absent means pending,
@@ -183,11 +221,14 @@ class AgentChatController extends ChangeNotifier {
   /// A send is also allowed in the error phase, so a failure never leaves the
   /// user unable to keep chatting; the new turn ends the offer to retry.
   /// Still false while a tapped quick reply's availability condition is being
-  /// checked, so a slow condition cannot open a second run, and while a run
-  /// waits for a restore to settle: at most one run ever waits.
+  /// checked, so a slow condition cannot open a second run, while a send or
+  /// a quick reply waits for its sign-in check, and while a run waits for a
+  /// restore to settle or for an earlier run to end: at most one run ever
+  /// waits.
   bool get canSend =>
       (_phase == ChatPhase.idle || _phase == ChatPhase.error) &&
       !_pendingTapCheck &&
+      !_checkingSignIn &&
       _waitingRun == null;
 
   /// True when a model call can be cancelled.
@@ -199,9 +240,12 @@ class AgentChatController extends ChangeNotifier {
   /// True when [retry] will continue the last failed turn.
   ///
   /// Also false while a tapped quick reply's availability condition is being
-  /// checked.
+  /// checked, and while a send or a quick reply waits for its sign-in check.
   bool get canRetry =>
-      _phase == ChatPhase.error && _retryable && !_pendingTapCheck;
+      _phase == ChatPhase.error &&
+      _retryable &&
+      !_pendingTapCheck &&
+      !_checkingSignIn;
 
   /// True while a model call, action, or confirmation is in progress.
   bool get _busy =>
@@ -216,7 +260,8 @@ class AgentChatController extends ChangeNotifier {
   /// Re-checks [AgentConversation.isSignedIn].
   ///
   /// A signed-out result moves the phase to [ChatPhase.signedOut]. Signing
-  /// back in leaves that phase for [ChatPhase.idle].
+  /// back in leaves that phase for [ChatPhase.idle]. Unlike [send], a check
+  /// that fails throws to the caller.
   Future<void> refreshAuth() async {
     final signedIn = await _conversation.isSignedIn();
     if (_disposed) return;
@@ -241,8 +286,10 @@ class AgentChatController extends ChangeNotifier {
   ///
   /// A signed-out check runs first and does not add a user entry or contact
   /// the provider. Blank text and sends while [canSend] is false are ignored.
+  /// Sent while an earlier run is still ending, for example right after
+  /// [stop], the message appears at once and runs after that run has ended.
   Future<void> send(String text) async {
-    if (_disposed || text.trim().isEmpty) return;
+    if (_disposed || text.trim().isEmpty || _checkingSignIn) return;
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
     if (_phase == ChatPhase.idle || _phase == ChatPhase.signedOut) {
@@ -256,7 +303,23 @@ class AgentChatController extends ChangeNotifier {
       _lastStop = null;
       _retryable = false;
     }
-    final signedIn = await _conversation.isSignedIn();
+    // The turn is this call's while its check runs. One that could not be
+    // accepted when it was made is never accepted later.
+    final couldAccept = canSend || _phase == ChatPhase.signedOut;
+    final bool signedIn;
+    if (couldAccept) _checkingSignIn = true;
+    try {
+      signedIn = await _conversation.isSignedIn();
+    } on Object catch (error, stackTrace) {
+      // A failed check is the host's to look into. It is reported, and the
+      // chat stays usable.
+      _reportDiagnostic(error, stackTrace);
+      _notify();
+      return;
+    } finally {
+      // Only the call that took the turn gives it back.
+      if (couldAccept) _checkingSignIn = false;
+    }
     if (_disposed) return;
     if (!signedIn) {
       if (_phase != ChatPhase.budgetExceeded) {
@@ -274,24 +337,38 @@ class AgentChatController extends ChangeNotifier {
     if (_phase == ChatPhase.signedOut) {
       _setPhase(ChatPhase.idle);
     }
-    if (!canSend) return;
+    if (!couldAccept || !canSend) return;
     _retryable = false;
     _lastDoneAction = null;
     _add(UserMessageEntry(id: _nextId(), text: text));
     _setPhase(ChatPhase.thinking);
+    final token = _beginTurn();
+    Stream<AgentEvent> open() =>
+        _conversation.sendStream(text, cancellation: token);
     if (_restoreLoading || _newChatDrain != null) {
       // The message is already on screen; its run starts when loading or a
       // new chat's history clear settles, after the restored rows are
       // inserted before it.
       final generation = _chatGeneration;
-      final token = _beginTurn();
       _waitingRun = () async {
         if (_disposed || _chatGeneration != generation) return;
-        await _consume(_conversation.sendStream(text, cancellation: token));
+        await _consume(
+          open,
+          token: token,
+          waitsForConversation: true,
+          opensWhenCancelled: true,
+        );
       };
       return;
     }
-    await _consume(_conversation.sendStream(text, cancellation: _beginTurn()));
+    // Stopped while it waits, the message is still handed to the
+    // conversation: the history keeps it and no model call is made.
+    await _consume(
+      open,
+      token: token,
+      waitsForConversation: true,
+      opensWhenCancelled: true,
+    );
   }
 
   /// Cancels the in-progress model call and keeps any partial reply.
@@ -307,6 +384,9 @@ class AgentChatController extends ChangeNotifier {
     }
     _rejectPendingConfirmations();
     _token?.cancel();
+    // A tapped reply's check may still answer later. It must not keep Send
+    // and Retry off.
+    _pendingTapCheck = false;
     if (_disposed) return;
     _markStopped(notice: true);
     if (_phase == ChatPhase.budgetExceeded || _phase == ChatPhase.signedOut) {
@@ -353,25 +433,57 @@ class AgentChatController extends ChangeNotifier {
     _retryable = false;
     _lastDoneAction = null;
     _setPhase(ChatPhase.thinking);
-    await _consume(_conversation.continueTurn(cancellation: _beginTurn()));
+    final token = _beginTurn();
+    await _consume(
+      () => _conversation.continueTurn(cancellation: token),
+      token: token,
+    );
   }
 
   /// Runs [reply] directly, with no model call.
   ///
-  /// Ignored while a turn or action is already in progress, and while a
-  /// tapped reply's availability condition is still being checked. Still runs
-  /// when the phase is [ChatPhase.budgetExceeded]. A confirmation-required
-  /// action waits on the same gate as a chat-initiated call. A tap made
-  /// while a restore is loading waits for it to settle, like a send.
+  /// Ignored while a turn or action is already in progress, while an earlier
+  /// tapped reply's run is in flight, and while a tapped reply's
+  /// availability condition is still being checked. Still runs when the
+  /// phase is [ChatPhase.budgetExceeded]. A confirmation-required action
+  /// waits on the same gate as a chat-initiated call. A tap made while a
+  /// restore is loading waits for it to settle, like a send. Tapped right
+  /// after Stop, it waits for the stopped run of the same chat and can be
+  /// stopped while it waits.
   Future<void> runQuickReply(QuickReply reply) async {
-    if (_disposed || _busy || _pendingTapCheck || _waitingRun != null) return;
+    if (_disposed ||
+        _busy ||
+        _quickReplyInFlight ||
+        _checkingSignIn ||
+        _pendingTapCheck ||
+        _waitingRun != null) {
+      return;
+    }
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
     if (_phase == ChatPhase.idle || _phase == ChatPhase.signedOut) {
       _lastStop = null;
     }
-    final signedIn = await _conversation.isSignedIn();
-    if (_disposed || _busy || _pendingTapCheck || _waitingRun != null) {
+    // The turn is this call's while its check runs.
+    final bool signedIn;
+    _checkingSignIn = true;
+    try {
+      signedIn = await _conversation.isSignedIn();
+    } on Object catch (error, stackTrace) {
+      // A failed check is the host's to look into. It is reported, and the
+      // chat stays usable.
+      _reportDiagnostic(error, stackTrace);
+      _notify();
+      return;
+    } finally {
+      _checkingSignIn = false;
+    }
+    if (_disposed ||
+        _busy ||
+        _quickReplyInFlight ||
+        _checkingSignIn ||
+        _pendingTapCheck ||
+        _waitingRun != null) {
       _notifyLastStopChange(
         stopBefore: stopBefore,
         notificationsBefore: notificationsBefore,
@@ -392,9 +504,10 @@ class AgentChatController extends ChangeNotifier {
       return;
     }
 
+    final token = _beginTurn();
+    _quickReply = token;
     if (_restoreLoading || _newChatDrain != null) {
       final generation = _chatGeneration;
-      final token = _beginTurn();
       _waitingRun = () async {
         if (_disposed || _chatGeneration != generation) return;
         await _runQuickReplyStream(
@@ -406,12 +519,7 @@ class AgentChatController extends ChangeNotifier {
       };
       return;
     }
-    await _runQuickReplyStream(
-      reply,
-      _beginTurn(),
-      stopBefore,
-      notificationsBefore,
-    );
+    await _runQuickReplyStream(reply, token, stopBefore, notificationsBefore);
   }
 
   Future<void> _runQuickReplyStream(
@@ -420,35 +528,49 @@ class AgentChatController extends ChangeNotifier {
     ChatStopDetails? stopBefore,
     int notificationsBefore,
   ) async {
-    final Stream<AgentEvent> events;
-    try {
-      events = _conversation.runActionStream(
-        reply.actionName,
-        reply.arguments,
-        cancellation: token,
-      );
-    } catch (error, stackTrace) {
-      if (identical(_token, token)) _token = null;
-      _lastStop = const ChatStopDetails(reason: TurnStopReason.providerError);
-      _reportDiagnostic(error, stackTrace);
-      _notifyLastStopChange(
-        stopBefore: stopBefore,
-        notificationsBefore: notificationsBefore,
-      );
-      return;
+    // Behind this chat's own stopped run the reply waits, shown as thinking
+    // so Stop can end it like any waiting message. A run another screen
+    // left is not waited for: the open below then fails as before.
+    final previous = _runSettled;
+    if (previous != null && !previous.isCompleted) {
+      _setPhase(ChatPhase.thinking);
     }
-
-    _quickReply = true;
-    // Before the first event the run only waits on the condition, so send,
-    // retry, and another tap must not start a second run meanwhile.
-    _pendingTapCheck = _needsActionCheck(reply.actionName) == true;
     try {
-      await _consume(events);
+      await _consume(
+        () {
+          final events = _conversation.runActionStream(
+            reply.actionName,
+            reply.arguments,
+            cancellation: token,
+          );
+          // Before the first event the run only waits on the condition, so
+          // send, retry, and another tap must not start a second run
+          // meanwhile. A run a newer one has replaced owns no tap check.
+          _pendingTapCheck =
+              identical(_newestRun, token) &&
+              _needsActionCheck(reply.actionName) == true;
+          return events;
+        },
+        token: token,
+        onOpenError: (error, stackTrace) {
+          _lastStop = const ChatStopDetails(
+            reason: TurnStopReason.providerError,
+          );
+          _reportDiagnostic(error, stackTrace);
+          _notifyLastStopChange(
+            stopBefore: stopBefore,
+            notificationsBefore: notificationsBefore,
+          );
+        },
+      );
     } finally {
-      _quickReply = false;
-      _pendingTapCheck = false;
+      if (identical(_quickReply, token)) _quickReply = null;
+      // A newer run owns the tap check now.
+      if (identical(_newestRun, token)) _pendingTapCheck = false;
     }
     if (_disposed) return;
+    // A newer run owns the phase now.
+    if (!identical(_newestRun, token)) return;
     if (_phase == ChatPhase.thinking ||
         _phase == ChatPhase.runningAction ||
         _phase == ChatPhase.awaitingConfirmation) {
@@ -511,7 +633,9 @@ class AgentChatController extends ChangeNotifier {
   /// The outcome subscription stays until an in-flight handler has delivered
   /// its outcome when a run is still active. Otherwise it is cancelled here.
   /// A controller that stored its chat keeps draining an active run only to
-  /// record finished actions, then saves.
+  /// record finished actions, then saves. The next visit of the same user
+  /// reads the record after that save, waiting for it at most the store call
+  /// limit.
   @override
   void dispose() {
     // A run still waiting for a restore never starts after this, so it holds
@@ -525,7 +649,8 @@ class AgentChatController extends ChangeNotifier {
     if (runActive) {
       _releaseOutcomesAfterRun = true;
       if (_storing && !_restoreLoading) {
-        unawaited(_drainAndSave());
+        // The next visit of this user waits for that save before it reads.
+        chatTrackLeaveSave(_persistence!, _drainAndSave());
       }
     } else {
       unawaited(_cancelOutcomes());
@@ -558,6 +683,7 @@ class AgentChatController extends ChangeNotifier {
     _restoredDecoded.clear();
     _encodedResults.clear();
     _waitingRun = null;
+    _pendingTapCheck = false;
     _historyClaims[_conversation] = _identity;
     _retryable = false;
     _lastDoneAction = null;
@@ -670,8 +796,9 @@ class AgentChatController extends ChangeNotifier {
   /// an empty list after any earlier run on it has ended, so a host may
   /// reuse one [AgentConversation] across controllers or users. Rows are
   /// restored only for a record that survives validation and retention; a
-  /// damaged or expired record is cleared, an unreachable store is only
-  /// reported. A run that arrived while loading starts once loading settles,
+  /// damaged or expired record is cleared. An unreachable store is only
+  /// reported, and that visit then saves nothing over the record it could
+  /// not read. A run that arrived while loading starts once loading settles,
   /// with the restored rows before it.
   Future<void> _restoreSavedConversation() async {
     final persistence = _persistence!;
@@ -693,9 +820,14 @@ class AgentChatController extends ChangeNotifier {
       if (error is FormatException) {
         // Damaged data: clear it so the next save replaces it.
         _clearStoredRecord();
+      } else if (_chatGeneration == generation) {
+        // Any other failure, including the queue's timeout: the store may
+        // only be unreachable, so the record is left alone, and this visit
+        // must not save a shorter chat over it. The pair's epoch is never
+        // negative, so no later save is made until a new chat notes a real
+        // value: that chat has a record of its own to save.
+        _restoreEpoch = -1;
       }
-      // Any other failure, including the queue's timeout: the store may
-      // only be unreachable, so the record is left alone.
       valid = null;
     } else if (record != null) {
       if (record.schemaVersion != 1 ||
@@ -920,26 +1052,29 @@ class AgentChatController extends ChangeNotifier {
     );
   }
 
-  /// Queues a save of the current transcript and history without delaying
-  /// the chat. A save is skipped when another controller cleared the pair.
-  void _scheduleSave() {
+  /// Saves the current transcript and history without delaying the chat.
+  ///
+  /// Completes when the save has landed, or at once when it was skipped:
+  /// another controller cleared the pair or put its own history in this
+  /// conversation. A failing save is reported, never thrown.
+  Future<void> _scheduleSave() {
     final persistence = _persistence;
-    if (!_storing) return;
+    if (!_storing) return Future<void>.value();
     // Another controller has since put its own history in this conversation.
     final holder = _historyHolders[_conversation];
-    if (holder != null && !identical(holder, _identity)) return;
+    if (holder != null && !identical(holder, _identity)) {
+      return Future<void>.value();
+    }
     final record = _buildRecord();
-    unawaited(
-      chatSaveStoredConversation(
-        persistence!,
-        record,
-        notedEpoch: _restoreEpoch,
-      ).then<void>(
-        (_) {},
-        onError: (Object error, StackTrace stackTrace) {
-          _reportDiagnostic(error, stackTrace);
-        },
-      ),
+    return chatSaveStoredConversation(
+      persistence!,
+      record,
+      notedEpoch: _restoreEpoch,
+    ).then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        _reportDiagnostic(error, stackTrace);
+      },
     );
   }
 
@@ -1030,11 +1165,14 @@ class AgentChatController extends ChangeNotifier {
     } finally {
       unawaited(drain.cancel());
     }
-    _scheduleSave();
+    await _scheduleSave();
   }
 
-  /// Records a finished action onto its entry, used only while draining a
-  /// run after dispose.
+  /// Records a finished action onto its entry.
+  ///
+  /// Changes no phase and notifies nobody: the caller owns both. Also the
+  /// only thing kept from a run a newer one has replaced, and what a
+  /// controller draining a run after dispose still records.
   void _recordFinishedAction(ActionOutcome outcome) {
     ActionEntry? match;
     for (final entry in _entries) {
@@ -1055,20 +1193,66 @@ class AgentChatController extends ChangeNotifier {
   TurnCancellation _beginTurn() {
     final token = TurnCancellation();
     _token = token;
+    _newestRun = token;
     return token;
   }
 
-  Future<void> _consume(Stream<AgentEvent> events) async {
-    final token = _token;
+  /// Drains one run into the transcript.
+  ///
+  /// Runs take turns. This one opens once the run before it on this
+  /// controller has fully unwound and, when [waitsForConversation] is set,
+  /// once no run is active on the conversation either, including one a
+  /// closed screen left. It never opens after [dispose] or a new chat.
+  ///
+  /// [token] is the run's own cancellation. A stopped message still opens
+  /// ([opensWhenCancelled]), so the conversation keeps the message in its
+  /// history; a stopped quick reply or retry does not. A stream that fails
+  /// to open goes to [onOpenError] when given, and otherwise ends the turn
+  /// like a provider failure.
+  Future<void> _consume(
+    Stream<AgentEvent> Function() open, {
+    required TurnCancellation token,
+    bool waitsForConversation = false,
+    bool opensWhenCancelled = false,
+    void Function(Object error, StackTrace stackTrace)? onOpenError,
+  }) async {
     final generation = _chatGeneration;
+    final previous = _runSettled;
     final settled = _runSettled = Completer<void>();
+    var opened = false;
     try {
+      if (previous != null) await previous.future;
+      if (waitsForConversation) {
+        try {
+          // ignore: invalid_use_of_internal_member
+          await whenConversationRunSettled(_conversation);
+        } catch (_) {
+          // A stand-in conversation has no run to wait for.
+        }
+      }
+      if (_disposed || _chatGeneration != generation) return;
+      if (token.isCancelled && !opensWhenCancelled) return;
+      final Stream<AgentEvent> events;
+      try {
+        events = open();
+      } on Object catch (error, stackTrace) {
+        if (onOpenError == null) rethrow;
+        onOpenError(error, stackTrace);
+        return;
+      }
+      opened = true;
       await for (final event in events) {
         if (_disposed || _chatGeneration != generation) break;
-        _onEvent(event);
+        _onEvent(event, token);
       }
     } catch (error) {
-      if (_disposed || _chatGeneration != generation) return;
+      // A run the next one replaced no longer owns the chat: what it reports
+      // or throws changes nothing.
+      if (_disposed ||
+          _chatGeneration != generation ||
+          !identical(_newestRun, token)) {
+        return;
+      }
       _lastStop = ChatStopDetails(
         reason: TurnStopReason.providerError,
         failure: error is ProviderException ? error.failure : null,
@@ -1080,13 +1264,13 @@ class AgentChatController extends ChangeNotifier {
       if (identical(_runSettled, settled)) _runSettled = null;
       settled.complete();
       _releaseHeldOutcomes();
-      if (!_disposed) {
+      if (!_disposed && opened) {
         _rereadBarActions();
         if (!stale) {
           // The turn ended: store the finished transcript without delaying
           // the chat on the save. A run a newer chat cancelled saves
           // nothing; that chat owns the record now.
-          _scheduleSave();
+          unawaited(_scheduleSave());
         }
       }
     }
@@ -1133,7 +1317,22 @@ class AgentChatController extends ChangeNotifier {
     return subscription.cancel();
   }
 
-  void _onEvent(AgentEvent event) {
+  void _onEvent(AgentEvent event, TurnCancellation token) {
+    if (!identical(_newestRun, token)) {
+      // A stopped run that the next one has replaced. Only the result of
+      // work that had started is kept, on its own row. A confirmation it
+      // asks for now is refused, because nothing of it may run.
+      switch (event) {
+        case ActionFinished(:final outcome):
+          _recordFinishedAction(outcome);
+          _notify();
+        case ConfirmationRequested(:final decision):
+          decision.reject();
+        default:
+          break;
+      }
+      return;
+    }
     // The first event means a tapped reply's condition has answered.
     _pendingTapCheck = false;
     switch (event) {
@@ -1148,13 +1347,13 @@ class AgentChatController extends ChangeNotifier {
         :final actionName,
         :final arguments,
       ):
-        _onActionStarted(toolCallId, actionName, arguments);
+        _onActionStarted(toolCallId, actionName, arguments, token);
       case ConfirmationRequested(:final request, :final decision):
-        _onConfirmation(request, decision);
+        _onConfirmation(request, decision, token);
       case ActionFinished(:final outcome):
-        _onActionFinished(outcome);
+        _onActionFinished(outcome, token);
       case TurnFinished(:final result):
-        _onTurnFinished(result);
+        _onTurnFinished(result, token);
     }
   }
 
@@ -1186,10 +1385,11 @@ class AgentChatController extends ChangeNotifier {
   void _onConfirmation(
     ConfirmationRequest request,
     ConfirmationDecision decision,
+    TurnCancellation token,
   ) {
     // A run cancelled while a condition was still pending can ask after the
     // stop. Nothing would run, so no card is shown.
-    if (_token?.isCancelled ?? false) {
+    if (token.isCancelled) {
       decision.reject();
       return;
     }
@@ -1205,6 +1405,7 @@ class AgentChatController extends ChangeNotifier {
     String toolCallId,
     String actionName,
     Map<String, Object?> arguments,
+    TurnCancellation token,
   ) {
     final action = ActionEntry(
       id: _nextId(),
@@ -1226,28 +1427,12 @@ class AgentChatController extends ChangeNotifier {
     // The tool handler continues on a later microtask. Cancelling here, once
     // the last view has already detached, stops the follow-up model call and
     // still lets this handler finish.
-    if (_attachedOnce && _viewCount == 0) {
-      _token?.cancel();
-    }
+    if (_attachedOnce && _viewCount == 0) token.cancel();
   }
 
-  void _onActionFinished(ActionOutcome outcome) {
-    ActionEntry? match;
-    for (final entry in _entries) {
-      if (entry is ActionEntry && entry.toolCallId == outcome.toolCallId) {
-        match = entry;
-      }
-    }
-    if (match != null) {
-      match.result = outcome.result;
-      match.status = switch (outcome.status) {
-        ActionStatus.succeeded => ActionEntryStatus.succeeded,
-        ActionStatus.failed ||
-        ActionStatus.invalidArguments => ActionEntryStatus.failed,
-        ActionStatus.declined => ActionEntryStatus.declined,
-      };
-    }
-    if (_quickReply &&
+  void _onActionFinished(ActionOutcome outcome, TurnCancellation token) {
+    _recordFinishedAction(outcome);
+    if (identical(_quickReply, token) &&
         (outcome.status == ActionStatus.failed ||
             outcome.status == ActionStatus.invalidArguments)) {
       if (outcome.status == ActionStatus.invalidArguments) {
@@ -1266,12 +1451,11 @@ class AgentChatController extends ChangeNotifier {
       return;
     }
     _setPhase(ChatPhase.thinking);
-    if (_attachedOnce && _viewCount == 0) {
-      _token?.cancel();
-    }
+    if (_attachedOnce && _viewCount == 0) token.cancel();
   }
 
-  void _onTurnFinished(TurnResult result) {
+  void _onTurnFinished(TurnResult result, TurnCancellation token) {
+    final quickReply = identical(_quickReply, token);
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
     // A user cancel must always win: a trailing TurnFinished(completed) —
@@ -1293,7 +1477,7 @@ class AgentChatController extends ChangeNotifier {
         // While a quick reply runs, the trailing TurnFinished only records
         // lastStop: phase, notices, and retry state are owned by
         // _onActionFinished, including its budgetExceeded handling.
-        if (!(_quickReply &&
+        if (!(quickReply &&
             (_phase == ChatPhase.error ||
                 _phase == ChatPhase.budgetExceeded))) {
           _setPhase(ChatPhase.idle);
@@ -1305,7 +1489,7 @@ class AgentChatController extends ChangeNotifier {
         // carries the stop value, not a second provider failure. Any quick
         // reply phase — error or budgetExceeded — counts. A reached usage
         // limit cannot succeed on a retry, so that failure is not retryable.
-        if (!_quickReply) {
+        if (!quickReply) {
           _failProvider(
             retryable: result.stopReason != TurnStopReason.limitReached,
           );

@@ -1,3 +1,7 @@
+## 1.10.1
+
+- Fixed (CR-0027): cancelling a streamed run ends it at once, without waiting for the provider to close the request. Before, a provider whose cancel never completed — the request was aborted, or the access token was still pending — kept the run open, so every later message went unanswered. A failure while closing is not reported and does not reach the app as an unhandled error. An action whose handler has started still finishes. A provider without streaming still cannot be cancelled: the next run starts when it returns.
+
 ## 1.10.0
 
 - Changed (CR-0023): a conversation with no history setting — including `CostControls()` without `history` — now applies a standard history policy that keeps earlier conversation at or under 6000 estimated tokens: results older than 2 turns cleared, older turns shortened to 200 characters, and the oldest unprotected turns dropped whole when shortening is not enough. The bound also applies when `continueTurn` follows UI-started actions. Nothing disappears from what the user sees. Existing apps that give no history setting send smaller requests after this upgrade; that is the intended default. Migration for apps that want the previous behavior: pass `costControls: CostControls(history: HistoryPolicy.unlimited)`.

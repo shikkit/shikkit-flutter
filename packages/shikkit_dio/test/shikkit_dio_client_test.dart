@@ -441,8 +441,7 @@ void main() {
 
   test(
     'T019 mid-stream user cancel: adapter guarantees + core-level parity with '
-    'IOClient (re-scoped 2026-10-31 — the shared core outcome is CURRENT '
-    'behaviour, not correct behaviour; see research.md KI-1)',
+    'IOClient',
     () async {
       // (a) Adapter guarantees in a mid-stream cancel, driven like core drives
       // it: the abortTrigger fires and the body subscription is cancelled
@@ -501,10 +500,11 @@ void main() {
       }
 
       // (b) Core-level parity: the same mid-body user cancel through
-      // AgentConversation yields the IDENTICAL outcome shape on
-      // ShikKitDioClient and IOClient. The shared outcome is current core
-      // behaviour (KI-1); the correct-behaviour repro lives skipped in
-      // test/parity/known_core_cancel_race_test.dart.
+      // AgentConversation yields the IDENTICAL outcome on ShikKitDioClient
+      // and IOClient, and that outcome is the correct one. Core ends a
+      // cancelled run at once, so the delta arrives, the turn finishes
+      // cancelled with no failure, the run's stream closes, and no error
+      // escapes to the app.
       {
         final factories = <String, http.BaseClient Function()>{
           'IOClient': IOClient.new,
@@ -519,12 +519,12 @@ void main() {
           outcomes['IOClient'],
           reason:
               'adapter and IOClient must agree at core level '
-              '(current behaviour: ${outcomes['IOClient']})',
+              '(IOClient: ${outcomes['IOClient']})',
         );
         expect(
-          outcomes['IOClient']!,
-          contains('delta'),
-          reason: 'the cancel fired mid-body on both clients',
+          outcomes['IOClient'],
+          'delta|turn:cancelled/failure:null|done|no-unhandled',
+          reason: 'core ends a cancelled run at once, on either transport',
         );
       }
     },
@@ -1109,8 +1109,8 @@ const _closeWait = Duration(seconds: 2);
 /// delta received, server stalling) through a full AgentConversation turn.
 /// Returns a stable outcome string: whether the delta arrived, the TurnResult
 /// (stopReason + failure kind) or its absence, whether the event stream
-/// completed, and any unhandled zone error. Deterministic across interleavings
-/// by construction: whatever happens is recorded, not judged.
+/// closed by itself, and any unhandled zone error. Deterministic across
+/// interleavings by construction: whatever happens is recorded, not judged.
 Future<String> _runMidBodyCancelTurn(
   http.BaseClient Function() clientFactory,
 ) async {
@@ -1150,10 +1150,7 @@ Future<String> _runMidBodyCancelTurn(
                 sawDelta = true;
                 cancellation.cancel();
               }
-              if (event is TurnFinished) {
-                turnResult = event.result;
-                if (!finished.isCompleted) finished.complete();
-              }
+              if (event is TurnFinished) turnResult = event.result;
             },
             onDone: () {
               streamDone = true;

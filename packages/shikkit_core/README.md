@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.10.0
+  shikkit_core: ^1.10.1
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -109,6 +109,8 @@ Future<void> main() async {
 ```
 
 `getItemStatus`, `submitRequest`, `readSessionToken`, `refreshSessionToken`, `signedIn`, and `confirm` stand in for host code. `onConfirm` returns `Future<bool>`. Omit `refreshToken` and the one retry calls `tokenProvider` again.
+
+Create one `AgentConversation` per signed-in user and never share it between users: it holds that user's model history, usage totals, and budget.
 
 ## Manual registration
 

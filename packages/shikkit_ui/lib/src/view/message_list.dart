@@ -155,6 +155,18 @@ class _MessageListState extends State<MessageList> {
     // Wide viewports breathe more: the transcript's horizontal inset grows
     // from 16 to 24 once the window reaches 600 dp.
     final horizontal = MediaQuery.sizeOf(context).width >= 600 ? 24.0 : 16.0;
+    // Entry id to position in [entries], built when the list first asks for
+    // one during this build.
+    Map<String, int>? positionOfId;
+    int? listIndexOf(Key key) {
+      if (key is! ValueKey<String>) return null;
+      final positions = positionOfId ??= {
+        for (var i = 0; i < entries.length; i++) entries[i].id: i,
+      };
+      final listIndex = positions[key.value];
+      return listIndex == null ? null : entries.length - 1 - listIndex;
+    }
+
     return Stack(
       children: [
         NotificationListener<ScrollNotification>(
@@ -164,6 +176,11 @@ class _MessageListState extends State<MessageList> {
             reverse: true,
             padding: EdgeInsetsDirectional.symmetric(horizontal: horizontal),
             itemCount: entries.length,
+            // Each new row takes index 0 of this reversed list and moves
+            // every other row one index on. A row is found again by the id
+            // in its key, so it is kept, with the state of a card in it,
+            // rather than replaced by a new row built at that index.
+            findChildIndexCallback: listIndexOf,
             itemBuilder: (context, index) {
               final listIndex = entries.length - 1 - index;
               final entry = entries[listIndex];
@@ -324,21 +341,23 @@ class _MessageListState extends State<MessageList> {
     }
     return Padding(
       padding: EdgeInsetsDirectional.only(bottom: theme.gap ?? 0),
-      child: resolveRestoredAction(
-        context,
-        entry: entry,
-        actions: widget.actions,
-        label: actionDisplayLabel(context, entry.actionName, widget.actions),
-        time: formatChatTimestamp(
+      child: _KeptCard(
+        child: resolveRestoredAction(
           context,
-          entry.createdAt,
-          now: chatRestoreNow(),
+          entry: entry,
+          actions: widget.actions,
+          label: actionDisplayLabel(context, entry.actionName, widget.actions),
+          time: formatChatTimestamp(
+            context,
+            entry.createdAt,
+            now: chatRestoreNow(),
+          ),
+          onRefresh: chatOffersRefresh(widget.controller, entry)
+              ? () => chatRefreshPastAction(widget.controller, entry)
+              : null,
+          refreshEnabled: !_runInProgress(widget.controller.phase),
+          toneIndex: ordinal - 1,
         ),
-        onRefresh: chatOffersRefresh(widget.controller, entry)
-            ? () => chatRefreshPastAction(widget.controller, entry)
-            : null,
-        refreshEnabled: !_runInProgress(widget.controller.phase),
-        toneIndex: ordinal - 1,
       ),
     );
   }
@@ -435,11 +454,13 @@ class _MessageListState extends State<MessageList> {
                     horizontal: 16,
                     vertical: 8,
                   ),
-                  child: resolveActionCard(
-                    context,
-                    entry: run[i],
-                    actions: widget.actions,
-                    toneIndex: i,
+                  child: _KeptCard(
+                    child: resolveActionCard(
+                      context,
+                      entry: run[i],
+                      actions: widget.actions,
+                      toneIndex: i,
+                    ),
                   ),
                 ),
               ],
@@ -491,5 +512,35 @@ class _MessageListState extends State<MessageList> {
         ),
       ),
     );
+  }
+}
+
+/// Keeps the card that is its child for as long as the chat is shown.
+///
+/// An app's card may hold what the user typed in a field of its own. The list
+/// builds only the rows near the screen and drops a row once it has scrolled
+/// far away. A card wrapped here is set aside instead, with its state, and
+/// put back when its row returns. The wrapper lays out nothing of its own and
+/// draws nothing.
+class _KeptCard extends StatefulWidget {
+  const _KeptCard({required this.child});
+
+  /// The card, with the state to keep.
+  final Widget child;
+
+  @override
+  State<_KeptCard> createState() => _KeptCardState();
+}
+
+class _KeptCardState extends State<_KeptCard>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    // Asks the list to keep this subtree. What it returns is not a widget.
+    super.build(context);
+    return widget.child;
   }
 }
