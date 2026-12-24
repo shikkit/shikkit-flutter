@@ -95,6 +95,11 @@ class ShopChat {
 ///
 /// [actions], when set, replaces `preset.actions`. Pass a function that
 /// spreads `preset.actions` to override one tool.
+///
+/// [config] is forwarded to [EcommercePreset]. [offerState], when true, also
+/// passes `preset.currentState` to the conversation (null otherwise), so each
+/// request carries the cart as it is when the reply starts. It defaults to
+/// false.
 Future<ShopChat> pumpShopChat(
   WidgetTester tester, {
   required FakeStore store,
@@ -105,10 +110,16 @@ Future<ShopChat> pumpShopChat(
   DateTime Function()? clock,
   Map<String, ActionPresentation> Function(EcommercePreset preset)? actions,
   FutureOr<void> Function(ActionOutcome outcome)? onActionCompleted,
+  CommerceConfig config = const CommerceConfig(),
+  bool offerState = false,
 }) async {
   _useSurface(tester, const Size(800, 1400));
   _useFakeImages();
-  final preset = EcommercePreset(mapping: store.mapping, clock: clock);
+  final preset = EcommercePreset(
+    mapping: store.mapping,
+    config: config,
+    clock: clock,
+  );
   final registry = AgentToolRegistry();
   preset.registerInto(registry);
   final conversation = AgentConversation(
@@ -117,6 +128,7 @@ Future<ShopChat> pumpShopChat(
     isAuthenticated: () => true,
     systemPrompt: preset.systemPrompt,
     limits: const AgentLimits(maxSteps: 8),
+    currentState: offerState ? preset.currentState : null,
   );
   final controller = AgentChatController(
     conversation: conversation,

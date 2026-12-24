@@ -29,6 +29,9 @@ const CommerceStrings _commerceStringsEn = _ResolvedCommerceStrings(
   noticeUnknownOutcome:
       'The order may already have been placed. Check before trying again.',
   noticeGeneric: 'That request could not be completed.',
+  increaseQuantity: 'Increase quantity of {name}',
+  decreaseQuantity: 'Decrease quantity of {name}',
+  updatingQuantity: 'Updating…',
   semanticsProduct: '{name}, {price}',
   semanticsCartLine: '{name}, {variant}, quantity {quantity}, {lineTotal}',
   semanticsOrderPlaced: 'Order placed. Reference {reference}',

@@ -11,6 +11,7 @@ export 'src/models/order.dart';
 export 'src/models/order_draft.dart';
 export 'src/models/payment_method.dart';
 export 'src/models/product.dart';
+export 'src/cart/live_cart.dart';
 export 'src/cards/cart_summary_card.dart';
 export 'src/cards/order_confirmation_detail.dart';
 export 'src/cards/order_placed_card.dart';

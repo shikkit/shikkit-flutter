@@ -12,13 +12,13 @@ Copy-paste template for a B2C shopping assistant. It is a workspace example, not
 
 ```yaml
 dependencies:
-  shikkit_core: ^1.3.0
+  shikkit_core: ^1.11.0
   shikkit_ui: ^0.3.0
   flutter:
     sdk: flutter
 ```
 
-4. Build an `EcommercePreset` with a `StoreMapping` of your catalog, cart, and checkout functions, then register `preset.tools` and `preset.actions` on the conversation and chat widget. `preset.systemPrompt` is the shopping system text.
+4. Build an `EcommercePreset` with a `StoreMapping` of your catalog, cart, and checkout functions, then register `preset.tools` and `preset.actions` on the conversation and chat widget. `preset.systemPrompt` is the shopping system text. Pass `currentState: preset.currentState` to the conversation as well: the assistant then knows the current cart when each reply starts, including a change made outside the chat. When `updateCartLine` is connected, the cart card has plus and minus buttons under each line. They need a `Material` ancestor, such as `MaterialApp` gives.
 
 `test/fixtures/fake_store.dart` is an in-memory store for tests. `tool/eval/shopping_eval.dart` is an optional live-model eval, not part of `flutter test`:
 

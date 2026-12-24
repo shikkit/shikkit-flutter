@@ -38,6 +38,7 @@ class FakeStore {
     this.supportsLookupOrder = true,
     this.mutateCartBetweenCalls,
     this.submitDelay,
+    this.updateDelay,
   }) : products = products ?? <Product>[],
        addresses = addresses ?? <Address>[],
        paymentMethods = paymentMethods ?? <PaymentMethod>[],
@@ -98,6 +99,11 @@ class FakeStore {
   /// in the order the calls should finish. Calls that captured the same
   /// completer resume together.
   Completer<void>? submitDelay;
+
+  /// When set, [updateCartLine] awaits this completer after recording the
+  /// call and before it changes the cart. Read synchronously, like
+  /// [submitDelay]. Use it to hold a plus or minus tap.
+  Completer<void>? updateDelay;
 
   final Map<String, Order> _ordersByCheckoutKey = {};
   CommerceException? _nextSubmitFailure;
@@ -200,6 +206,10 @@ class FakeStore {
       'updateCartLine',
       {'lineId': lineId, 'quantity': quantity},
       () async {
+        final gate = updateDelay;
+        if (gate != null) {
+          await gate.future;
+        }
         if (quantity < 1) {
           throw CommerceException(
             CommerceFailure.invalid,

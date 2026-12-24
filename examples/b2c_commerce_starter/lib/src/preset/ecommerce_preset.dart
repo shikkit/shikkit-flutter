@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
 import 'package:flutter/widgets.dart';
 
+import '../cart/live_cart.dart';
 import '../cards/cart_summary_card.dart';
 import '../cards/order_confirmation_detail.dart';
 import '../cards/order_placed_card.dart';
@@ -14,12 +17,18 @@ import '../models/order.dart';
 import '../models/product.dart';
 import '../prompt/shopping_prompt.dart';
 import '../tools/commerce_tools.dart';
+import '../tools/model_views.dart';
 import '../tools/tool_results.dart';
 import 'commerce_config.dart';
 
 /// Shopping tools for one conversation.
 ///
-/// [dispose] clears products remembered during search and any prepared drafts.
+/// [currentState] gives the assistant the cart as it is now. Give it to
+/// `AgentConversation` as `currentState`. Cart cards follow [liveCart], and
+/// offer plus and minus when `updateCartLine` is connected.
+///
+/// [dispose] clears products remembered during search, any prepared drafts and
+/// the cart kept by [liveCart].
 class EcommercePreset {
   /// Creates a preset for [mapping]. [config] defaults to [CommerceConfig].
   ///
@@ -81,6 +90,14 @@ class EcommercePreset {
   CheckoutService? _checkout;
   List<AgentTool>? _tools;
 
+  /// The newest cart seen in this conversation.
+  ///
+  /// Every cart card listens to it, so they all show the same cart. It holds
+  /// the cart of each cart tool result, of each plus or minus tap, and of each
+  /// [currentState] read. A cart changed elsewhere in the app can be passed to
+  /// [LiveCart.show].
+  late final LiveCart liveCart = LiveCart(mapping: mapping, config: config);
+
   /// Tools whose mapping is present, in a stable order.
   ///
   /// `prepare_order` and `submit_order` are both present only when
@@ -92,6 +109,29 @@ class EcommercePreset {
       products: _products,
       cartLines: _cartLines,
       checkout: _checkout,
+      onCart: liveCart.show,
+      onOrderPlaced: _readCartAfterOrder,
+    );
+  }
+
+  /// The cart as the model should see it now, for `AgentConversation`'s
+  /// `currentState`.
+  ///
+  /// Waits for a plus or minus tap still running, then reads the cart through
+  /// `StoreMapping.getCart`. Returns the same shape as `get_cart` sends. It is
+  /// null when `getCart` is not connected or no cart was read. A failing store
+  /// read throws, so the assistant is told that the state is unknown.
+  Future<Object?> currentState() async {
+    final cart = await liveCart.refresh();
+    if (cart == null) return null;
+    return cartView(cart, config, _cartLines);
+  }
+
+  void _readCartAfterOrder() {
+    // The store usually empties the cart when it accepts an order. A failure
+    // was already reported through CommerceConfig.onDiagnostic.
+    unawaited(
+      liveCart.refresh().then((_) => null, onError: (Object _) => null),
     );
   }
 
@@ -157,7 +197,9 @@ class EcommercePreset {
 
   Widget _cartCard(BuildContext context, ActionResultView view) {
     final result = view.result;
-    if (result is Cart) return CartSummaryCard(cart: result);
+    if (result is Cart) {
+      return CartSummaryCard(cart: result, liveCart: liveCart);
+    }
     throw StateError('cart tool did not return a cart');
   }
 
@@ -200,11 +242,13 @@ class EcommercePreset {
     };
   }
 
-  /// Forgets products seen in this conversation and drops prepared drafts.
+  /// Forgets products seen in this conversation, drops prepared drafts and
+  /// empties [liveCart].
   void dispose() {
     _products.clear();
     _cartLines.clear();
     _checkout?.clear();
+    liveCart.clear();
   }
 }
 
