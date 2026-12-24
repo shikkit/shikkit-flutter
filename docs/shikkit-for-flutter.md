@@ -17,8 +17,8 @@ The key idea is an **annotation-based approach**: the host app developer annotat
 
 ### Goals
 - Drop-in integration into any Flutter app, regardless of backend, state management, or data models.
-- Turn any Dart function into an agent action using annotations.
-- Work with any LLM service that offers an OpenAI-compatible endpoint; the developer owns the key and the provider choice.
+- Turn top-level Dart functions into agent actions using annotations. Parameters use a [fixed set of supported types](../packages/shikkit_generator/README.md#supported-parameter-types).
+- Work with LLM services that offer an OpenAI-compatible endpoint; the developer owns the key and the provider choice.
 - Keep LLM spend predictable and capped (budgets, limits, usage tracking).
 - Keep risky actions (such as placing an order) safe behind explicit user confirmation.
 
@@ -171,6 +171,7 @@ shikkit-flutter/                # kit repo
 │   ├── shikkit_core/
 │   ├── shikkit_ui/
 │   └── shikkit_dio/
+├── reference_backend/          # Dart example proxy you deploy and own
 └── pubspec.yaml                # workspace root + Melos config
 
 my_app/                         # an existing host app, in its original repo
@@ -202,8 +203,8 @@ user message
 |---|---|
 | Backend (REST, GraphQL, Firebase, Shopify, WooCommerce, custom) | Annotated functions wrap whatever the app already calls. No backend changes required. |
 | Data models | The app keeps its own models. `resultMapper` or `resultView` on an action chooses what is sent back to the model. |
-| State management (Bloc, Riverpod, Provider, GetX) | Core is headless, exposing a plain `Stream` / `ChangeNotifier`. Thin adapters on request. |
-| Auth | Host provides a token provider and an `isAuthenticated` check. Actions use the app's existing authenticated services. |
+| State management (Bloc, Riverpod, Provider, GetX) | Core is headless and exposes plain `Stream`s; the optional `shikkit_ui` controller is a `ChangeNotifier`. No state-management adapter is shipped. |
+| Auth | Host provides an `isAuthenticated` check and, in proxy mode, a token provider. Actions use the app's existing authenticated services. |
 | Navigation and theming | Chat widget inherits `Theme`; each action can supply its own result card (`ActionPresentation.resultCard`), registered by action name. |
 | Cart behavior (local vs server) | Host decides what `addToCart` means. A hook refreshes app UI after agent actions. |
 | Languages / RTL | All package strings localizable; RTL tested early. |
@@ -273,11 +274,11 @@ Every savings token figure is an estimate (characters ÷ 4). `CostSavings.estima
 | Hallucinated arguments (wrong IDs) | Strict schemas, enums, validation, clear error messages fed back to the model |
 | Codegen edge cases (generics, nested types) | Limit supported types in v1, clear build errors |
 | Provider API differences | Normalized internal format behind the `AgentProvider` interface; one adapter is shipped (OpenAI-compatible) |
-| `build_runner` setup friction | Short quick-start, setup command, no-codegen fallback |
+| `build_runner` setup friction | Short quick-start, no-codegen fallback |
 | Support burden from many app architectures | Small, stable public API |
 | Rich results in chat (cards, not just text) | Typed results mapped to UI via the builder registry by action name, decided early to avoid breaking changes |
-| Dependency drift (`analyzer`, `source_gen`, Flutter versions) | Pin supported ranges; test on stable and beta |
-| Backend needed for production | Ship the reference proxy for common stacks |
+| Dependency drift (`analyzer`, `source_gen`, Flutter versions) | Pin supported ranges; test on the minimum supported Flutter version and the latest stable |
+| Backend needed for production | Ship a Dart reference proxy (`reference_backend/`); its wire contract is public, so other stacks can implement it |
 
 ---
 
@@ -301,7 +302,7 @@ Partial overlap exists with Firebase AI Logic, `langchain_dart`, and Flutter's o
 5. Basic chat widget
 6. Reference proxy
 
-**After MVP:** adapters for other provider formats, history summarization, dynamic tool exposure, cost dashboard / debug overlay, more state-management adapters.
+**After MVP:** adapters for other provider formats, history summarization, cost dashboard / debug overlay, state-management adapters.
 
 ---
 
@@ -313,7 +314,7 @@ An existing app is integrated **from its original repo**, not copied into the ki
 
 **New B2C app.** Copy `lib/` from `examples/b2c_commerce_starter` into the app and depend on `shikkit_core` and `shikkit_ui`. The starter is a copy-paste template, not a package dependency; its README is the copy-into-your-app flow. Existing hosts still link the published packages with `pubspec_overrides.yaml` or git dependencies, as below.
 
-**Local development linking.** The app is outside the kit's workspace, so it cannot use workspace linking. Since the kit's packages depend on each other, the app overrides **all** of them with local paths, using a `pubspec_overrides.yaml` placed next to the app's `pubspec.yaml`:
+**Local development linking.** The app is outside the kit's workspace, so it cannot use workspace linking. Since the kit's packages depend on each other, the app overrides **all** the ones it uses with local paths, using a `pubspec_overrides.yaml` placed next to the app's `pubspec.yaml`:
 
 ```yaml
 dependency_overrides:
@@ -325,6 +326,8 @@ dependency_overrides:
     path: ../shikkit-flutter/packages/shikkit_ui
   shikkit_generator:
     path: ../shikkit-flutter/packages/shikkit_generator
+  shikkit_dio: # only if the app uses it
+    path: ../shikkit-flutter/packages/shikkit_dio
 ```
 
 The app's `pubspec.yaml` lists the packages as normal dependencies (`any` constraint while developing), plus `shikkit_generator` and `build_runner` as dev dependencies. Run `flutter pub get` and `dart run build_runner build` in the app.
