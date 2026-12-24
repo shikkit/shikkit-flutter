@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.7.1
+  shikkit_ui: ^0.7.2
 ```
 
 ## Create the controller

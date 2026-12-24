@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 
 import '../controller/agent_chat_controller.dart';
 import '../controller/chat_entry.dart';
@@ -520,8 +521,8 @@ class _MessageListState extends State<MessageList> {
 /// An app's card may hold what the user typed in a field of its own. The list
 /// builds only the rows near the screen and drops a row once it has scrolled
 /// far away. A card wrapped here is set aside instead, with its state, and
-/// put back when its row returns. The wrapper lays out nothing of its own and
-/// draws nothing.
+/// put back when its row returns. The wrapper draws nothing: it passes the
+/// card its constraints and takes the card's size.
 class _KeptCard extends StatefulWidget {
   const _KeptCard({required this.child});
 
@@ -541,6 +542,83 @@ class _KeptCardState extends State<_KeptCard>
   Widget build(BuildContext context) {
     // Asks the list to keep this subtree. What it returns is not a widget.
     super.build(context);
-    return widget.child;
+    return _KeptCardPlace(child: _KeptCardSize(child: widget.child));
+  }
+}
+
+// Flutter 3.32.0 to 3.32.5 clear the relayout boundary of a kept row when the
+// list sets it aside. A card with a LayoutBuilder then fails on its next
+// layout, with "Null check operator used on a null value", each time its data
+// changes while it is away. Two pass-through objects stand between the row
+// and the card. The inner one is its own relayout boundary, so the clearing
+// stops there and everything below it keeps a boundary. The outer one gives
+// the row the card's size without making the inner one depend on it. Both go
+// away when the Flutter floor reaches 3.32.6.
+
+/// Gives its parent the size its child kept from its last layout.
+///
+/// Private to [_KeptCard].
+class _KeptCardPlace extends SingleChildRenderObjectWidget {
+  const _KeptCardPlace({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderKeptCardPlace();
+  }
+}
+
+class _RenderKeptCardPlace extends RenderProxyBox {
+  @override
+  void performLayout() {
+    final inner = child;
+    if (inner == null) {
+      size = constraints.smallest;
+      return;
+    }
+    // Laid out without `parentUsesSize`, which keeps the inner object a
+    // relayout boundary. Its size is therefore read from the copy it keeps,
+    // not from the object itself.
+    inner.layout(constraints);
+    size = constraints.constrain((inner as _RenderKeptCardSize).laidOutSize);
+  }
+}
+
+/// Keeps a copy of its size after each layout and stays a relayout boundary.
+///
+/// Private to [_KeptCard].
+class _KeptCardSize extends SingleChildRenderObjectWidget {
+  const _KeptCardSize({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderKeptCardSize();
+  }
+}
+
+class _RenderKeptCardSize extends RenderProxyBox {
+  Size _laidOutSize = Size.zero;
+
+  /// Copy of [size] from the last layout.
+  Size get laidOutSize => _laidOutSize;
+
+  @override
+  void performLayout() {
+    final card = child;
+    if (card == null) {
+      size = constraints.smallest;
+      return;
+    }
+    card.layout(constraints, parentUsesSize: true);
+    size = card.size;
+    _laidOutSize = Size.copy(size);
+  }
+
+  @override
+  void markNeedsLayout() {
+    super.markNeedsLayout();
+    // This object is a relayout boundary, so the call above stops here. The
+    // row around the card still has to learn that the card's size may change.
+    // Until this object is in a tree, it has no parent to tell.
+    if (parent != null) markParentNeedsLayout();
   }
 }

@@ -1,3 +1,7 @@
+## 0.7.2
+
+- Fixed (CR-0031): on Flutter 3.32.0 to 3.32.5, a card with a layout builder no longer reports an error when its data changes while it is scrolled off screen. Nothing to change in the app.
+
 ## 0.7.1
 
 - Fixed (CR-0027): the chat keeps answering after Stop. A message sent while an earlier run is still ending appears at once and runs after that run has ended, including a run a closed screen left on the same conversation, such as an action still running. At most one run waits, and Stop on the waiting message keeps it in the chat and runs nothing.
