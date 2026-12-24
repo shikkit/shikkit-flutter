@@ -108,6 +108,41 @@ const String _signedOutQuickReplyId = 'quickreply-signed-out';
 /// Tool message when a call was hidden or is no longer available.
 const String _actionUnavailable = 'The action is currently unavailable.';
 
+/// Entry name that carries the app's current state, reserved in a
+/// conversation that offers it.
+const String _appStateName = 'app_state';
+
+/// Result sent for the state when the app fails to give it. Fixed text with
+/// no detail of the failure.
+const String _appStateUnavailable =
+    '{"status":"error","code":"app_state_unavailable"}';
+
+/// How long the app has to answer [AgentConversation.currentState].
+const Duration _appStateLimit = Duration(seconds: 5);
+
+/// Answer of [_awaitAppState] when the run is stopped while it waits.
+const Object _appStateStopped = Object();
+
+/// The state [content] as it travels in a request: an assistant message that
+/// only calls `app_state`, then the result of that call.
+///
+/// The call id is fixed, so an unchanged value gives a byte-identical pair.
+List<Message> _appStatePair(String content) {
+  return [
+    const Message(
+      role: MessageRole.assistant,
+      toolCalls: [
+        ToolCall(id: _appStateName, name: _appStateName, argumentsJson: '{}'),
+      ],
+    ),
+    Message(
+      role: MessageRole.tool,
+      toolCallId: _appStateName,
+      content: content,
+    ),
+  ];
+}
+
 /// Source of the random suffix of a UI-started run's idempotency key.
 final Random _retryKeyRandom = Random.secure();
 
@@ -166,6 +201,9 @@ class AgentConversation {
   /// or with [CostControls.history] unset, the conversation applies the
   /// package's standard history policy; `HistoryPolicy.unlimited` sends
   /// every turn instead.
+  ///
+  /// [currentState], when set, gives the assistant the app's current state;
+  /// see the field.
   AgentConversation({
     required AgentProvider provider,
     required AgentToolRegistry tools,
@@ -176,9 +214,12 @@ class AgentConversation {
     this.onConfirm,
     this.onUsage,
     this.costControls,
+    this.currentState,
   }) : _provider = provider,
        _tools = tools,
-       _isAuthenticated = isAuthenticated;
+       _isAuthenticated = isAuthenticated {
+    _checkAppStateName();
+  }
 
   final AgentProvider _provider;
   final AgentToolRegistry _tools;
@@ -238,6 +279,20 @@ class AgentConversation {
   /// policy still applies; see [CostControls.history].
   final CostControls? costControls;
 
+  /// What is true in the app right now, for the assistant to know.
+  ///
+  /// Null (the default): requests are built as before. When set, the
+  /// function runs once at the start of every run that asks the model, after
+  /// the sign-in check. Its value is written as JSON, held to the
+  /// action-result ceiling, and sent with every request of that run as the
+  /// result of an `app_state` call placed just before the last user message.
+  /// It is never stored: not in the history, not in an exported or saved
+  /// chat. A null return adds nothing. The function has five seconds to
+  /// answer; a throw, a value that cannot be written as JSON, or no answer
+  /// in time sends the model a fixed "unavailable" result, and the reply
+  /// goes on. The action name `app_state` is reserved while this is set.
+  final FutureOr<Object?> Function()? currentState;
+
   String get _systemText {
     final resumeDate = _resumeDate;
     return [
@@ -252,9 +307,23 @@ class AgentConversation {
       costControls?.defaultResultMaxChars ??
       const CostControls().defaultResultMaxChars;
 
+  /// Throws [ArgumentError] while [currentState] is set and an action named
+  /// `app_state` is registered: that name carries the state.
+  void _checkAppStateName() {
+    if (currentState != null && _tools[_appStateName] != null) {
+      throw ArgumentError(
+        'The action name "$_appStateName" is reserved for the app\'s '
+        'current state.',
+      );
+    }
+  }
+
   /// Sends [userMessage] and runs tool calls until the model answers.
   ///
   /// Throws [AgentUnauthenticatedException] when [isAuthenticated] is false.
+  /// Throws [ArgumentError] when [currentState] is set and an action named
+  /// `app_state` is registered; [sendStream] and [continueTurn] end their
+  /// stream with the same error.
   /// A provider failure returns a [TurnResult] instead of throwing:
   /// [TurnStopReason.limitReached] when the usage limit is reached,
   /// [TurnStopReason.unauthenticated] when the user must sign in, and
@@ -886,6 +955,10 @@ class AgentConversation {
       _emit(events, TurnFinished(result));
       return result;
     }
+    // The registry can gain actions after construction, so the constructor's
+    // check is repeated here.
+    _checkAppStateName();
+    final state = await _readAppState(cancellation);
 
     // continueTurn resumes the last turn instead of opening a new one, so the
     // current user message and action results stay in the current turn and a
@@ -953,9 +1026,7 @@ class AgentConversation {
       var request = ModelRequest(
         system: _systemText,
         tools: offer.tools,
-        history: List<Message>.unmodifiable([
-          for (final entry in view) entry.message,
-        ]),
+        history: _requestHistory(view, state),
         maxTokens: limits.maxResponseTokens,
       );
       var requestCharacters = _requestCharacters(request);
@@ -1014,9 +1085,7 @@ class AgentConversation {
           request = ModelRequest(
             system: _systemText,
             tools: offer.tools,
-            history: List<Message>.unmodifiable([
-              for (final entry in view) entry.message,
-            ]),
+            history: _requestHistory(view, state),
             maxTokens: limits.maxResponseTokens,
           );
           requestCharacters = _requestCharacters(request);
@@ -1129,6 +1198,99 @@ class AgentConversation {
       }
       steps++;
     }
+  }
+
+  /// The app's state for the run that starts now, or null when none is sent.
+  ///
+  /// Null when [currentState] is unset or returns null, and when the run is
+  /// stopped before the app answers: no diagnostic, and the caller's
+  /// cancellation check ends the run. Otherwise the value as JSON, held to
+  /// the action-result ceiling, or the fixed unavailable result (see
+  /// [_appStateUnavailable]) when the function throws, returns a value JSON
+  /// refuses, or does not answer within [_appStateLimit].
+  Future<String?> _readAppState(TurnCancellation? cancellation) async {
+    final read = currentState;
+    if (read == null) return null;
+    if (cancellation?.isCancelled ?? false) return null;
+    try {
+      final answer = read();
+      final Object? value = answer is Future<Object?>
+          ? await _awaitAppState(answer, cancellation)
+          : answer;
+      if (value == null || identical(value, _appStateStopped)) return null;
+      return boundResultJson(jsonEncode(value), _defaultResultMaxChars);
+    } catch (error) {
+      emit(costControls, ShapingFailed(_appStateName, error));
+      return _appStateUnavailable;
+    }
+  }
+
+  /// The app's answer in [future], or the first of three other outcomes.
+  ///
+  /// The wait ends with the future's value, its error, a
+  /// [TimeoutException] after [_appStateLimit], or [_appStateStopped] when
+  /// [cancellation] fires. Only the first of them counts: handlers go on the
+  /// future as soon as it exists, so an answer or an error that arrives
+  /// late is handled and ignored. The limit timer is cancelled when the wait
+  /// ends. `Future.timeout` cannot end on cancellation too, so it is not
+  /// used.
+  Future<Object?> _awaitAppState(
+    Future<Object?> future,
+    TurnCancellation? cancellation,
+  ) {
+    if (cancellation?.isCancelled ?? false) {
+      return Future<Object?>.value(_appStateStopped);
+    }
+    final settled = Completer<Object?>();
+    unawaited(
+      future.then(
+        (value) {
+          if (!settled.isCompleted) settled.complete(value);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!settled.isCompleted) settled.completeError(error, stackTrace);
+        },
+      ),
+    );
+    final timer = Timer(_appStateLimit, () {
+      if (!settled.isCompleted) {
+        settled.completeError(
+          TimeoutException(
+            'The app did not give its current state '
+            'within ${_appStateLimit.inSeconds} seconds.',
+          ),
+        );
+      }
+    });
+    if (cancellation != null) {
+      unawaited(
+        cancellation.whenCancelled.then((_) {
+          if (!settled.isCompleted) settled.complete(_appStateStopped);
+        }),
+      );
+    }
+    return settled.future.whenComplete(timer.cancel);
+  }
+
+  /// The messages of [view] for a request, with the state [state] just
+  /// before the last user message.
+  ///
+  /// The pair is built for this request only and never enters [_history].
+  /// Without a user message in [view], it goes at the end. A null [state]
+  /// gives the view's messages alone, as before.
+  List<Message> _requestHistory(List<HistoryEntry> view, String? state) {
+    final messages = [for (final entry in view) entry.message];
+    if (state != null) {
+      var index = messages.length - 1;
+      while (index >= 0 && messages[index].role != MessageRole.user) {
+        index--;
+      }
+      messages.insertAll(
+        index < 0 ? messages.length : index,
+        _appStatePair(state),
+      );
+    }
+    return List<Message>.unmodifiable(messages);
   }
 
   UsageReport _accountCall({

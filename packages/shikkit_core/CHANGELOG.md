@@ -1,3 +1,7 @@
+## 1.11.0
+
+- Added (CR-0030): `currentState` on `AgentConversation`, one optional function that returns what is true in the app now. The conversation reads it once at the start of each reply that asks the model, after the sign-in check, and every request of that reply holds the value once, just before the latest user message, as the result of an entry named `app_state`. The value is never stored: it is not in the history or a saved chat, does not count as a turn, and is not shown in the chat. It is held to the action-result ceiling. A function that throws or does not answer within five seconds gives the model `{"status":"error","code":"app_state_unavailable"}` and the reply goes on; a null result adds nothing. With `currentState` set, the name `app_state` is reserved for actions. A conversation without it sends the same requests as before.
+
 ## 1.10.1
 
 - Fixed (CR-0027): cancelling a streamed run ends it at once, without waiting for the provider to close the request. Before, a provider whose cancel never completed — the request was aborted, or the access token was still pending — kept the run open, so every later message went unanswered. A failure while closing is not reported and does not reach the app as an unhandled error. An action whose handler has started still finishes. A provider without streaming still cannot be cancelled: the next run starts when it returns.

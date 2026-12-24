@@ -120,7 +120,7 @@ Register a card on `ActionPresentation.resultCard`. It is called only after the 
 
 `ActionResultStatus` is `succeeded` or `failed`. On failure, `result` is null.
 
-The app owns the controls inside a card. The kit only draws what `resultCard` returns: it does not run, disable, or refresh those controls, and it does not tell the assistant what the user did with them. An action reads the app's current state when it runs, so the app updates that state itself when a control changes something.
+The app owns the controls inside a card. The kit only draws what `resultCard` returns: it does not run, disable, or refresh those controls, and it does not report a tap on them to the assistant by itself. Give the conversation `currentState` (see the `shikkit_core` README) so the assistant knows what is true now. An action reads the app's current state when it runs, so the app updates that state itself when a control changes something.
 
 Text typed in a card's own field stays there while the chat is open: through new messages, a confirmation card, another action, and scrolling the card off screen and back. It is not saved with the chat, so it is gone once the chat is closed, and a new chat clears it with the transcript.
 
