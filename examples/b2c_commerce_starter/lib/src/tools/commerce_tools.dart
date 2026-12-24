@@ -32,50 +32,57 @@ const List<String> commerceActionNames = [
 ];
 
 /// Search and cart tools whose mapping closures are present, in a stable order.
+///
+/// When [onCart] is set it receives every [Cart] a tool returns, and when
+/// [onOrderPlaced] is set it runs after a tool returns an [Order]. Both run
+/// while the result is mapped, before any card is built.
 List<AgentTool> buildCommerceTools({
   required StoreMapping mapping,
   required CommerceConfig config,
   required OpaqueRefRegistry<Product> products,
   required OpaqueRefRegistry<CartLine> cartLines,
   CheckoutService? checkout,
+  void Function(Cart cart)? onCart,
+  void Function()? onOrderPlaced,
 }) {
   final tools = <AgentTool>[];
+  final feed = _ResultFeed(
+    config: config,
+    products: products,
+    cartLines: cartLines,
+    onCart: onCart,
+    onOrderPlaced: onOrderPlaced,
+  );
   final searchProducts = mapping.searchProducts;
   if (searchProducts != null) {
-    tools.add(_searchProducts(searchProducts, config, products, cartLines));
+    tools.add(_searchProducts(searchProducts, feed));
   }
   final getCart = mapping.getCart;
   if (getCart != null) {
-    tools.add(_getCart(getCart, config, products, cartLines));
+    tools.add(_getCart(getCart, feed));
   }
   final addToCart = mapping.addToCart;
   if (addToCart != null) {
-    tools.add(_addToCart(addToCart, config, products, cartLines));
+    tools.add(_addToCart(addToCart, feed));
   }
   final updateCartLine = mapping.updateCartLine;
   if (updateCartLine != null) {
-    tools.add(
-      _updateCartLine(mapping, updateCartLine, config, products, cartLines),
-    );
+    tools.add(_updateCartLine(mapping, updateCartLine, feed));
   }
   final removeCartLine = mapping.removeCartLine;
   if (removeCartLine != null) {
-    tools.add(
-      _removeCartLine(mapping, removeCartLine, config, products, cartLines),
-    );
+    tools.add(_removeCartLine(mapping, removeCartLine, feed));
   }
   if (checkout != null && mapping.submitOrder != null) {
-    tools.add(_prepareOrder(checkout, config, products, cartLines));
-    tools.add(_submitOrder(checkout, config, products, cartLines));
+    tools.add(_prepareOrder(checkout, feed));
+    tools.add(_submitOrder(checkout, feed));
   }
   return tools;
 }
 
 AgentTool _searchProducts(
   Future<ProductSearchResult> Function(ProductQuery query) searchProducts,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
+  _ResultFeed feed,
 ) {
   return AgentTool(
     name: 'search_products',
@@ -89,17 +96,20 @@ AgentTool _searchProducts(
         required: false,
       ),
     ],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       final rawPrice = args['max_price'];
       final query = ProductQuery(
         text: args['query']! as String,
         maxPrice: rawPrice is num ? rawPrice.toDouble() : null,
-        limit: _searchLimit(config),
+        limit: _searchLimit(feed.config),
       );
       try {
-        final result = await guardMapping(config, () => searchProducts(query));
-        products.register(result.products);
+        final result = await guardMapping(
+          feed.config,
+          () => searchProducts(query),
+        );
+        feed.products.register(result.products);
         return result;
       } on CommerceException catch (error) {
         return _fromCommerce(error);
@@ -108,21 +118,16 @@ AgentTool _searchProducts(
   );
 }
 
-AgentTool _getCart(
-  Future<Cart> Function() getCart,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
-) {
+AgentTool _getCart(Future<Cart> Function() getCart, _ResultFeed feed) {
   return AgentTool(
     name: 'get_cart',
     description: "Read the shopper's cart.",
     risk: Risk.read,
     params: const [],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       try {
-        return await guardMapping(config, getCart);
+        return await guardMapping(feed.config, getCart);
       } on CommerceException catch (error) {
         return _fromCommerce(error);
       }
@@ -132,9 +137,7 @@ AgentTool _getCart(
 
 AgentTool _addToCart(
   Future<Cart> Function(AddToCartRequest request) addToCart,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
+  _ResultFeed feed,
 ) {
   return AgentTool(
     name: 'add_to_cart',
@@ -153,19 +156,19 @@ AgentTool _addToCart(
         required: false,
       ),
     ],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       final rawRef = args['product_id']! as String;
       final variantId = _variantId(args['variant_id']);
       final quantity = _quantity(args['quantity']);
-      final product = _resolveProduct(products, rawRef, config);
-      if (config.requireSeenProducts && product == null) {
+      final product = _resolveProduct(feed.products, rawRef, feed.config);
+      if (feed.config.requireSeenProducts && product == null) {
         return const ToolNotice(
           status: 'not_seen',
           message: 'Search for the product first.',
         );
       }
-      final tooLarge = _quantityNotice(quantity, config);
+      final tooLarge = _quantityNotice(quantity, feed.config);
       if (tooLarge != null) return tooLarge;
 
       if (product != null) {
@@ -175,7 +178,7 @@ AgentTool _addToCart(
 
       try {
         return await guardMapping(
-          config,
+          feed.config,
           () => addToCart(
             AddToCartRequest(
               productId: product?.id ?? rawRef,
@@ -194,9 +197,7 @@ AgentTool _addToCart(
 AgentTool _updateCartLine(
   StoreMapping mapping,
   Future<Cart> Function(String lineId, int quantity) updateCartLine,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
+  _ResultFeed feed,
 ) {
   return AgentTool(
     name: 'update_cart_line',
@@ -206,22 +207,22 @@ AgentTool _updateCartLine(
       ParamSpec.string('line_id', 'Opaque ref from the cart'),
       ParamSpec.integer('quantity', 'New quantity, at least 1'),
     ],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       final rawRef = args['line_id']! as String;
-      final line = cartLines.resolve(rawRef);
+      final line = feed.cartLines.resolve(rawRef);
       if (line == null) return const ToolNotice(status: 'line_not_found');
       final quantity = _quantity(args['quantity']);
-      final tooLarge = _quantityNotice(quantity, config);
+      final tooLarge = _quantityNotice(quantity, feed.config);
       if (tooLarge != null) return tooLarge;
       try {
-        final cart = await guardMapping(config, () => _readCart(mapping));
-        cartLines.sync(cart.lines);
+        final cart = await guardMapping(feed.config, () => _readCart(mapping));
+        feed.cartLines.sync(cart.lines);
         if (!cart.lines.any((item) => item.lineId == line.lineId)) {
           return const ToolNotice(status: 'line_not_found');
         }
         return await guardMapping(
-          config,
+          feed.config,
           () => updateCartLine(line.lineId, quantity),
         );
       } on CommerceException catch (error) {
@@ -234,27 +235,28 @@ AgentTool _updateCartLine(
 AgentTool _removeCartLine(
   StoreMapping mapping,
   Future<Cart> Function(String lineId) removeCartLine,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
+  _ResultFeed feed,
 ) {
   return AgentTool(
     name: 'remove_cart_line',
     description: 'Remove a line from the cart.',
     risk: Risk.write,
     params: [ParamSpec.string('line_id', 'Opaque ref from the cart')],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       final rawRef = args['line_id']! as String;
-      final line = cartLines.resolve(rawRef);
+      final line = feed.cartLines.resolve(rawRef);
       if (line == null) return const ToolNotice(status: 'line_not_found');
       try {
-        final cart = await guardMapping(config, () => _readCart(mapping));
-        cartLines.sync(cart.lines);
+        final cart = await guardMapping(feed.config, () => _readCart(mapping));
+        feed.cartLines.sync(cart.lines);
         if (!cart.lines.any((item) => item.lineId == line.lineId)) {
           return const ToolNotice(status: 'line_not_found');
         }
-        return await guardMapping(config, () => removeCartLine(line.lineId));
+        return await guardMapping(
+          feed.config,
+          () => removeCartLine(line.lineId),
+        );
       } on CommerceException catch (error) {
         return _fromCommerce(error);
       }
@@ -262,12 +264,7 @@ AgentTool _removeCartLine(
   );
 }
 
-AgentTool _prepareOrder(
-  CheckoutService checkout,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
-) {
+AgentTool _prepareOrder(CheckoutService checkout, _ResultFeed feed) {
   return AgentTool(
     name: 'prepare_order',
     description:
@@ -282,12 +279,12 @@ AgentTool _prepareOrder(
             'Payment is chosen from saved methods only.',
         required: false,
       ),
-      if (config.allowInlineAddress) ..._inlineAddressParams(),
+      if (feed.config.allowInlineAddress) ..._inlineAddressParams(),
     ],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       try {
-        return await guardMapping(config, () => checkout.prepare(args));
+        return await guardMapping(feed.config, () => checkout.prepare(args));
       } on CommerceException catch (error) {
         return _fromCommerce(error);
       }
@@ -295,12 +292,7 @@ AgentTool _prepareOrder(
   );
 }
 
-AgentTool _submitOrder(
-  CheckoutService checkout,
-  CommerceConfig config,
-  OpaqueRefRegistry<Product> products,
-  OpaqueRefRegistry<CartLine> cartLines,
-) {
+AgentTool _submitOrder(CheckoutService checkout, _ResultFeed feed) {
   return AgentTool(
     name: 'submit_order',
     description:
@@ -311,11 +303,11 @@ AgentTool _submitOrder(
     confirmationText:
         'Place your order using your saved delivery and payment details.',
     params: [ParamSpec.string('draft_id', 'Draft returned by prepare_order')],
-    resultMapper: (result) => _mapResult(result, config, products, cartLines),
+    resultMapper: feed.map,
     handler: (args, ctx) async {
       try {
         final draftId = args['draft_id']! as String;
-        return await guardMapping(config, () => checkout.submit(draftId));
+        return await guardMapping(feed.config, () => checkout.submit(draftId));
       } on CommerceException catch (error) {
         return _fromCommerce(error);
       }
@@ -428,6 +420,30 @@ int _bound(int value, int max) {
   if (value < 1) return 1;
   if (value > max) return max;
   return value;
+}
+
+/// What every tool needs to map a result, and who hears about carts.
+class _ResultFeed {
+  const _ResultFeed({
+    required this.config,
+    required this.products,
+    required this.cartLines,
+    required this.onCart,
+    required this.onOrderPlaced,
+  });
+
+  final CommerceConfig config;
+  final OpaqueRefRegistry<Product> products;
+  final OpaqueRefRegistry<CartLine> cartLines;
+  final void Function(Cart cart)? onCart;
+  final void Function()? onOrderPlaced;
+
+  /// The model view of [result], after the cart and order listeners ran.
+  Object? map(Object? result) {
+    if (result is Cart) onCart?.call(result);
+    if (result is Order) onOrderPlaced?.call();
+    return _mapResult(result, config, products, cartLines);
+  }
 }
 
 Object? _mapResult(

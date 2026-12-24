@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.10.1
+  shikkit_core: ^1.11.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -353,6 +353,39 @@ budget: ConversationBudgetGuard(
 | `savings` | `CostSavings` for this call. |
 
 All savings token figures are estimates (characters ÷ 4), including `prefixReusedTokens`. `CostSavings.estimatedUsd` is null unless a `ConversationBudgetGuard` supplies `Pricing`. Without that guard, `UsageReport.estimatedCostUsd` stays `0`.
+
+## The app's current state
+
+A card can hold the app's own buttons, and the app changes its own state on other screens. Without help, the assistant answers from an earlier action result and says, for example, that an order is still waiting after the user sent it. Give the conversation one function that returns what is true now:
+
+```dart
+final conversation = AgentConversation(
+  provider: provider,
+  tools: registry,
+  isAuthenticated: () => session.isOpen,
+  systemPrompt: prompt,
+  // What is true in the app now. It is sent with every request of a reply.
+  currentState: () => {
+    'cart': [
+      for (final line in cart.lines)
+        {'name': line.name, 'quantity': line.quantity},
+    ],
+    // An outcome the assistant should know about, not each tap.
+    'pending_order': 'cancelled by the user',
+  },
+);
+```
+
+- **When it runs.** The conversation calls the function once at the start of each reply that asks the model, after the sign-in check: a new message or Retry. It does not call it for a signed-out user, for an action started by touch that asks no model, or for a reply that was already stopped. Because it runs before the first model call, read local data where possible; a network read delays the reply.
+- **Where the value goes.** Every request of that reply holds the value once, just before the latest user message, as the result of an entry named `app_state`. It is not part of the user's words or of the system prompt. `app_state` is not offered to the model, and a call to it is answered as an unknown action. The value of a reply stays as it was read; if an action of that reply changes the state, the action's own result carries the newer data, and the next reply reads again.
+- **What to send.** Only what the answer needs: codes, names, quantities and outcomes. Leave out prices, credit and personal data unless the answer needs them, because the value leaves the device in every request. The kit does not filter its fields. The model learns the state, not each tap, so put an outcome such as `cancelled by the user` in the value when the assistant should know it.
+- **Size and cost.** The value is held to the ceiling of an action result: 8000 characters by default, or `CostControls.defaultResultMaxChars` when it is set. A longer value is cut and ends with `…[truncated N characters]`. It adds no model call. It counts toward the budget estimate like any other part of the request, so keep it small. Within a reply it stays in the same place, so a provider's prompt cache keeps working from call to call. Between replies it sits just before the latest message, so reuse of the previous reply's cached prompt ends where the earlier value was.
+- **A slow or failing function.** If the function throws, returns a value that cannot be written as JSON, or does not answer within five seconds, the model receives `{"status":"error","code":"app_state_unavailable"}` with no detail of the error, and the reply goes on. The failure reaches `CostControls.onDiagnostic` as `ShapingFailed` for `app_state`. Each reply tries again. The user can stop the reply while it waits.
+- **Nothing is saved.** The value is never part of the history or of a saved chat, never counts as a turn, and is never shown in the chat or reported as an action that ran.
+- **Actions still check.** The value tells the assistant what is true now; it does not replace an action. An action still reads the app's state and applies its own checks when it runs.
+- **The name `app_state` is reserved.** With `currentState` set, the conversation throws `ArgumentError` when an action with that name is registered. Without `currentState`, nothing changes.
+
+If the system prompt says the assistant cannot know what the user pressed, change it: with `currentState` the assistant is told what is true at the start of each reply.
 
 ## Watching every action
 

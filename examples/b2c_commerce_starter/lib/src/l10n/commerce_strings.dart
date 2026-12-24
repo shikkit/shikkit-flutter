@@ -38,6 +38,9 @@ abstract class CommerceStrings {
     required this.noticeStale,
     required this.noticeUnknownOutcome,
     required this.noticeGeneric,
+    required String increaseQuantity,
+    required String decreaseQuantity,
+    required this.updatingQuantity,
     required String semanticsProduct,
     required String semanticsCartLine,
     required String semanticsOrderPlaced,
@@ -48,6 +51,8 @@ abstract class CommerceStrings {
        _moreLines = moreLines,
        _semanticsProduct = semanticsProduct,
        _semanticsCartLine = semanticsCartLine,
+       _increaseQuantity = increaseQuantity,
+       _decreaseQuantity = decreaseQuantity,
        _semanticsOrderPlaced = semanticsOrderPlaced;
 
   /// English copy.
@@ -145,6 +150,21 @@ abstract class CommerceStrings {
   /// Notice for any other shopper-visible failure.
   final String noticeGeneric;
 
+  final String _increaseQuantity;
+
+  /// Spoken label for the plus button on a cart line. [name] is the product.
+  String increaseQuantity(String name) =>
+      _fill(_increaseQuantity, {'name': name});
+
+  final String _decreaseQuantity;
+
+  /// Spoken label for the minus button on a cart line. [name] is the product.
+  String decreaseQuantity(String name) =>
+      _fill(_decreaseQuantity, {'name': name});
+
+  /// Shown under a cart line while a plus or minus change is running.
+  final String updatingQuantity;
+
   final String _semanticsProduct;
 
   /// Spoken label for one product row.
@@ -175,8 +195,9 @@ abstract class CommerceStrings {
   /// Returns a copy with the given values replaced.
   ///
   /// [productsHeading], [showingOfTotal], [optionsSummary], [quantityShort],
-  /// [moreLines], [semanticsProduct], [semanticsCartLine], and
-  /// [semanticsOrderPlaced] replace the pattern, not one filled-in sentence.
+  /// [moreLines], [increaseQuantity], [decreaseQuantity], [semanticsProduct],
+  /// [semanticsCartLine], and [semanticsOrderPlaced] replace the pattern, not
+  /// one filled-in sentence.
   CommerceStrings copyWith({
     String? productsHeading,
     String? showingOfTotal,
@@ -203,6 +224,9 @@ abstract class CommerceStrings {
     String? noticeStale,
     String? noticeUnknownOutcome,
     String? noticeGeneric,
+    String? increaseQuantity,
+    String? decreaseQuantity,
+    String? updatingQuantity,
     String? semanticsProduct,
     String? semanticsCartLine,
     String? semanticsOrderPlaced,
@@ -234,6 +258,9 @@ abstract class CommerceStrings {
       noticeStale: noticeStale ?? this.noticeStale,
       noticeUnknownOutcome: noticeUnknownOutcome ?? this.noticeUnknownOutcome,
       noticeGeneric: noticeGeneric ?? this.noticeGeneric,
+      increaseQuantity: increaseQuantity ?? _increaseQuantity,
+      decreaseQuantity: decreaseQuantity ?? _decreaseQuantity,
+      updatingQuantity: updatingQuantity ?? this.updatingQuantity,
       semanticsProduct: semanticsProduct ?? _semanticsProduct,
       semanticsCartLine: semanticsCartLine ?? _semanticsCartLine,
       semanticsOrderPlaced: semanticsOrderPlaced ?? _semanticsOrderPlaced,
@@ -269,6 +296,9 @@ class _ResolvedCommerceStrings extends CommerceStrings {
     required super.noticeStale,
     required super.noticeUnknownOutcome,
     required super.noticeGeneric,
+    required super.increaseQuantity,
+    required super.decreaseQuantity,
+    required super.updatingQuantity,
     required super.semanticsProduct,
     required super.semanticsCartLine,
     required super.semanticsOrderPlaced,
