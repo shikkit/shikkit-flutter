@@ -1691,8 +1691,16 @@ class AgentConversation {
         );
     if (cancellation != null) {
       unawaited(
-        cancellation.whenCancelled.then((_) async {
-          await subscription.cancel();
+        cancellation.whenCancelled.then((_) {
+          // The run ends here. The provider's stream is told to close, but
+          // closing can fail or never finish, and neither may hold the next
+          // run back or reach the app as an unhandled error.
+          unawaited(
+            subscription.cancel().then<void>(
+              (_) {},
+              onError: (Object _, StackTrace _) {},
+            ),
+          );
           if (!done.isCompleted) done.complete();
         }),
       );
