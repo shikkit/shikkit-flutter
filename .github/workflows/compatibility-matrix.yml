@@ -104,3 +104,26 @@ jobs:
 
       - name: Assert generated output is unchanged
         run: git diff --exit-code examples/gen_floor_fixture
+
+  kept-card-layout:
+    name: Kept card layout (Flutter ${{ matrix.flutter-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter-version: [3.32.0, 3.32.5]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ matrix.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: Resolve workspace
+        run: flutter pub get
+
+      - name: Test kept cards
+        working-directory: packages/shikkit_ui
+        run: flutter test test/widgets/card_offscreen_layout_test.dart test/widgets/card_state_test.dart
