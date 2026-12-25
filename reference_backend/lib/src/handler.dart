@@ -8,6 +8,7 @@ import 'auth/token_verifier.dart';
 import 'config.dart';
 import 'limits/allowlist.dart';
 import 'limits/kill_switch.dart';
+import 'limits/turn_grace.dart';
 import 'limits/usage_store.dart';
 import 'upstream/upstream_client.dart';
 import 'wire/capped_body.dart';
@@ -18,10 +19,16 @@ import 'wire/errors.dart';
 /// Shelf handler for `POST /chat/completions` and `GET /healthz`.
 ///
 /// Order: declared size, kill switch, authenticate, allowlist, capped body
-/// read, admit, clamp, forward, relay, record. A refusal made before the
-/// body read answers, drops at most the size limit of the rest of the body,
-/// then closes the connection. Every admission ends in one
-/// [UsageStore.record] or [UsageStore.release].
+/// read, decode and parse, admit, clamp, forward, relay, record. A refusal
+/// made before the body read answers, drops at most the size limit of the
+/// rest of the body, then closes the connection. A malformed body is
+/// answered before admission and takes no slot. A follow-up (last message
+/// role `tool`) within the turn grace of an accepted user message skips
+/// only the limit check. Every admission ends in one [UsageStore.record] or
+/// [UsageStore.release].
+///
+/// [clock] supplies the time of admission, recording and turn grace. It
+/// defaults to the system clock.
 Handler createHandler({
   required BackendConfig config,
   required TokenVerifier verifier,
@@ -30,8 +37,13 @@ Handler createHandler({
   required UpstreamClient upstream,
   Allowlist allowlist = const AdmitAll(),
   void Function(String line)? logger,
+  DateTime Function()? clock,
 }) {
   final random = Random.secure();
+  final grace = TurnGrace(
+    calls: config.turnGraceCalls,
+    window: config.turnGraceWindow,
+  );
   final chatPath = '${config.basePath}/chat/completions';
   final healthPath = '${config.basePath}/healthz';
 
@@ -46,6 +58,9 @@ Handler createHandler({
     // catch-all can free a slot that an unexpected failure would otherwise
     // leave taken until the relay restarts.
     var admitted = false;
+    // The turn-grace call this request holds until it is accepted. Cleared
+    // once it is accepted, so the catch-all returns it only before that.
+    GraceReservation? reservation;
     var settled = false;
     String? admittedUser;
     Future<void> release() async {
@@ -177,21 +192,50 @@ Handler createHandler({
         return invalidRequest();
       }
 
-      final now = DateTime.now().toUtc();
-      final admission = await store.admit(
-        user.id,
-        now,
-        limitTokens: config.limitTokens,
-        window: config.window,
-        maxConcurrent: config.maxConcurrentPerUser,
-      );
+      // The shape is checked before admission too: a body that is not a JSON
+      // object with a message list is a client error that takes no slot and
+      // no turn-grace call. Sizes and `max_tokens` are checked after.
+      final parsed = parseChatRequest(raw);
+      if (parsed == null) {
+        outcome
+          ..status = 400
+          ..kind = 'invalid_request';
+        return invalidRequest();
+      }
+      final isUserMessage = _lastRole(parsed) == 'user';
+      final isFollowUp = _lastRole(parsed) == 'tool';
+
+      final now = (clock ?? DateTime.now)().toUtc();
+
+      // Turn grace: a follow-up takes one call of the user's allowance
+      // before an admission that may wait, so two concurrent follow-ups
+      // cannot both take the last call. The call goes back as long as the
+      // request is not accepted.
+      if (isFollowUp) reservation = grace.reserve(user.id, now);
+
+      final Admission admission;
+      try {
+        admission = await store.admit(
+          user.id,
+          now,
+          // On an allowance only the limit check is skipped.
+          limitTokens: reservation == null ? config.limitTokens : _noLimit,
+          window: config.window,
+          maxConcurrent: config.maxConcurrentPerUser,
+        );
+      } catch (_) {
+        reservation?.giveBack();
+        rethrow;
+      }
       switch (admission) {
         case RefusedLimit(:final resetAt):
+          reservation?.giveBack();
           outcome
             ..status = 429
             ..kind = 'limit';
           return usageLimitReached(resetAt);
         case RefusedConcurrent():
+          reservation?.giveBack();
           outcome
             ..status = 429
             ..kind = 'concurrent';
@@ -221,15 +265,17 @@ Handler createHandler({
         }
       }
 
-      final clamped = clampChatRequest(
-        raw,
+      final clamped = clampParsedChatRequest(
+        parsed,
         model: config.model,
         maxOutputTokens: config.maxOutputTokens,
         maxInputTokens: config.maxInputTokens,
-        maxRequestBytes: config.maxRequestBytes,
       );
       switch (clamped) {
         case ClampRefusal(:final kind):
+          // Never about to be forwarded: the call goes back and an
+          // allowance starts nothing.
+          reservation?.giveBack();
           await release();
           if (kind == ClampRefusalKind.tooLarge) {
             outcome
@@ -244,6 +290,13 @@ Handler createHandler({
         case ClampedRequest():
           break;
       }
+
+      // Accepted. A user message that passed the limit starts a new
+      // allowance, dated at its admission.
+      if (isUserMessage) grace.start(user.id, now);
+      if (reservation != null) outcome.grace = true;
+      // From here the call stays spent, whatever the provider does.
+      reservation = null;
 
       if (!clamped.isStream) {
         try {
@@ -332,6 +385,9 @@ Handler createHandler({
         context: const {'shelf.io.buffer_output': false},
       );
     } catch (_) {
+      // A failure before the request was accepted: the turn-grace call goes
+      // back with the slot.
+      reservation?.giveBack();
       if (admitted && !settled) {
         // An unexpected failure after admission: free the slot before the
         // answer, and never let a failing store change that answer.
@@ -380,6 +436,23 @@ Handler createHandler({
   }
 
   return handle;
+}
+
+/// The limit passed to the store for a follow-up on a turn-grace
+/// allowance. Larger than any recorded usage, and exact in 64-bit integers
+/// and in doubles, so every store reads the same number.
+const int _noLimit = 9007199254740991;
+
+/// Role of the last entry of `messages`: `user` for a user message, `tool`
+/// for a follow-up. Null when the list is empty or its last entry is not an
+/// object; such a request neither starts nor uses an allowance.
+String? _lastRole(Map<String, Object?> body) {
+  final messages = body['messages'];
+  if (messages is! List || messages.isEmpty) return null;
+  final last = messages.last;
+  if (last is! Map) return null;
+  final role = last['role'];
+  return role is String ? role : null;
 }
 
 /// 12 random bytes as 24 lower-case hex characters. Distinct across
@@ -503,6 +576,7 @@ void _log(
       'promptTokens': outcome.promptTokens,
       'completionTokens': outcome.completionTokens,
       'estimated': outcome.estimated,
+      if (outcome.grace) 'grace': true,
       'latencyMs': started.elapsedMilliseconds,
     }),
   );
@@ -519,6 +593,10 @@ final class _Outcome {
   int? completionTokens;
   bool estimated = false;
   bool logged = false;
+
+  /// True when the request was accepted on a turn-grace allowance. The log
+  /// record carries `grace: true` only then.
+  bool grace = false;
 
   /// Whether the request may still carry a body the relay has not read.
   ///

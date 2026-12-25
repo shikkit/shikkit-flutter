@@ -429,6 +429,54 @@ void main() {
       expect(config.validate().join('\n').contains('sk-secret-123'), isFalse);
     },
   );
+
+  group('turn grace (CR-0024)', () {
+    test('without settings the defaults are 4 calls in 120 seconds', () {
+      final config = BackendConfig.fromEnvironment(_validEnv());
+      expect(config.validate(), isEmpty);
+      expect(config.turnGraceCalls, 4);
+      expect(config.turnGraceWindow, const Duration(seconds: 120));
+    });
+
+    test('TURN_GRACE_CALLS and TURN_GRACE_SECONDS are applied', () {
+      final config = BackendConfig.fromEnvironment(
+        _validEnv()
+          ..['TURN_GRACE_CALLS'] = '7'
+          ..['TURN_GRACE_SECONDS'] = '30',
+      );
+      expect(config.validate(), isEmpty);
+      expect(config.turnGraceCalls, 7);
+      expect(config.turnGraceWindow, const Duration(seconds: 30));
+    });
+
+    test('TURN_GRACE_CALLS=0 is valid and turns grace off', () {
+      final config = BackendConfig.fromEnvironment(
+        _validEnv()..['TURN_GRACE_CALLS'] = '0',
+      );
+      expect(config.validate(), isEmpty);
+      expect(config.turnGraceCalls, 0);
+    });
+
+    for (final value in ['-1', 'abc']) {
+      test('TURN_GRACE_CALLS=$value names the setting', () {
+        final text = _errors(_validEnv()..['TURN_GRACE_CALLS'] = value);
+        expect(
+          text,
+          contains('TURN_GRACE_CALLS must be a non-negative integer.'),
+        );
+      });
+    }
+
+    for (final value in ['0', '-1', 'abc']) {
+      test('TURN_GRACE_SECONDS=$value names the setting', () {
+        final text = _errors(_validEnv()..['TURN_GRACE_SECONDS'] = value);
+        expect(
+          text,
+          contains('TURN_GRACE_SECONDS must be a positive integer.'),
+        );
+      });
+    }
+  });
 }
 
 Map<String, String> _validEnv() {

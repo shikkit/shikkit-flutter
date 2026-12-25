@@ -119,11 +119,20 @@ void main() {
       );
       addTearDown(session.close);
 
-      // Malformed JSON: refused by the clamp after admission, as in
-      // clamp_test.dart.
-      final first = await session.post(
+      // Not JSON: refused before admission, so no slot is taken.
+      final malformed = await session.post(
         '/chat/completions',
         body: '{',
+        token: 'good',
+      );
+      expect(malformed.statusCode, 400, reason: malformed.body);
+      expect(_errorCode(malformed.body), 'invalid_request');
+
+      // A well-formed shape refused by the clamp after admission: an
+      // invalid `max_tokens`, as in clamp_test.dart.
+      final first = await session.post(
+        '/chat/completions',
+        body: '{"messages":[],"max_tokens":"x"}',
         token: 'good',
       );
 
