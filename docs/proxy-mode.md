@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.5.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -60,6 +60,8 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
+| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. |
+| `TURN_GRACE_SECONDS` | no | `120` | How long after that message they are accepted. |
 | `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
 | `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
 | `USAGE_STORE` | no | `memory` | `memory` or `file`. |
@@ -133,7 +135,7 @@ A wildcard in the host of an entry, such as `https://*.example.com`, stops the b
 
 ### Request ids and logs
 
-Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line holds the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — never the token, the provider key, or message text.
+Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line holds the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request accepted on a turn-grace allowance, and never the token, the provider key, or message text.
 
 ### Requests without a token
 
@@ -216,11 +218,9 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.4.2 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.5.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
-
-
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -298,6 +298,8 @@ data: {"error":{"code":"usage_limit_reached"|"upstream_unavailable","message":".
 
 then the backend closes the connection without `data: [DONE]`. The app treats an error frame as the failure it names, and a stream that ends with neither `[DONE]` nor a finish reason as `unavailable`. Partial text already delivered stays visible and is marked incomplete by the chat.
 
+A relay does not end a request admitted under turn grace mid-stream because of the per-user limit.
+
 ## Auth retry
 
 On `401` the app obtains a fresh token and retries the request once. The backend therefore MUST make a `401` response cost nothing (no provider call, no usage recorded). A second `401` is final.
@@ -314,7 +316,8 @@ A relay answers a preflight from an allowed origin by allowing the request heade
 |------|--------|
 | Per user, not per device | The allowance is keyed on the verified user id. |
 | Window and reset | Fixed windows; `reset_at` is the end of the current window. |
-| Overshoot | One in-flight request may finish past the limit; the next is refused. The maximum overshoot MUST be documented by the implementation. |
+| Overshoot | One in-flight request may finish past the limit, plus the turn-grace requests of a turn already admitted (see Turn grace); the next user message is refused. The maximum overshoot MUST be documented by the implementation. |
+| Turn grace | When a request whose last message has role `user` is admitted under the per-user limit, the same user's following requests whose last message is a tool result are admitted even if the per-user limit is reached, up to 4 of them within 120 seconds of that admission. A new admitted user message starts a new allowance. Grace never passes authentication, the kill switch, the size limits, the concurrency limit or a tenant-level limit (`tenant_limit_reached`). A relay documents its values; 0 calls turns grace off. |
 | Aborted streams | Usage MUST still be counted (estimate if the provider's usage never arrived). |
 | Kill switch | When active, every request is refused with `assistant_disabled`. |
 

@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.5.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -22,6 +22,8 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
+| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. |
+| `TURN_GRACE_SECONDS` | no | `120` | How long after that message they are accepted. |
 | `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
 | `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
 | `USAGE_STORE` | no | `memory` | `memory` or `file`. |
@@ -88,7 +90,7 @@ A wildcard in the host of an entry, such as `https://*.example.com`, stops the r
 
 ## Request ids and logs
 
-Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`. The line contains the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — and never the token, the provider key, or message text. Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
+Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`. The line contains the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request that was accepted on a turn-grace allowance (the key is absent on every other request) — and never the token, the provider key, or message text. Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
 
 ## Requests without a token
 
@@ -111,7 +113,11 @@ Both signed-token modes (`jwks` and `hs256`) read claims the same way. A token w
 
 A request is admitted while the user's recorded usage is below `LIMIT_TOKENS` and fewer than `MAX_CONCURRENT_PER_USER` requests are in flight. Tokens are counted when the call finishes, so calls already admitted can complete past the cap. The next admission is then refused.
 
-The documented maximum overshoot is `MAX_CONCURRENT_PER_USER × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+A turn is not cut by that refusal. When a request whose last message has role `user` is admitted under the limit, the same user's next requests whose last message is a tool result (`role` `tool`) are admitted even once the user is over the limit: up to `TURN_GRACE_CALLS` of them within `TURN_GRACE_SECONDS` of that admission. A follow-up exactly at the end of that time is still accepted, and a follow-up never extends the time. Each new user message that is admitted — under the limit, or after the window has rolled over — starts a new allowance of `TURN_GRACE_CALLS` calls and `TURN_GRACE_SECONDS`; a user message that is refused changes nothing. A follow-up accepted this way still has to pass the kill switch, the token check, the allow-list, the size limits, the concurrency limit and the `max_tokens` check, and its usage is recorded as usual. With `TURN_GRACE_CALLS=0` every request is checked against the limit, as before.
+
+The documented maximum overshoot is `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+
+The allowance is kept in memory. It is lost when the process restarts, and with several instances it is not exact: each instance counts its own follow-ups, so a user can be admitted up to `TURN_GRACE_CALLS` times per instance.
 
 ## Kill switch
 
@@ -130,4 +136,4 @@ When the relay starts on an existing usage file, every user's in-flight count is
 
 When the usage file cannot be written (disk full, wrong permissions, a vanished directory), a request that was being admitted is answered `503 upstream_unavailable` and no concurrency slot stays reserved, so the user's next request is judged on its own once writing works again. A write failure while a request finishes — recording its usage or freeing its slot — does not change the answer the caller already received and does not stop the relay: the counts live in memory and are written by the next successful write.
 
-Scale-to-zero or multi-instance hosts need a shared store: implement `UsageStore` and pass `usageStoreContractTests` (exported from `package:shikkit_reference_backend/testing.dart`) so admission, windows, and concurrency match this backend. Pass the store to `startServer`.
+Scale-to-zero or multi-instance hosts need a shared store: implement `UsageStore` and pass `usageStoreContractTests` (exported from `package:shikkit_reference_backend/testing.dart`) so admission, windows, and concurrency match this backend. Pass the store to `startServer`. The relay passes `limitTokens: 9007199254740991` for a follow-up on a turn-grace allowance: treat it as an ordinary limit (the user is then not refused for usage) and still enforce `maxConcurrent`.
