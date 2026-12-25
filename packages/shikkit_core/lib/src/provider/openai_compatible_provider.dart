@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'package:meta/meta.dart';
+
 import 'agent_provider.dart';
 import 'messages.dart';
 import 'provider_config.dart';
@@ -56,6 +58,125 @@ String _directModeWarning(bool isReleaseBuild) {
 
 bool _processDirectModeWarningEmitted = false;
 
+/// Limit on the sign-in call of a report, and on its send plus body read.
+const Duration _reportTimeout = Duration(seconds: 10);
+
+/// Answer of [postActivityReport].
+sealed class ActivityReportAnswer {
+  /// Creates an answer.
+  const ActivityReportAnswer();
+}
+
+/// The relay answered with [statusCode].
+final class ActivityReportAnswered extends ActivityReportAnswer {
+  /// Creates an answer for a status code.
+  const ActivityReportAnswered(this.statusCode);
+
+  /// HTTP status of the relay's answer.
+  final int statusCode;
+}
+
+/// No sign-in: the token call threw, or gave an empty token.
+final class ActivityReportNoToken extends ActivityReportAnswer {
+  /// Creates the answer.
+  const ActivityReportNoToken();
+}
+
+/// No answer in time, or the transport failed.
+final class ActivityReportNoAnswer extends ActivityReportAnswer {
+  /// Creates the answer.
+  const ActivityReportNoAnswer();
+}
+
+/// Not sent: [postActivityReport] was told after the token call that the
+/// report is no longer wanted.
+final class ActivityReportWithdrawn extends ActivityReportAnswer {
+  /// Creates the answer.
+  const ActivityReportWithdrawn();
+}
+
+/// Whether reports can be sent through [provider].
+///
+/// True only for the kit's own provider in proxy mode. A host's own provider,
+/// or one that wraps the kit's, sends no reports.
+@internal
+bool providerTakesActivityReports(AgentProvider provider) {
+  return provider is OpenAiCompatibleProvider &&
+      provider.config.mode == ProviderMode.proxy;
+}
+
+/// Posts a report [body] to `{base}/events` through [provider].
+///
+/// The report uses the provider's address, HTTP client and the headers a chat
+/// request sends: `Authorization` from the token call, none without a token.
+/// [refresh] asks for a fresh token, as after a rejected chat request.
+///
+/// The token call has ten seconds, and so have the send and the body read.
+/// A token call that throws or gives an empty token is
+/// [ActivityReportNoToken]; a timeout or a transport failure is
+/// [ActivityReportNoAnswer]. [stillWanted] runs after the token call and
+/// before the send: when it answers false the report is not sent and the
+/// answer is [ActivityReportWithdrawn]. Nothing is thrown.
+@internal
+Future<ActivityReportAnswer> postActivityReport(
+  OpenAiCompatibleProvider provider,
+  String body, {
+  required bool refresh,
+  bool Function()? stillWanted,
+}) {
+  try {
+    return provider._postReport(
+      body,
+      refresh: refresh,
+      stillWanted: stillWanted,
+    );
+  } catch (_) {
+    return Future<ActivityReportAnswer>.value(const ActivityReportNoAnswer());
+  }
+}
+
+/// What crosses between a conversation and this provider for one request.
+///
+/// Kept in a hidden [Expando] keyed on the [ModelRequest], so [ModelRequest]
+/// gains no field. The conversation writes [conversationId] before the call;
+/// the provider writes [relayRequestId] as soon as the response headers
+/// arrive, so a cancelled, failed or unreadable call keeps the relay's id too.
+/// A retried call keeps the id of its second attempt.
+final class RequestExchange {
+  /// Id of the conversation the request belongs to, when reports are on.
+  String? conversationId;
+
+  /// The relay's `X-ShikKit-Request-Id`, when it sent a usable one.
+  String? relayRequestId;
+
+  /// Keeps the relay's request id of [headers], when there was none yet or
+  /// this is a later attempt.
+  void noteRelayRequestId(Map<String, String> headers) {
+    relayRequestId = _relayRequestId(headers);
+  }
+}
+
+final Expando<RequestExchange> _requestExchanges = Expando<RequestExchange>();
+
+/// Attaches an exchange record to [request].
+///
+/// Internal: the conversation is the only caller. A [conversationId] is
+/// written only while activity reports are on.
+@internal
+void attachRequestExchange(ModelRequest request, {String? conversationId}) {
+  _requestExchanges[request] = RequestExchange()
+    ..conversationId = conversationId;
+}
+
+/// The relay's request id noted for [request], or null.
+///
+/// Known as soon as the relay's answer began, so it is there also for a call
+/// that was then cancelled, failed or could not be read. Internal: the
+/// conversation reads it after a call, for the report of the run.
+@internal
+String? relayRequestIdOf(ModelRequest request) =>
+    _requestExchanges[request]?.relayRequestId;
+
 /// Chat completions client for an OpenAI-compatible HTTP endpoint.
 class OpenAiCompatibleProvider implements StreamingAgentProvider {
   /// Creates a provider.
@@ -91,12 +212,13 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
   @override
   Future<ModelResponse> complete(ModelRequest request) async {
     _warnDirectMode();
+    final exchange = _requestExchanges[request];
     final encoded = jsonEncode(
       _completionBody(request, model: config.model, stream: false),
     );
-    var response = await _post(encoded, refresh: false);
+    var response = await _post(encoded, refresh: false, exchange: exchange);
     if (_retryUnauthorized(response.statusCode)) {
-      response = await _post(encoded, refresh: true);
+      response = await _post(encoded, refresh: true, exchange: exchange);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _httpFailure(response.statusCode, response.body, response.headers);
@@ -107,11 +229,15 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
         relayRequestId: _relayRequestId(response.headers),
       );
     } on ProviderException catch (error) {
+      // The answer began: its failure names the relay's request.
       throw ProviderException(
         error.message,
         statusCode: error.statusCode,
         cause: error.cause ?? error,
-        failure: const ProviderFailure(ProviderFailureKind.unavailable),
+        failure: _withRelayRequestId(
+          const ProviderFailure(ProviderFailureKind.unavailable),
+          _relayRequestId(response.headers),
+        ),
       );
     }
   }
@@ -125,27 +251,65 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     final encoded = jsonEncode(
       _completionBody(request, model: config.model, stream: true),
     );
+    final exchange = _requestExchanges[request];
     var abortState = _RequestAbort(abort);
-    var streamed = await _openStream(encoded, abortState, refresh: false);
+    var streamed = await _openStream(
+      encoded,
+      abortState,
+      refresh: false,
+      exchange: exchange,
+    );
     if (streamed == null) {
       // The caller aborted while the request was opening; end without an
       // error so the cancelled stream unwinds cleanly.
       return;
     }
     if (_retryUnauthorized(streamed.statusCode)) {
-      final drained = await _readBodyBounded(streamed, abortState);
       // The caller aborted while the body was being read; end as a cancel,
-      // not an error (FR-008).
-      if (drained == null) return;
+      // not an error (FR-008). The read has its own guard, so that only its
+      // own failure names the first request.
+      final String? drainedBody;
+      try {
+        drainedBody = await _readBodyBounded(streamed, abortState);
+      } on ProviderException catch (error) {
+        throw _withRelayId(error, _relayRequestId(streamed.headers));
+      }
+      if (drainedBody == null) return;
       // The drained response is fully read: releasing its trigger frees the
       // abort listeners without touching the connection. The retry is its
       // own request: fresh completer, timer, trigger, and header-received
       // time.
       abortState = _RequestAbort(abort);
-      streamed = await _openStream(encoded, abortState, refresh: true);
+      streamed = await _openStream(
+        encoded,
+        abortState,
+        refresh: true,
+        exchange: exchange,
+      );
       if (streamed == null) return;
     }
 
+    // Read with `await for`, not `yield *`: an error of the answer must be
+    // thrown here, to be marked, not passed on as it is.
+    try {
+      await for (final event in _readStream(streamed, abortState)) {
+        yield event;
+      }
+    } on ProviderException catch (error) {
+      // The relay's answer began: a failure of what followed names it.
+      throw _withRelayId(error, _relayRequestId(streamed.headers));
+    }
+  }
+
+  /// Reads the answer [streamed] into events, inside [abortState].
+  ///
+  /// An error status is read and thrown as a failure. Returns without an
+  /// event when the caller aborted. Every other way out is a throw, which
+  /// the caller marks with the relay's request id.
+  Stream<ModelStreamEvent> _readStream(
+    http.StreamedResponse streamed,
+    _RequestAbort abortState,
+  ) async* {
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       final errorBody = await _readBodyBounded(streamed, abortState);
       if (errorBody == null) return;
@@ -291,19 +455,32 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     return ProviderException(
       'Provider request failed with HTTP $statusCode: $body',
       statusCode: statusCode,
-      failure: classifyHttpFailure(
-        statusCode: statusCode,
-        body: body,
-        headers: headers,
-        mode: config.mode,
+      // The relay answered: the failure names the request it answered.
+      failure: _withRelayRequestId(
+        classifyHttpFailure(
+          statusCode: statusCode,
+          body: body,
+          headers: headers,
+          mode: config.mode,
+        ),
+        _relayRequestId(headers),
       ),
     );
   }
 
-  Future<http.Response> _post(String body, {required bool refresh}) async {
+  Future<http.Response> _post(
+    String body, {
+    required bool refresh,
+    RequestExchange? exchange,
+  }) async {
     // `complete()` takes no caller abort, so the trigger is internal only;
     // the timeout completes it and cancels the in-flight request.
     final abortState = _RequestAbort(null);
+    // The relay's request id once this attempt's answer began: a failure
+    // after that point names it, one before it names none.
+    String? relayRequestId;
+    ProviderException failed(ProviderException error) =>
+        _withRelayId(error, relayRequestId);
     try {
       // Token resolution stays outside the timed closure, as before.
       final headers = await _headers(refresh: refresh);
@@ -315,20 +492,23 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
             )
             ..headers.addAll(headers)
             ..body = body;
+      _addConversationHeader(request, exchange);
       // One budget over send plus body read, like `.post().timeout` before.
       final response = await () async {
         final streamed = await _client.send(request);
+        relayRequestId = _relayRequestId(streamed.headers);
+        exchange?.noteRelayRequestId(streamed.headers);
         return http.Response.fromStream(streamed);
       }().timeout(timeout);
       return response;
     } on TimeoutException catch (error) {
       abortState.timedOut = true;
       abortState.complete();
-      throw _timedOut(error);
+      throw failed(_timedOut(error));
     } on http.ClientException catch (error) {
       abortState.complete();
-      if (abortState.timedOut) throw _timedOut(error);
-      throw _transportFailed(error);
+      if (abortState.timedOut) throw failed(_timedOut(error));
+      throw failed(_transportFailed(error));
     } catch (error) {
       // The request never opened (for example a token-provider failure):
       // still release the trigger before propagating.
@@ -344,6 +524,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     String body,
     _RequestAbort abortState, {
     required bool refresh,
+    RequestExchange? exchange,
   }) async {
     try {
       final httpRequest =
@@ -354,6 +535,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
             )
             ..headers.addAll(await _headers(refresh: refresh))
             ..body = body;
+      _addConversationHeader(httpRequest, exchange);
       final send = _client.send(httpRequest).timeout(timeout);
       final response = await Future.any([
         send,
@@ -368,6 +550,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
         return null;
       }
       abortState.receivedAt = DateTime.now().toUtc();
+      exchange?.noteRelayRequestId(response.headers);
       return response;
     } on TimeoutException catch (error) {
       abortState.timedOut = true;
@@ -463,6 +646,23 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     return done.future;
   }
 
+  /// Names the conversation a chat [request] belongs to, through the
+  /// exchange record of [exchange] attached to it.
+  ///
+  /// Only in proxy mode, and only when the record holds a conversation id:
+  /// the relay then joins the requests, and so the cost, of one chat. The
+  /// header is never sent to a provider directly.
+  void _addConversationHeader(
+    http.BaseRequest request,
+    RequestExchange? exchange,
+  ) {
+    if (config.mode != ProviderMode.proxy) return;
+    final conversationId = exchange?.conversationId;
+    if (conversationId != null) {
+      request.headers['X-ShikKit-Conversation-Id'] = conversationId;
+    }
+  }
+
   Future<Map<String, String>> _headers({required bool refresh}) async {
     final headers = <String, String>{
       ...?config.headers,
@@ -473,6 +673,56 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       headers['Authorization'] = 'Bearer $token';
     }
     return headers;
+  }
+
+  /// Sends one activity report; see [postActivityReport].
+  Future<ActivityReportAnswer> _postReport(
+    String body, {
+    required bool refresh,
+    bool Function()? stillWanted,
+  }) async {
+    final String? token;
+    try {
+      token = await _bearerToken(refresh: refresh).timeout(_reportTimeout);
+    } on ProviderException {
+      return const ActivityReportNoToken();
+    } catch (_) {
+      // The sign-in call gave no token in time.
+      return const ActivityReportNoAnswer();
+    }
+    if (stillWanted != null && !stillWanted()) {
+      return const ActivityReportWithdrawn();
+    }
+    final headers = <String, String>{
+      ...?config.headers,
+      'Content-Type': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+    final abortState = _RequestAbort(null);
+    try {
+      final request =
+          http.AbortableRequest(
+              'POST',
+              _underBase(config.baseUrl, 'events'),
+              abortTrigger: abortState.trigger,
+            )
+            ..headers.addAll(headers)
+            ..body = body;
+      // One budget over send plus body read.
+      final response = await () async {
+        final streamed = await _client.send(request);
+        return http.Response.fromStream(streamed);
+      }().timeout(_reportTimeout);
+      return ActivityReportAnswered(response.statusCode);
+    } on TimeoutException {
+      abortState.timedOut = true;
+      abortState.complete();
+      return const ActivityReportNoAnswer();
+    } catch (_) {
+      // The request never opened, or the transport failed.
+      abortState.complete();
+      return const ActivityReportNoAnswer();
+    }
   }
 
   /// When [refresh] is true, uses [ProviderConfig.refreshToken] or, if that
@@ -597,6 +847,38 @@ class _RequestAbort {
   }
 }
 
+/// [failure] as one that came from the relay's answer [relayRequestId].
+///
+/// The same [failure] when there is no id: a call that failed before any
+/// answer began names no request.
+ProviderFailure _withRelayRequestId(
+  ProviderFailure failure,
+  String? relayRequestId,
+) {
+  if (relayRequestId == null) return failure;
+  return ProviderFailure(
+    failure.kind,
+    resetAt: failure.resetAt,
+    statusCode: failure.statusCode,
+    detail: failure.detail,
+    relayRequestId: relayRequestId,
+  );
+}
+
+/// [error] as a failure of the relay's answer [relayRequestId].
+ProviderException _withRelayId(
+  ProviderException error,
+  String? relayRequestId,
+) {
+  if (relayRequestId == null) return error;
+  return ProviderException(
+    error.message,
+    statusCode: error.statusCode,
+    cause: error.cause,
+    failure: _withRelayRequestId(error.failure, relayRequestId),
+  );
+}
+
 ProviderException _transportFailed(http.ClientException error) {
   final message = error.message;
   return ProviderException(
@@ -609,11 +891,13 @@ ProviderException _transportFailed(http.ClientException error) {
   );
 }
 
-Uri _completionsUri(Uri baseUrl) {
+/// `{base}/chat/completions`, with one slash however [baseUrl] ends.
+Uri _completionsUri(Uri baseUrl) => _underBase(baseUrl, 'chat/completions');
+
+/// `{base}/tail`, with one slash however [baseUrl] ends.
+Uri _underBase(Uri baseUrl, String tail) {
   final basePath = baseUrl.path;
-  final path = basePath.endsWith('/')
-      ? '${basePath}chat/completions'
-      : '$basePath/chat/completions';
+  final path = basePath.endsWith('/') ? '$basePath$tail' : '$basePath/$tail';
   return baseUrl.replace(path: path);
 }
 

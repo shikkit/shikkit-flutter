@@ -458,6 +458,238 @@ void main() {
       expect(continuedResult.calls.single.relayRequestId, 'relay-three');
     });
   });
+
+  // CR-0037: a failure raised after the relay's answer began carries the
+  // relay's request id of that answer, so a report of the run can name the
+  // request that failed. A failure before any answer names none.
+  group('a failure after the relay answered names its request', () {
+    const id = 'abc123';
+
+    ProviderConfig directConfig() => ProviderConfig(
+      baseUrl: Uri.parse(base),
+      model: 'demo-model',
+      apiKey: 'test-key',
+    );
+
+    /// A provider whose every answer has [status], the stream [body] and,
+    /// when [requestId] is not null, the request id header.
+    OpenAiCompatibleProvider answered(
+      Stream<List<int>> body,
+      int status, {
+      String? requestId = id,
+      Duration timeout = const Duration(seconds: 60),
+    }) {
+      return OpenAiCompatibleProvider(
+        directConfig(),
+        client: MockClient.streaming(
+          (request, _) async => http.StreamedResponse(
+            body,
+            status,
+            headers: {'X-ShikKit-Request-Id': ?requestId},
+          ),
+        ),
+        warningSink: (_) {},
+        timeout: timeout,
+      );
+    }
+
+    OpenAiCompatibleProvider plain(
+      String body,
+      int status, {
+      String? requestId = id,
+    }) => answered(
+      Stream<List<int>>.value(utf8.encode(body)),
+      status,
+      requestId: requestId,
+    );
+
+    String textFrame() =>
+        'data: ${jsonEncode({
+          'choices': [
+            {
+              'delta': {'content': 'Hi'},
+              'finish_reason': 'stop',
+            },
+          ],
+        })}\n\n';
+
+    /// The stream of a reply that fails after its first frame.
+    Stream<List<int>> breakingAfter(String frame) async* {
+      yield utf8.encode(frame);
+      throw http.ClientException('connection reset');
+    }
+
+    /// The stream of a reply whose frames stop arriving and never end.
+    Stream<List<int>> stallingAfter(String frame) => Stream<List<int>>.multi(
+      (controller) => controller.add(utf8.encode(frame)),
+    );
+
+    Future<ProviderException> failureOf(Future<void> Function() run) async {
+      try {
+        await run();
+      } on ProviderException catch (error) {
+        return error;
+      }
+      throw StateError('the call did not fail');
+    }
+
+    Future<ProviderException> failedStream(OpenAiCompatibleProvider provider) {
+      return failureOf(() => provider.completeStream(sampleRequest()).drain());
+    }
+
+    test('complete(): an error status', () async {
+      final error = await failureOf(
+        () => plain(
+          jsonEncode({
+            'error': {'code': 'server_error', 'message': 'down'},
+          }),
+          500,
+        ).complete(sampleRequest()),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.statusCode, 500);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('complete(): an unreadable answer', () async {
+      final error = await failureOf(
+        () => plain('not json', 200).complete(sampleRequest()),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('complete(): the transport failed after the answer began', () async {
+      final error = await failureOf(
+        () => answered(
+          breakingAfter('{"choices":'),
+          200,
+        ).complete(sampleRequest()),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('complete(): the answer stopped arriving', () async {
+      final error = await failureOf(
+        () => answered(
+          stallingAfter('{"choices":'),
+          200,
+          timeout: const Duration(milliseconds: 50),
+        ).complete(sampleRequest()),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('completeStream(): an error status', () async {
+      final error = await failedStream(plain('bad gateway', 502));
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.statusCode, 502);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('completeStream(): an error frame', () async {
+      final error = await failedStream(
+        plain(
+          'data: ${jsonEncode({
+            'error': {'code': 'server_error', 'message': 'down'},
+          })}\n\n',
+          200,
+        ),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('completeStream(): an unreadable frame', () async {
+      final error = await failedStream(plain('data: not json\n\n', 200));
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test(
+      'completeStream(): the transport failed after the frames began',
+      () async {
+        final error = await failedStream(
+          answered(breakingAfter(textFrame()), 200),
+        );
+
+        expect(error.failure.kind, ProviderFailureKind.unavailable);
+        expect(error.failure.relayRequestId, id);
+      },
+    );
+
+    test('completeStream(): the frames stopped arriving', () async {
+      final error = await failedStream(
+        answered(
+          stallingAfter(textFrame()),
+          200,
+          timeout: const Duration(milliseconds: 50),
+        ),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('completeStream(): a reply that ends unfinished', () async {
+      final error = await failedStream(
+        // Text without [DONE] or a finish reason.
+        plain(
+          'data: ${jsonEncode({
+            'choices': [
+              {
+                'delta': {'content': 'Hi'},
+              },
+            ],
+          })}\n\n',
+          200,
+        ),
+      );
+
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.relayRequestId, id);
+    });
+
+    test('an answer without the header names no request', () async {
+      final error = await failureOf(
+        () => plain('not json', 500, requestId: null).complete(sampleRequest()),
+      );
+
+      expect(error.failure.relayRequestId, isNull);
+    });
+
+    test(
+      'a sign-in call that fails before any answer names no request',
+      () async {
+        final provider = OpenAiCompatibleProvider(
+          ProviderConfig.proxy(
+            baseUrl: Uri.parse(base),
+            model: 'demo-model',
+            tokenProvider: () async => throw StateError('no session'),
+          ),
+          client: MockClient.streaming(
+            (request, _) async =>
+                http.StreamedResponse(const Stream.empty(), 200),
+          ),
+          warningSink: (_) {},
+        );
+
+        final error = await failureOf(() => provider.complete(sampleRequest()));
+
+        expect(error.failure.kind, ProviderFailureKind.unauthenticated);
+        expect(error.failure.relayRequestId, isNull);
+      },
+    );
+  });
 }
 
 /// Always answers one fixed response with the exact headers given: a plain

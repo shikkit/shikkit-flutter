@@ -21,11 +21,14 @@ final class ProviderFailure {
   /// [resetAt] is a UTC [DateTime] and is only meaningful for
   /// [ProviderFailureKind.limitReached], when the backend supplied a reset
   /// time. [detail] is developer-only and is never shown to an end user.
+  /// [relayRequestId] is set by the kit's own provider, on a failure that
+  /// came after the relay had begun to answer.
   const ProviderFailure(
     this.kind, {
     this.resetAt,
     this.statusCode,
     this.detail = '',
+    this.relayRequestId,
   });
 
   /// Which failure the host should handle.
@@ -39,6 +42,13 @@ final class ProviderFailure {
 
   /// Developer-only text. Never shown to an end user.
   final String detail;
+
+  /// The relay's `X-ShikKit-Request-Id` of the answer this failure came
+  /// from, when it sent a usable one.
+  ///
+  /// Null when the call failed before any answer began, and for a provider
+  /// other than the kit's own. The client sends nothing because of it.
+  final String? relayRequestId;
 }
 
 /// Maps an HTTP error to a [ProviderFailure].
