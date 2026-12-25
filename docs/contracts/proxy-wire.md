@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.6.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.7.1 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -22,6 +22,8 @@ The request and success response are OpenAI chat-completions JSON, unchanged fro
 | `max_tokens` | A request. The backend MUST clamp it to its own ceiling. |
 
 The backend MUST NOT forward the user's `Authorization` header to the provider.
+
+A kit whose activity reports are on (see Activity reports) sends `X-ShikKit-Conversation-Id` with every chat request, the background summary included: the id of the conversation, so a relay can add up the cost of one conversation. It is an optional extra. A relay that records it keeps only a value of 1 to 64 letters, digits, `-` or `_`, ignores any other, and does not forward it to the provider.
 
 A relay without users may run without a token only as an explicit, documented mode outside this contract, never presented as protection. Within this contract `Authorization` is required.
 
@@ -62,7 +64,7 @@ Rules:
 2. Upstream `429` MUST be returned as `503 upstream_unavailable`, never as `usage_limit_reached`.
 3. A `429` without `error.code == "usage_limit_reached"` is treated by the app as `unavailable`.
 4. Any status or body the app does not recognize is `unavailable`. Unknown never maps to `limitReached`.
-5. Error bodies MUST NOT contain the provider key, upstream error text, internal addresses, stack traces, or the caller's token. The rule also holds for an error inside a stream (see Mid-stream failure): a relay never forwards an error the provider sends in the stream.
+5. Error bodies MUST NOT contain the provider key, upstream error text, internal addresses, stack traces, or the caller's token. The rule also holds for an error inside a stream (see Mid-stream failure): a relay never forwards an error the provider sends in the stream. When a provider's answer that is not streamed carries an error, even with status `200`, the relay answers `503 upstream_unavailable` instead of forwarding it.
 6. When a relay's own usage store (the place that keeps per-user usage and the count of requests in flight) cannot be written, the relay stays up and answers as follows. At admission: the user is not admitted, no concurrency slot stays reserved, and the answer is `503 upstream_unavailable` with the standard error body and no exception text (rule 5). No new code is added. No provider call is made, so the next request from the same user is judged on its own once writing works again. While a request finishes (recording usage, freeing the slot): the answer already decided stays as it was (the `200`, or the `503` of a failed provider call), the slot is freed, and usage that could not be written still counts toward the user's limit while the process runs. Across a restart: the count of requests in flight belongs to one process life. A relay that keeps usage in a store that outlives the process (for example a file) starts every user at zero requests in flight, because no request admitted by the earlier process can still finish. The token usage of the current window is restored and still enforced.
 
 ## Mid-stream failure
@@ -104,6 +106,30 @@ A relay answers a preflight from an allowed origin by allowing the request heade
 ## Client transport security
 
 A client MUST refuse a proxy address that is not `https`, except a local address or an explicit opt-in with a clear name. The token is the user's credential and travels on every request. The base URL of a proxy configuration MUST use the scheme `http` or `https`; any other scheme is refused, for a local address and with the explicit opt-in too.
+
+## Activity reports (optional capability)
+
+An action runs on the device, so a relay never sees how it ended. A kit can report it. Both sides are optional.
+
+1. The kit sends `POST {base}/events` with `Content-Type: application/json` and the same `Authorization` as a chat request. A relay that offers reports answers `202` with no body when it took them. The rules above on path prefixes and on browser origins (CORS) hold for this path too.
+2. A relay that does not offer reports answers `404`. The kit then sends no more reports in that conversation, and the chat is not affected.
+3. The body is `{"client": {...}, "events": [...]}` with 1 to 50 events and at most 64 KB. `client` is optional and says where the events come from: `kit` (name and version, for example `flutter/1.13.0`), `app_version`, `platform` (`android`, `ios`, `web`, `macos`, `windows` or `linux`) and `language` (a language tag), each 1 to 64 printable ASCII characters. It holds no device id, device model or system version. A larger body is refused with `413`, and a body of another shape with `400`. A relay ignores event types and fields it does not know, and a field whose value breaks a rule below, and still takes the rest.
+4. Every event has `id` (random), `type`, `conversation_id` (`conversation.events`; the form of the header above) and `age_ms`: how many milliseconds before the sending it happened, so a wrong device clock does no harm. A relay that stores events counts an `id` once. An event of a run also has `turn_id`. A `tool_call_id` can repeat in one conversation, so an action is known by its `turn_id` and `tool_call_id` together. An id is 1 to 200 printable ASCII characters; an event without a valid `id`, `type`, `conversation_id` or `age_ms` is ignored.
+5. The types are:
+   - `action`, when an action ended: `tool_call_id`, `action` (its name), `origin` (`assistant` or `quick_reply`), `status` (`succeeded`, `failed`, `declined` or `invalid_arguments`), and when they apply `returned` (`succeeded`, `failed` or `unknown`: the outcome the action declared for the result it returned), `stopped` (`true` when a stop by the user kept the action from running, with a confirmation open or not, so it is not taken for a refusal), `run_ms`, `confirm_ms` (how long the user took to answer), and for `invalid_arguments` a `reason` (`unknown_action`, `unavailable` or `bad_arguments`). It may have `details` and content (rule 6).
+   - `turn`, when a run ended: `stop_reason` (in snake case, for example `max_steps`; a quick reply whose action failed, or was refused before it ran, ends with `action_failed`, because no model was called and `provider_error` would show an outage that did not happen; one that was declined, stopped or signed out keeps its own reason), and when they apply `failure` (`limit_reached`, `unauthenticated` or `unavailable`) and `request_ids` (the relay's request ids of the model calls of the run, a failed one included).
+   - `outcome`, when the app says that something happened outside an action, for example that the user sent the order from a card: `name`, and the `tool_call_id` and `turn_id` of the action it belongs to, when the kit knows that action. It may have `details`.
+6. What a report holds has three layers:
+   - *Always:* the fields above. None of them holds text of the user or of the model.
+   - *`details`, chosen by the app:* a flat object of at most 20 values the app picked for the event, for example an item code, a quantity, a refusal reason or an order value. A key has the form of an action name. A value is a boolean, a finite number or a string of at most 200 characters. An entry that breaks this is left out, never cut.
+   - *Content, only when the app turned it on:* `arguments` and `result` of an action, each as JSON text and as the model has them, never the full result the app keeps. Each is cut at 8000 characters, and then the event has `content_cut: true`. An event that alone would pass 64 KB is sent without content.
+
+   A report never holds message text, which the relay already gets in the chat request, nor the text of an exception, unless the app itself gives that text to the model or puts it in the details. A relay keeps `arguments` and `result` only where it may keep content (`tenancy`, data capture level) and otherwise drops them before it stores or logs anything. `details` counts as metadata. Every string in a report is untrusted data: it is shown as plain text and never followed.
+
+   An action name and an outcome name have the form of an action name (`tools.definition` §1). A call the model made to an action the app does not have is reported without its name, and without its `result`, because that text quotes the name.
+7. The user is the one in the token. A relay takes no user from the body.
+8. A report is the word of the device, which can lose it or invent it. A relay MUST NOT use it for limits, billing or interaction counting.
+9. A report uses none of the user's allowance and no concurrency slot, and the per-user limit and the kill switch do not refuse it. The token rules (Auth retry) hold. A relay MAY limit how many reports it takes, and answers `429` above it.
 
 ## Compatibility guarantees
 
