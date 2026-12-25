@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.5.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.5.1 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -35,6 +35,8 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
 | `PORT` | no | `8080` | Listen port. |
 | `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
+
+For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency.
 
 Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
@@ -100,9 +102,19 @@ A chat request with no usable bearer token (missing, empty, a non-bearer scheme,
 
 This describes the reference relay, not a rule of the wire contract. When the relay can refuse a chat request without the body — a declared size over `MAX_REQUEST_BYTES`, an active kill switch, a missing or invalid token, a user outside the allow-list, or a body that went over the limit while it was being read — it answers first, then takes in and drops at most `MAX_REQUEST_BYTES` of the rest of that body, then closes the connection. That connection is not reused. For `404`, `405`, `GET /healthz` and a preflight that carries a body, `dart:io` reads the whole body first. This is an accepted limitation.
 
+## Provider failures
+
+An error the provider sends inside a reply is never passed on. The relay drops it, sends nothing more from the provider, and ends the reply with its own `upstream_unavailable` error frame and no `data: [DONE]`. The provider's message and code reach neither the app nor the request log, and the provider connection is closed at once. Text the app already received stays visible.
+
+A reply that started (the app has `200`) and cannot finish — no usage data and no end marker yet when the provider closes, drops, stays silent past `STREAM_IDLE_TIMEOUT_SECONDS`, or fails — ends the same way: one `upstream_unavailable` error frame and no `[DONE]`, unless the app cancelled the request. A reply that sent its usage data before that ends with `data: [DONE]` and no error.
+
+A reply in which the provider sent no data records no usage and frees the user's slot, so the same user can send again at once. A reply that sent text is counted as an estimate.
+
+A non-streamed answer that carries an error is `503 upstream_unavailable`, with none of the provider's text.
+
 ## Choosing a verifier
 
-- **`jwks`** — production callers with RS256 or ES256 tokens. Set `JWKS_URL`, `JWT_ISSUER`, and `JWT_AUDIENCE`. Set `JWT_SUBJECT_CLAIMS` to read the user id from a claim other than `sub`; it applies to this mode too. Keys are cached; an unknown `kid` causes one refetch. A key the relay cannot use — an Ed25519 key, an entry without a usable `kty`, an entry that is not an object — is skipped when the set is read, so one such key never locks out the rest; a token naming a skipped key is `401 unauthenticated`.
+- **`jwks`** — production callers with RS256 or ES256 tokens. Set `JWKS_URL`, `JWT_ISSUER`, and `JWT_AUDIENCE`. Set `JWT_SUBJECT_CLAIMS` to read the user id from a claim other than `sub`; it applies to this mode too. Keys are cached; an unknown `kid` causes one refetch. A key-set fetch is abandoned after 10 seconds (fixed): the caller gets `503 auth_unavailable`, the next request tries again, and keys fetched earlier are unaffected. A key the relay cannot use — an Ed25519 key, an entry without a usable `kty`, an entry that is not an object — is skipped when the set is read, so one such key never locks out the rest; a token naming a skipped key is `401 unauthenticated`.
 - **`hs256`** — a shared secret, at least 32 bytes, in `JWT_HS256_SECRET`. `JWT_ISSUER` and `JWT_AUDIENCE` are checked when you set them. Set `JWT_SUBJECT_CLAIMS` to read the user id from a claim other than `sub`; it applies to this mode too. A token whose header names a `kid` is accepted when it is signed with the configured secret: the id is not matched against anything, and key material still comes only from `JWT_HS256_SECRET`.
 - **`static`** — local development only. The process refuses to start when `ENVIRONMENT` is `production`. `bin/server.dart` builds `StaticTokenVerifier` with an empty token map, so this mode accepts no caller from the binary. Embed `startServer` and pass `StaticTokenVerifier(tokens: {'dev-token': 'user-1'}, environment: 'development')` when you need a fixed token.
 - **`custom`** — your own `TokenVerifier`, passed to `startServer`. The binary does not load one; with `AUTH_MODE=custom` it fails closed (`auth_unavailable`) until you embed a verifier.
