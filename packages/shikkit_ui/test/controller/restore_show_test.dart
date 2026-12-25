@@ -647,4 +647,210 @@ void main() {
       expect(record.rows.where((row) => row['kind'] == 'assistant'), isEmpty);
     },
   );
+
+  // CR-0037 (US2): the saved record holds the conversation id only while
+  // activity reports are on; a chat only shown again is a new conversation.
+  group('the conversation id in a saved record', () {
+    final hex32 = RegExp(r'^[0-9a-f]{32}$');
+
+    Future<void> settle() async {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    AgentChatController controllerOn(
+      ChatFixture fixture,
+      FakeConversationStore store, {
+      ConversationRestore mode = ConversationRestore.show,
+    }) {
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+        persistence: ChatPersistence(store: store, key: 'u1', mode: mode),
+      );
+      addTearDown(controller.dispose);
+      return controller;
+    }
+
+    test(
+      'with reports off, a record saved from the chat holds no id',
+      () async {
+        final store = FakeConversationStore();
+        final fixture = ChatFixture(
+          responses: const [
+            ScriptedStreamResponse(
+              response: ModelResponse(content: 'Hi', finishReason: 'stop'),
+            ),
+          ],
+        );
+        final controller = controllerOn(fixture, store);
+        await pumpEventQueue();
+        await controller.send('Hi');
+        await settle();
+
+        final saved = store.records['u1']!;
+        expect(saved.conversationId, isNull);
+        expect(saved.toJson().containsKey('conversationId'), isFalse);
+        expect(saved.toJson().keys.toList(), [
+          'schemaVersion',
+          'savedAt',
+          'lastActivityAt',
+          'rows',
+          'history',
+        ]);
+      },
+    );
+
+    test(
+      'with reports on, the record saved after a turn holds the id',
+      () async {
+        final store = FakeConversationStore();
+        final fixture = ChatFixture(
+          responses: const [
+            ScriptedStreamResponse(
+              response: ModelResponse(content: 'Hi', finishReason: 'stop'),
+            ),
+          ],
+          activityReports: const ActivityReports(),
+        );
+        final controller = controllerOn(fixture, store);
+        await pumpEventQueue();
+        await controller.send('Hi');
+        await settle();
+
+        expect(fixture.conversation.conversationId, matches(hex32));
+        expect(
+          store.records['u1']!.conversationId,
+          fixture.conversation.conversationId,
+        );
+      },
+    );
+
+    test('a chat only shown again, with a new assistant conversation behind '
+        'it, gets a new id', () async {
+      final seed = seedRecord();
+      final store = FakeConversationStore(initial: {'u1': seed});
+      final fixture = ChatFixture(
+        responses: const [
+          ScriptedStreamResponse(
+            response: ModelResponse(content: 'new reply', finishReason: 'stop'),
+          ),
+        ],
+        activityReports: const ActivityReports(),
+      );
+      final controller = controllerOn(fixture, store);
+      await pumpEventQueue();
+
+      // The earlier rows are shown, and the assistant started fresh.
+      expect(controller.entries, hasLength(5));
+      expect(fixture.conversation.conversationId, matches(hex32));
+      final fresh = fixture.conversation.conversationId;
+      expect(fresh, isNot(seed.conversationId));
+
+      await controller.send('new question');
+      await settle();
+
+      final saved = store.records['u1']!;
+      expect(saved.conversationId, fresh);
+      // What was saved is the new conversation only.
+      expect(saved.history.map((message) => message.content), [
+        'new question',
+        'new reply',
+      ]);
+    });
+
+    test('a record that holds an id is shown as any other', () async {
+      final store = FakeConversationStore(
+        initial: {
+          'u1': StoredConversation(
+            savedAt: DateTime.utc(2026, 12, 20, 10),
+            lastActivityAt: DateTime.utc(2026, 12, 20, 10),
+            conversationId: 'Chat_saved-1',
+            rows: [
+              {
+                'kind': 'user',
+                'text': 'Where is my order?',
+                'at': DateTime.utc(2026, 12, 20, 10).toIso8601String(),
+              },
+            ],
+          ),
+        },
+      );
+      final fixture = ChatFixture();
+      final controller = controllerOn(fixture, store);
+      await pumpEventQueue();
+
+      expect(store.calls, ['load u1']);
+      expect(controller.entries, hasLength(1));
+      expect(controller.phase, ChatPhase.idle);
+    });
+
+    test('the empty record a new chat saves holds no id', () async {
+      final store = FakeConversationStore();
+      final fixture = ChatFixture(
+        responses: const [
+          ScriptedStreamResponse(
+            response: ModelResponse(content: 'Hi', finishReason: 'stop'),
+          ),
+        ],
+        activityReports: const ActivityReports(),
+      );
+      final controller = controllerOn(
+        fixture,
+        store,
+        mode: ConversationRestore.resume,
+      );
+      await pumpEventQueue();
+      await controller.send('Hi');
+      await settle();
+      expect(store.records['u1']!.conversationId, isNotNull);
+
+      await controller.startNewChat();
+      await settle();
+
+      final emptied = store.records['u1']!;
+      expect(emptied.conversationId, isNull);
+      expect(emptied.rows, isEmpty);
+      expect(emptied.history, isEmpty);
+    });
+
+    test('a new chat with reports on gets a new id and saves that', () async {
+      final store = FakeConversationStore();
+      final fixture = ChatFixture(
+        responses: const [
+          ScriptedStreamResponse(
+            response: ModelResponse(content: 'one', finishReason: 'stop'),
+          ),
+          ScriptedStreamResponse(
+            response: ModelResponse(content: 'two', finishReason: 'stop'),
+          ),
+        ],
+        activityReports: const ActivityReports(),
+      );
+      final controller = controllerOn(
+        fixture,
+        store,
+        mode: ConversationRestore.resume,
+      );
+      await pumpEventQueue();
+      await controller.send('one');
+      await settle();
+      final before = fixture.conversation.conversationId;
+      expect(store.records['u1']!.conversationId, before);
+
+      await controller.startNewChat();
+
+      final after = fixture.conversation.conversationId;
+      expect(after, matches(hex32));
+      expect(after, isNot(before));
+
+      // The turn of the new chat is saved under the new id.
+      await controller.send('two');
+      await settle();
+      expect(store.records['u1']!.conversationId, after);
+      expect(fixture.provider.requests.last.history.map((m) => m.content), [
+        'two',
+      ]);
+    });
+  });
 }

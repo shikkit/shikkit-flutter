@@ -99,11 +99,15 @@ class ConfirmationDetailContext {
 /// Outcome passed to [ActionPresentation.resultCard].
 class ActionResultView {
   /// Creates a view of one finished action.
+  ///
+  /// [toolCallId] is optional: the chat fills it in, and a host that builds
+  /// this view itself in a test may leave it out.
   const ActionResultView({
     required this.actionName,
     required this.arguments,
     required this.result,
     required this.status,
+    this.toolCallId,
   });
 
   /// Registered action name.
@@ -117,6 +121,14 @@ class ActionResultView {
 
   /// Whether the handler returned or threw.
   final ActionResultStatus status;
+
+  /// Id of the tool call this result belongs to, as the assistant knows it.
+  ///
+  /// Null when the view was built without one. A card of an action restored
+  /// from a saved chat has an id of the form `restored-N`, which belongs to
+  /// no action of this visit. Pass it to `AgentConversation.reportOutcome` to
+  /// tie the outcome the app reports to this action.
+  final String? toolCallId;
 }
 
 /// Terminal status of an [ActionResultView].

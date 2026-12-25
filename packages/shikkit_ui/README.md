@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.7.2
+  shikkit_ui: ^0.8.0
 ```
 
 ## Create the controller
@@ -103,7 +103,7 @@ Reject does not run the handler. Leaving does not run it either: `stop()`, `disp
 
 ## Custom result cards
 
-Register a card on `ActionPresentation.resultCard`. It is called only after the action has succeeded or failed, with an `ActionResultView` (`actionName`, `arguments`, `result`, `status`).
+Register a card on `ActionPresentation.resultCard`. It is called only after the action has succeeded or failed, with an `ActionResultView` (`actionName`, `arguments`, `result`, `status`, `toolCallId`). `toolCallId` is the id of the card's own action call; it is null on a card built without one and does not match an action of this chat on a restored past-action row. Pass it to `AgentConversation.reportOutcome` to tie an outcome the app reports to that action.
 
 ```dart
 'submit_request': ActionPresentation(
@@ -128,7 +128,7 @@ If `resultCard` throws while it is being built, that entry falls back to the def
 
 ## Keep the chat between visits
 
-Pass `persistence` on the controller to store one conversation per signed-in user and restore it on the next visit. The default is off: with no `persistence`, or at `ConversationRestore.off`, the store receives no calls at all and the chat behaves exactly as before.
+Pass `persistence` on the controller to store one conversation per signed-in user and restore it on the next visit. With activity reports on (`AgentConversation(activityReports: ...)`, see the `shikkit_core` README), the saved record also holds the conversation's id and a resumed chat keeps it; a record saved while reports are off holds none, and a record from before the id existed is restored as before. The default is off: with no `persistence`, or at `ConversationRestore.off`, the store receives no calls at all and the chat behaves exactly as before.
 
 | Level | Setup | What a returning user sees |
 | --- | --- | --- |
@@ -168,11 +168,13 @@ When the store does not answer at opening, or the read fails in any other way, t
 
 Call `controller.forgetConversation()` in your sign-out code. It clears the stored record and stops that controller saving; the chat on screen stays as it is, and later turns on that controller save nothing until `startNewChat()`. It works after `dispose()` and in every mode, including `off` when a store was given.
 
+With activity reports on, `forgetConversation()` also ends the reports of that chat: what still waits is dropped, and nothing of that chat is reported from then on, not from an action that ends later. Call it, or `startNewChat()`, before the next user signs in, so that nothing of one user's chat is reported under the next user's token. It works without a store and after `dispose()` too. Closing the chat screen alone does not end the reports.
+
 Do not call `store.clear(key)` directly instead: an open chat saves again after its next turn and the record comes back. `forgetConversation()` is also what stops the saves. With no chat on screen, a controller at `off` can make the call.
 
 ### New chat
 
-At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar. `startNewChat()` — the same call the button makes — clears the stored record and then saves an empty one, cancels a running turn, and leaves the usage totals and the budget guard alone, so a new chat cannot reset a spend limit. The new chat holds no summary of the chat before, not even one that was still being written.
+At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar. `startNewChat()` — the same call the button makes — clears the stored record and then saves an empty one, cancels a running turn, and leaves the usage totals and the budget guard alone, so a new chat cannot reset a spend limit. The new chat holds no summary of the chat before, not even one that was still being written. It ends the activity reports of the chat before, and the new chat reports under a new conversation id.
 
 ### What is and is not saved
 

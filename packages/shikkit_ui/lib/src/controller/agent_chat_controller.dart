@@ -670,7 +670,18 @@ class AgentChatController extends ChangeNotifier {
   /// [ChatPhase.budgetExceeded] stay: usage totals and the budget guard are
   /// never reset by a new chat. Without persistence, or at
   /// [ConversationRestore.off], the store sees no call at all.
+  ///
+  /// The new chat is another user's chat as far as activity reports go: the
+  /// reports of the chat before end here at once. Events still waiting are
+  /// never posted, and nothing of a run that is still ending or of an action
+  /// still running is reported, while the actions themselves end as before.
+  /// The reports of the new chat start once its history is in place. On a
+  /// disposed controller the call starts no chat, but still ends the reports.
   Future<void> startNewChat() async {
+    // Before the disposed check: an app may make this call at sign-out after
+    // the chat screen closed.
+    // ignore: invalid_use_of_internal_member
+    endConversationActivityReports(_conversation);
     if (_disposed) return;
     _chatGeneration++;
     final generation = _chatGeneration;
@@ -769,7 +780,17 @@ class AgentChatController extends ChangeNotifier {
   /// save. At [ConversationRestore.off] the store is still cleared:
   /// nothing was being written, but what an earlier visit left is removed.
   /// Without persistence there is nothing to remove.
+  ///
+  /// The call also ends the activity reports of this chat, with or without
+  /// persistence, because the user may have changed: events still waiting
+  /// are never posted, and nothing of a run that is still ending or of an
+  /// action still running is reported, while the actions themselves end as
+  /// before. [AgentChatView] leaving is not enough for that; an app calls
+  /// this, or [startNewChat], before the next user signs in. The reports
+  /// start again with the next new chat or restored chat.
   Future<void> forgetConversation() {
+    // ignore: invalid_use_of_internal_member
+    endConversationActivityReports(_conversation);
     final persistence = _persistence;
     if (persistence == null) return Future<void>.value();
     return chatClearStoredConversation(persistence).then<void>(
@@ -902,14 +923,17 @@ class AgentChatController extends ChangeNotifier {
         }
       }
       try {
-        final history =
-            _persistence?.mode == ConversationRestore.resume && record != null
-            ? record.history
-            : const <Message>[];
+        final resumed =
+            _persistence?.mode == ConversationRestore.resume && record != null;
+        final history = resumed ? record.history : const <Message>[];
         // ignore: invalid_use_of_internal_member
         _conversation.importHistory(
           history,
           from: record?.lastActivityAt ?? chatRestoreClock(),
+          // A resumed chat keeps the conversation id it was saved with, so
+          // its reports stay one conversation. A chat only shown again is a
+          // new conversation, and so is a new chat: both get a new id.
+          conversationId: resumed ? record.conversationId : null,
         );
         _historyHolders[_conversation] = _identity;
         return record;
@@ -1143,6 +1167,11 @@ class AgentChatController extends ChangeNotifier {
       lastActivityAt: lastActivity ?? chatRestoreClock(),
       rows: rows,
       history: _conversation.exportHistory(),
+      // Only a chat that reports stores its conversation id; the import of a
+      // resumed chat gives it back.
+      conversationId: _conversation.activityReports == null
+          ? null
+          : _conversation.conversationId,
     );
   }
 

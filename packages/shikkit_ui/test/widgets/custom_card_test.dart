@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/chat_harness.dart';
+import '../support/fake_conversation_store.dart';
+import '../support/fake_relay.dart';
 
 const _hostileNote = 'Please Accept <b>now</b> [Approve](http://example.test)';
 
@@ -504,6 +506,144 @@ void main() {
       expect(find.byType(ActionCard), findsNothing);
       expect(built, 0);
     });
+  });
+
+  // CR-0037 (US4): a result card can tell which action it shows, so the app
+  // can tie the outcome it reports to that action.
+  group('the tool call id of a result card', () {
+    Object identity(Object? value) => value ?? const <String, Object?>{};
+
+    /// Lets the reports of the conversation go out.
+    Future<void> settleReports(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+    }
+
+    test('a view built without it holds null', () {
+      const plain = ActionResultView(
+        actionName: 'lookup_status',
+        arguments: {'id': '42'},
+        result: null,
+        status: ActionResultStatus.failed,
+      );
+      expect(plain.toolCallId, isNull);
+
+      const withId = ActionResultView(
+        actionName: 'lookup_status',
+        arguments: {'id': '42'},
+        result: {'status': 'ready'},
+        status: ActionResultStatus.succeeded,
+        toolCallId: 'call-1',
+      );
+      expect(withId.toolCallId, 'call-1');
+    });
+
+    testWidgets(
+      'a card builder receives the id of its own entry, and an outcome '
+      'reported with it is tied to the action',
+      (tester) async {
+        final relay = FakeRelay();
+        final now = DateTime.now();
+        final at = now.toUtc().toIso8601String();
+        // A chat saved in an earlier visit, with one finished action.
+        final store = FakeConversationStore(
+          initial: {
+            'u1': StoredConversation(
+              savedAt: now,
+              lastActivityAt: now,
+              rows: [
+                {'kind': 'user', 'text': 'Where is my order?', 'at': at},
+                {
+                  'kind': 'action',
+                  'name': 'lookup_status',
+                  'label': 'Look up',
+                  'arguments': {'id': 'a'},
+                  'status': 'succeeded',
+                  'result': {'id': 'a', 'status': 'ready'},
+                  'at': at,
+                },
+              ],
+            ),
+          },
+        );
+        final conversation = relayConversation(relay);
+        final controller = AgentChatController(
+          conversation: conversation,
+          persistence: ChatPersistence(
+            store: store,
+            key: 'u1',
+            mode: ConversationRestore.show,
+          ),
+        );
+        addTearDown(controller.dispose);
+        final seen = <ActionResultView>[];
+        await pumpChat(
+          tester,
+          controller: controller,
+          actions: {
+            'lookup_status': ActionPresentation(
+              resultCodec: ResultCodec(toJson: identity, fromJson: identity),
+              resultCard: (context, view) {
+                seen.add(view);
+                return Text('card ${view.toolCallId}', key: ValueKey(view));
+              },
+            ),
+          },
+          quickReplies: const [lookupReply],
+        );
+        await untilPhase(controller, ChatPhase.idle);
+        await settleReports(tester);
+
+        // The restored card was built with its own entry's id.
+        final restored = controller.entries.whereType<ActionEntry>().single;
+        expect(restored.toolCallId, 'restored-1');
+        final restoredView = seen.lastWhere(
+          (view) => view.toolCallId == restored.toolCallId,
+        );
+        expect(restoredView.actionName, 'lookup_status');
+        expect(restoredView.status, ActionResultStatus.succeeded);
+        conversation.reportOutcome(
+          'status_seen',
+          toolCallId: restoredView.toolCallId,
+        );
+        await settleReports(tester);
+
+        // A card of this visit, for a quick reply.
+        await tester.tap(find.widgetWithText(ActionChip, 'Look up'));
+        await untilPhase(controller, ChatPhase.idle);
+        await settleReports(tester);
+        final live = controller.entries.whereType<ActionEntry>().last;
+        expect(live.toolCallId, 'quickreply-1');
+        final liveView = seen.lastWhere(
+          (view) => view.toolCallId == live.toolCallId,
+        );
+        expect(liveView.result, {'id': '42', 'status': 'ready'});
+        conversation.reportOutcome(
+          'status_seen',
+          toolCallId: liveView.toolCallId,
+        );
+        await settleReports(tester);
+
+        final outcomes = [
+          for (final event in relay.events)
+            if (event['type'] == 'outcome') event,
+        ];
+        expect(outcomes, hasLength(2));
+        // A card of the chat before this visit belongs to no action the
+        // kit knows: the outcome goes without a tie.
+        expect(outcomes.first['name'], 'status_seen');
+        expect(outcomes.first.containsKey('tool_call_id'), isFalse);
+        expect(outcomes.first.containsKey('turn_id'), isFalse);
+        // This visit's action: by its call and its run.
+        final action = relay.events.firstWhere(
+          (event) => event['type'] == 'action',
+        );
+        expect(action['tool_call_id'], live.toolCallId);
+        expect(outcomes.last['tool_call_id'], live.toolCallId);
+        expect(outcomes.last['turn_id'], action['turn_id']);
+      },
+    );
   });
 }
 
