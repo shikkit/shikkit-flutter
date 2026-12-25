@@ -138,13 +138,16 @@ Future<ActivityReportAnswer> postActivityReport(
 /// What crosses between a conversation and this provider for one request.
 ///
 /// Kept in a hidden [Expando] keyed on the [ModelRequest], so [ModelRequest]
-/// gains no field. The conversation writes [conversationId] before the call;
-/// the provider writes [relayRequestId] as soon as the response headers
+/// gains no field. The conversation gives [conversationId] before the call and
+/// the provider reads it as the request is sent; the provider writes [relayRequestId] as soon as the response headers
 /// arrive, so a cancelled, failed or unreadable call keeps the relay's id too.
 /// A retried call keeps the id of its second attempt.
 final class RequestExchange {
   /// Id of the conversation the request belongs to, when reports are on.
-  String? conversationId;
+  ///
+  /// Asked at each send, after the sign-in call: the reports of a chat can
+  /// end while that call waits, and the request then carries no id.
+  String? Function()? conversationId;
 
   /// The relay's `X-ShikKit-Request-Id`, when it sent a usable one.
   String? relayRequestId;
@@ -160,10 +163,13 @@ final Expando<RequestExchange> _requestExchanges = Expando<RequestExchange>();
 
 /// Attaches an exchange record to [request].
 ///
-/// Internal: the conversation is the only caller. A [conversationId] is
-/// written only while activity reports are on.
+/// Internal: the conversation is the only caller. It gives a [conversationId]
+/// only while activity reports are on.
 @internal
-void attachRequestExchange(ModelRequest request, {String? conversationId}) {
+void attachRequestExchange(
+  ModelRequest request, {
+  String? Function()? conversationId,
+}) {
   _requestExchanges[request] = RequestExchange()
     ..conversationId = conversationId;
 }
@@ -657,7 +663,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     RequestExchange? exchange,
   ) {
     if (config.mode != ProviderMode.proxy) return;
-    final conversationId = exchange?.conversationId;
+    final conversationId = exchange?.conversationId?.call();
     if (conversationId != null) {
       request.headers['X-ShikKit-Conversation-Id'] = conversationId;
     }

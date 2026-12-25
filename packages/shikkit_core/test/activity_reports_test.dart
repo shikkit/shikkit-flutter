@@ -1502,6 +1502,31 @@ void main() {
       expect(conversation.conversationId, isNot(id));
     });
 
+    test('a request still waiting for its sign-in when the reports end goes '
+        'out without the id', () async {
+      final asked = Completer<void>();
+      final token = Completer<String>();
+      final relay = ActivityRelay();
+      final conversation = reportConversation(
+        relay,
+        provider: activityProxyWith(
+          relay,
+          tokenProvider: () {
+            if (!asked.isCompleted) asked.complete();
+            return token.future;
+          },
+        ),
+      );
+
+      final sending = conversation.send('Still here?');
+      await asked.future;
+      endConversationActivityReports(conversation);
+      token.complete('next-token');
+      await sending;
+
+      expect(idsOn(relay.chatRequests), [null]);
+    });
+
     test('an import while a send waits for the model: the request already sent '
         'carried the old id, what that send reports is not posted, its later '
         'request and the next run carry the new id', () async {
