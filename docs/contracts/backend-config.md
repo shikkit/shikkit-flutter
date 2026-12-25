@@ -1,4 +1,4 @@
-<!-- contract: config@1.5.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.5.1 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
@@ -62,16 +62,16 @@ abstract interface class UsageStore {
 abstract interface class KillSwitch { bool isActive(); }
 ```
 
-`startServer(BackendConfig, {TokenVerifier? verifier, UsageStore? store, KillSwitch? killSwitch, http.Client? upstream})` is the embedding and test entry point; `bin/server.dart` builds the defaults from the environment.
+`startServer(BackendConfig config, {TokenVerifier? verifier, UsageStore? store, KillSwitch? killSwitch, Allowlist? allowlist, void Function(String line)? logger, UpstreamClient? upstream, InternetAddress? address})` is the embedding and test entry point; `bin/server.dart` builds the defaults from the environment.
 
 ## Behavior rules
 
 1. **Pipeline order**: size check, kill switch, authenticate, allow-list, read and parse the body (`400` before any slot is taken), admit, clamp/validate, forward, relay, record. A follow-up (last message role `tool`) within the turn grace of an admitted user message skips only the limit check. Each step may end the request with the error in `proxy-wire.md`; nothing after `admit` runs without a matching `record` or `release`.
 2. **Key secrecy**: the key lives only in the upstream client. It is never in a response, a log line, an error, or the startup banner. The user's `Authorization` is never forwarded.
 3. **Clamping**: `model` is replaced; `max_tokens = min(requested ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)`; only allow-listed chat-completion fields are forwarded; streaming requests get `stream_options.include_usage = true`.
-4. **Usage**: tokens recorded are `prompt_tokens + completion_tokens` from the upstream response. If an abort or upstream failure leaves no usage, record the estimate (request characters ÷ 4 + relayed characters ÷ 4) when any output was relayed; record zero and `release` when the provider was never reached.
-5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Turn grace: after a request whose last message has role `user` is admitted under the limit, up to `TURN_GRACE_CALLS` follow-up requests (last message role `tool`) of the same user within `TURN_GRACE_SECONDS` are admitted with the limit check skipped; a new admitted user message starts a new allowance; `TURN_GRACE_CALLS=0` turns it off. Documented maximum overshoot: `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
-6. **Streaming**: relayed frame by frame without buffering the whole reply; client disconnect aborts the upstream request and records usage per rule 4; upstream failure after the first byte writes one SSE error frame and closes without `[DONE]`.
+4. **Usage**: tokens recorded are `prompt_tokens + completion_tokens` from the upstream response. If an abort or upstream failure leaves no usage, record the estimate (request characters ÷ 4 + relayed characters ÷ 4) when any output was relayed; record zero and `release` when the provider was never reached. "Relayed output" means the provider's data; a stream that carried only comments or keep-alive lines has none, and a failure before any of it records nothing and releases.
+5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Turn grace: after a request whose last message has role `user` is admitted under the limit, up to `TURN_GRACE_CALLS` follow-up requests (last message role `tool`) of the same user within `TURN_GRACE_SECONDS` are admitted with the limit check skipped; a new admitted user message starts a new allowance; `TURN_GRACE_CALLS=0` turns it off. For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency. Documented maximum overshoot: `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+6. **Streaming**: relayed frame by frame without buffering the whole reply; client disconnect aborts the upstream request and records usage per rule 4; a stream that ends after `200` without `[DONE]` and without usage, not cancelled by the caller, ends with one `upstream_unavailable` frame and no `[DONE]`; so does a provider error, which is not forwarded. A stream closed, dropped or silent after its usage chunk ends with `[DONE]`.
 7. **Logging**: one line per request containing `RequestOutcome` fields only (plus `grace: true` on a request accepted on a turn-grace allowance), written to stdout by the executable, with the same request id as the `X-ShikKit-Request-Id` response header.
 8. **Health**: `GET /healthz` is served at the root and under `BASE_PATH`. It returns `200` with no body details and no authentication, and never reveals configuration.
 9. **Non-goals**: user management, billing, dashboards, per-organization limits, multiple providers, content moderation.

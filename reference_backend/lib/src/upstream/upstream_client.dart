@@ -11,6 +11,7 @@ final class UpstreamUsage {
     required this.completionTokens,
     required this.estimated,
     this.relayed = false,
+    this.failed = false,
   });
 
   /// Prompt tokens, or request characters ÷ 4 when [estimated].
@@ -22,8 +23,12 @@ final class UpstreamUsage {
   /// True when these counts were not taken from a provider usage object.
   final bool estimated;
 
-  /// True when at least one stream frame was given to the caller.
+  /// True when at least one provider event with data was given to the
+  /// caller. After a caller cancel, true when any chunk was given.
   final bool relayed;
+
+  /// The relay ended the stream with its own error frame.
+  final bool failed;
 }
 
 /// Non-streaming upstream result.
@@ -124,10 +129,18 @@ final class UpstreamClient {
   /// Relays an SSE response frame by frame.
   ///
   /// [callerHeaders] are ignored. Caller cancel and [idleTimeout] abort the
-  /// provider request. A drop after output that delivered no usage appends
-  /// one `upstream_unavailable` frame and does not append `[DONE]`. A stream
-  /// that delivered usage and ends without `[DONE]` is ended with one
-  /// `data: [DONE]` frame instead, and no error frame.
+  /// provider request.
+  ///
+  /// A provider error (an event whose data is a JSON object with a top-level
+  /// `error`) is never forwarded: the provider request is closed and the
+  /// stream ends with one `upstream_unavailable` frame and no `[DONE]`.
+  ///
+  /// Every other stream the provider accepted ends one of two ways. Without
+  /// usage and without `[DONE]`, after a drop, a close, a failure or the
+  /// idle limit, also when nothing was sent: with one `upstream_unavailable`
+  /// frame and no `[DONE]`. With usage and no `[DONE]`: with one
+  /// `data: [DONE]` frame instead, and no error frame. Nothing is added
+  /// after a caller cancel.
   UpstreamRelay relay(
     Map<String, Object?> body, {
     Map<String, String>? callerHeaders,
@@ -155,9 +168,34 @@ final class UpstreamClient {
     final emitted = <String>[];
     var sawUsage = false;
     var sawDone = false;
+    var sawData = false;
+    var providerFailed = false;
+    var failed = false;
     int? prompt;
     int? completion;
     var stop = _Stop.clean;
+    // Whether the provider accepted the stream. A rejected call adds nothing.
+    var accepted = false;
+
+    // One rule ends every accepted stream. The relay's own frames go to the
+    // caller only: they are neither relayed output nor counted in the
+    // estimate.
+    void endStream() {
+      if (stop == _Stop.cancelled || frames.isClosed) return;
+      if (providerFailed || (!sawDone && !sawUsage)) {
+        // Also after the usage chunk: a provider error is never a finished
+        // stream, and the provider's end marker is never sent. A reply with
+        // no usage and no end marker could not finish, with data or without.
+        frames.add(_unavailableFrame());
+        failed = true;
+        return;
+      }
+      if (!sawDone) {
+        // The usage chunk is the last of the provider's data, so a close
+        // after it is a finished stream. End it with the end marker.
+        frames.add(_doneFrame);
+      }
+    }
 
     void finish() {
       if (usage.isCompleted) return;
@@ -167,18 +205,19 @@ final class UpstreamClient {
             promptTokens: prompt!,
             completionTokens: completion!,
             estimated: false,
-            relayed: emitted.isNotEmpty,
+            relayed: _relayed(stop, emitted, sawData),
+            failed: failed,
           ),
         );
         return;
       }
-      final relayed = emitted.where((frame) => !_isUnavailableFrame(frame));
       usage.complete(
         UpstreamUsage(
           promptTokens: encoded.length ~/ 4,
-          completionTokens: relayed.join().length ~/ 4,
+          completionTokens: emitted.join().length ~/ 4,
           estimated: true,
-          relayed: emitted.isNotEmpty,
+          relayed: _relayed(stop, emitted, sawData),
+          failed: failed,
         ),
       );
     }
@@ -195,6 +234,7 @@ final class UpstreamClient {
         return;
       }
       if (!established.isCompleted) established.complete(true);
+      accepted = true;
 
       final pending = <int>[];
       final done = Completer<void>();
@@ -208,22 +248,58 @@ final class UpstreamClient {
         });
       }
 
+      // Ends the wait now: the idle timer stops, the provider request is
+      // aborted and its events are no longer read.
+      void stopReading() {
+        idle?.cancel();
+        if (!abort.isCompleted) abort.complete();
+        unawaited(subscription.cancel());
+        if (!done.isCompleted) done.complete();
+      }
+
       subscription = response.stream.listen(
         (chunk) {
-          armIdle();
-          pending.addAll(chunk);
-          _drainEvents(pending, (frame) {
-            _observe(frame, (nextPrompt, nextCompletion, doneFrame) {
-              if (nextPrompt != null) {
-                prompt = nextPrompt;
-                completion = nextCompletion;
-                sawUsage = true;
+          // A chunk that cannot be read ends the stream as a failure. It
+          // must not escape as an unhandled error.
+          try {
+            armIdle();
+            pending.addAll(chunk);
+            _drainEvents(pending, (frame) {
+              // Nothing after a provider error is read or forwarded.
+              if (providerFailed) return;
+              final payloads = _payloads(frame);
+              for (final payload in payloads) {
+                if (payload == '[DONE]') {
+                  sawDone = true;
+                  continue;
+                }
+                final object = _jsonObject(payload);
+                if (object == null) continue;
+                if (object['error'] != null) {
+                  providerFailed = true;
+                  stopReading();
+                  return;
+                }
+                final usage = object['usage'];
+                if (usage is! Map) continue;
+                final promptTokens = usage['prompt_tokens'];
+                final completionTokens = usage['completion_tokens'];
+                if (promptTokens is int && completionTokens is int) {
+                  prompt = promptTokens;
+                  completion = completionTokens;
+                  sawUsage = true;
+                }
               }
-              if (doneFrame) sawDone = true;
+              if (payloads.any((payload) => payload.isNotEmpty)) {
+                sawData = true;
+              }
+              emitted.add(frame);
+              if (!frames.isClosed) frames.add(frame);
             });
-            emitted.add(frame);
-            if (!frames.isClosed) frames.add(frame);
-          });
+          } catch (_) {
+            if (stop == _Stop.clean) stop = _Stop.failed;
+            stopReading();
+          }
         },
         onError: (Object error, StackTrace stack) {
           idle?.cancel();
@@ -247,34 +323,22 @@ final class UpstreamClient {
       await done.future;
       idle?.cancel();
 
-      if (stop != _Stop.cancelled &&
-          !sawDone &&
-          !sawUsage &&
-          emitted.isNotEmpty &&
-          !frames.isClosed) {
-        final failure = _unavailableFrame();
-        emitted.add(failure);
-        frames.add(failure);
-      }
-      if (stop != _Stop.cancelled && sawUsage && !sawDone && !frames.isClosed) {
-        // CR-0006: the usage chunk is the last of the provider's data, so a
-        // close after it is a finished stream. End it with the end marker.
-        final end = _doneFrame;
-        emitted.add(end);
-        frames.add(end);
-      }
+      endStream();
       finish();
       if (!frames.isClosed) await frames.close();
     } on TimeoutException {
       if (!established.isCompleted) established.complete(false);
+      if (accepted) endStream();
       finish();
       if (!frames.isClosed) await frames.close();
     } on http.ClientException {
       if (!established.isCompleted) established.complete(false);
+      if (accepted) endStream();
       finish();
       if (!frames.isClosed) await frames.close();
     } catch (_) {
       if (!established.isCompleted) established.complete(false);
+      if (accepted) endStream();
       finish();
       if (!frames.isClosed) await frames.close();
     }
@@ -309,6 +373,7 @@ Uri _completionsUri(Uri baseUrl) {
 UpstreamUsage _usageFromBody(String body) {
   final decoded = jsonDecode(body);
   if (decoded is! Map) throw const UpstreamUnavailable();
+  if (decoded['error'] != null) throw const UpstreamUnavailable();
   final usage = decoded['usage'];
   if (usage is! Map) throw const UpstreamUnavailable();
   final prompt = usage['prompt_tokens'];
@@ -339,37 +404,51 @@ int _separator(List<int> data) {
   return -1;
 }
 
-void _observe(
-  String frame,
-  void Function(int? prompt, int? completion, bool done) report,
-) {
-  final payload = _payload(frame);
-  if (payload == '[DONE]') {
-    report(null, null, true);
-    return;
-  }
+bool _relayed(_Stop stop, List<String> emitted, bool sawData) {
+  if (stop == _Stop.cancelled) return emitted.isNotEmpty;
+  return sawData;
+}
+
+/// The JSON object [payload] decodes to, or null when it is not one.
+Map? _jsonObject(String payload) {
   try {
     final decoded = jsonDecode(payload);
-    if (decoded is! Map) {
-      report(null, null, false);
-      return;
-    }
-    final usage = decoded['usage'];
-    if (usage is! Map) {
-      report(null, null, false);
-      return;
-    }
-    final prompt = usage['prompt_tokens'];
-    final completion = usage['completion_tokens'];
-    if (prompt is int && completion is int) {
-      report(prompt, completion, false);
-      return;
-    }
+    return decoded is Map ? decoded : null;
   } on FormatException {
-    // Non-JSON frames are relayed unchanged and carry no usage.
+    // Not JSON: relayed unchanged, and it carries neither error nor usage.
   }
-  report(null, null, false);
+  return null;
 }
+
+/// The `data` payloads of one forwarded chunk, read the way the kit's
+/// client reads them.
+///
+/// A chunk holds zero or more events. Lines are split on `\n`, `\r\n` or
+/// `\r`. Comment lines and fields other than `data` are skipped, and one
+/// leading space after the colon is stripped. The `data` lines of one event
+/// are joined with `\n`, and a blank line ends an event.
+List<String> _payloads(String chunk) {
+  final payloads = <String>[];
+  var dataLines = <String>[];
+  for (final line in chunk.split(_lineEnd)) {
+    if (line.isEmpty) {
+      if (dataLines.isNotEmpty) payloads.add(dataLines.join('\n'));
+      dataLines = [];
+      continue;
+    }
+    if (line.startsWith(':')) continue;
+    final colon = line.indexOf(':');
+    final field = colon < 0 ? line : line.substring(0, colon);
+    if (field != 'data') continue;
+    var value = colon < 0 ? '' : line.substring(colon + 1);
+    if (value.startsWith(' ')) value = value.substring(1);
+    dataLines.add(value);
+  }
+  if (dataLines.isNotEmpty) payloads.add(dataLines.join('\n'));
+  return payloads;
+}
+
+final RegExp _lineEnd = RegExp(r'\r\n|\r|\n');
 
 String _unavailableFrame() {
   return 'data: {"error":{"code":"upstream_unavailable","message":"Upstream provider is unavailable."}}\n\n';
@@ -377,23 +456,3 @@ String _unavailableFrame() {
 
 /// The end marker of a stream, as a frame.
 const String _doneFrame = 'data: [DONE]\n\n';
-
-bool _isUnavailableFrame(String frame) {
-  final payload = _payload(frame);
-  if (!payload.startsWith('{')) return false;
-  try {
-    final decoded = jsonDecode(payload);
-    if (decoded is! Map) return false;
-    final error = decoded['error'];
-    if (error is! Map) return false;
-    return error['code'] == 'upstream_unavailable';
-  } on FormatException {
-    return false;
-  }
-}
-
-String _payload(String frame) {
-  final trimmed = frame.trim();
-  if (trimmed.startsWith('data:')) return trimmed.substring(5).trim();
-  return trimmed;
-}

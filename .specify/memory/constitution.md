@@ -1,5 +1,5 @@
 # ShikKit Constitution
-Inherits: agent-kit-workspace/constitution/shared-constitution.md v1.1.0 (principles S1–S10)
+Inherits: agent-kit-workspace/constitution/shared-constitution.md v1.1.1 (principles S1–S10)
 
 ## Core Principles
 
@@ -93,8 +93,8 @@ themes, and future features.
 - `melos run analyze` MUST pass with no errors before merge.
 - Any change to annotations or generator output MUST be verified by re-running `build_runner` in a
   consumer and noting the result in the PR.
-- Plans MUST include a Constitution Check against Principles I–VI; deviations MUST be justified in
-  the plan's complexity section.
+- Plans MUST include a Constitution Check against the shared principles S1 to S10 and Principles I
+  to VI; deviations MUST be justified in the plan's complexity section.
 
 ## Governance
 
@@ -106,6 +106,11 @@ added complexity MUST be justified. Runtime guidance lives in `docs/shikkit-for-
 
 **Migration (v1.4.3, CR-0016):** Wording only. The brand is written ShikKit. No principle, MUST,
 or allowance changed, and no spec or plan needs a change.
+
+**Migration (v1.4.4, CR-0035):** The inherited shared constitution is now version 1.1.1, whose S9
+says that the controls inside a card belong to the app. The Constitution Check of a plan is
+written against the shared principles S1 to S10 and Principles I to VI.
+No principle, MUST, or allowance of this repository changed, and no spec or plan needs a change.
 
 **Migration (v1.4.2, CR-0014):** Wording only. References to feature spec folders are replaced by
 names in words, so this file stands on its own. No principle, MUST, or allowance changed, and no
@@ -138,7 +143,16 @@ Impact Report below).
 **Migration (v1.3.0):** The new workspace member `packages/shikkit_dio` joins the root pubspec
 workspace list; hosts adopting it add the opt-in package; nothing existing breaks.
 
-**Version**: 1.4.3 | **Ratified**: 2026-10-16 | **Last Amended**: 2026-12-13
+**Version**: 1.4.4 | **Ratified**: 2026-10-16 | **Last Amended**: 2026-12-25
+
+## Sync Impact Report (v1.4.4, CR-0035)
+
+- Version change: 1.4.3 → 1.4.4 (PATCH).
+- CR-0035: the inherited shared constitution moves to v1.1.1, whose S9 now says that the
+  controls inside a card belong to the app, and the Constitution Check bullet names the shared
+  principles S1 to S10 beside Principles I to VI.
+- Modified principles: none. No principle of this repository changes.
+- Follow-up: none. No spec or plan needs a change.
 
 ## Sync Impact Report (v1.4.3, CR-0016)
 

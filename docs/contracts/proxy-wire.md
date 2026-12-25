@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.5.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.6.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -62,7 +62,7 @@ Rules:
 2. Upstream `429` MUST be returned as `503 upstream_unavailable`, never as `usage_limit_reached`.
 3. A `429` without `error.code == "usage_limit_reached"` is treated by the app as `unavailable`.
 4. Any status or body the app does not recognize is `unavailable`. Unknown never maps to `limitReached`.
-5. Error bodies MUST NOT contain the provider key, upstream error text, internal addresses, stack traces, or the caller's token.
+5. Error bodies MUST NOT contain the provider key, upstream error text, internal addresses, stack traces, or the caller's token. The rule also holds for an error inside a stream (see Mid-stream failure): a relay never forwards an error the provider sends in the stream.
 6. When a relay's own usage store (the place that keeps per-user usage and the count of requests in flight) cannot be written, the relay stays up and answers as follows. At admission: the user is not admitted, no concurrency slot stays reserved, and the answer is `503 upstream_unavailable` with the standard error body and no exception text (rule 5). No new code is added. No provider call is made, so the next request from the same user is judged on its own once writing works again. While a request finishes (recording usage, freeing the slot): the answer already decided stays as it was (the `200`, or the `503` of a failed provider call), the slot is freed, and usage that could not be written still counts toward the user's limit while the process runs. Across a restart: the count of requests in flight belongs to one process life. A relay that keeps usage in a store that outlives the process (for example a file) starts every user at zero requests in flight, because no request admitted by the earlier process can still finish. The token usage of the current window is restored and still enforced.
 
 ## Mid-stream failure
@@ -75,6 +75,8 @@ data: {"error":{"code":"usage_limit_reached"|"upstream_unavailable","message":".
 ```
 
 then the backend closes the connection without `data: [DONE]`. The app treats an error frame as the failure it names, and a stream that ends with neither `[DONE]` nor a finish reason as `unavailable`. Partial text already delivered stays visible and is marked incomplete by the chat.
+
+A stream has started once the relay has answered `200`, even when no frame has been sent. When the provider sends an error inside the stream, the relay does not forward it and forwards nothing after it: it sends its own frame with `upstream_unavailable`. A provider's error is never sent as `usage_limit_reached` (Failure responses, rule 2).
 
 A relay does not end a request admitted under turn grace mid-stream because of the per-user limit.
 
@@ -95,9 +97,9 @@ A relay answers a preflight from an allowed origin by allowing the request heade
 | Per user, not per device | The allowance is keyed on the verified user id. |
 | Window and reset | Fixed windows; `reset_at` is the end of the current window. |
 | Overshoot | One in-flight request may finish past the limit, plus the turn-grace requests of a turn already admitted (see Turn grace); the next user message is refused. The maximum overshoot MUST be documented by the implementation. |
-| Turn grace | When a request whose last message has role `user` is admitted under the per-user limit, the same user's following requests whose last message is a tool result are admitted even if the per-user limit is reached, up to 4 of them within 120 seconds of that admission. A new admitted user message starts a new allowance. Grace never passes authentication, the kill switch, the size limits, the concurrency limit or a tenant-level limit (`tenant_limit_reached`). A relay documents its values; 0 calls turns grace off. |
+| Turn grace | When a request whose last message has role `user` is admitted under the per-user limit, the same user's following requests whose last message is a tool result are admitted even if the per-user limit is reached, up to 4 of them within 120 seconds of that admission. A new admitted user message starts a new allowance. Grace never passes authentication, the kill switch, the size limits, the concurrency limit or a tenant-level limit (`tenant_limit_reached`). A relay documents its values; 0 calls turns grace off. Every accepted request whose last message is a tool result uses one place, also while the user is still under the limit, and also a background request of that shape (the kit's history summary). |
 | Aborted streams | Usage MUST still be counted (estimate if the provider's usage never arrived). |
-| Kill switch | When active, every request is refused with `assistant_disabled`. |
+| Kill switch | While active, every request is refused with `assistant_disabled`. A relay that admits only listed users answers a user outside the list with the same code. |
 
 ## Client transport security
 
