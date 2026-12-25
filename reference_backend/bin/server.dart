@@ -25,8 +25,9 @@ Future<void> main() async {
     store: store,
     killSwitch: DefaultKillSwitch(Platform.environment),
     allowlist: ConfigAllowlist(Platform.environment),
-    // The record holds the RequestOutcome fields only; embedders pass
-    // their own logger to route it elsewhere.
+    // The record holds the RequestOutcome fields, plus `grace: true` on a
+    // turn-grace request; embedders pass their own logger to route it
+    // elsewhere.
     logger: stdout.writeln,
     address: InternetAddress.anyIPv4,
   );

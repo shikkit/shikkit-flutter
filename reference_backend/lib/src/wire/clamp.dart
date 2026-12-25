@@ -33,6 +33,24 @@ final class ClampRefusal extends ClampResult {
   final ClampRefusalKind kind;
 }
 
+/// Parses a raw chat-completions body.
+///
+/// Returns null when the text is not JSON, not an object, or has no
+/// `messages` list. Only the shape is checked here; sizes and `max_tokens`
+/// are checked by [clampParsedChatRequest].
+Map<String, Object?>? parseChatRequest(String rawBody) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(rawBody);
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  final body = Map<String, Object?>.from(decoded);
+  if (body['messages'] is! List) return null;
+  return body;
+}
+
 /// Validates and clamps a raw chat-completions body.
 ///
 /// Oversized bodies are [ClampRefusalKind.tooLarge] before JSON is parsed.
@@ -48,17 +66,26 @@ ClampResult clampChatRequest(
   if (utf8.encode(rawBody).length > maxRequestBytes) {
     return ClampRefusal(ClampRefusalKind.tooLarge);
   }
+  final body = parseChatRequest(rawBody);
+  if (body == null) return ClampRefusal(ClampRefusalKind.invalidRequest);
+  return clampParsedChatRequest(
+    body,
+    model: model,
+    maxOutputTokens: maxOutputTokens,
+    maxInputTokens: maxInputTokens,
+  );
+}
 
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(rawBody);
-  } on FormatException {
-    return ClampRefusal(ClampRefusalKind.invalidRequest);
-  }
-  if (decoded is! Map) {
-    return ClampRefusal(ClampRefusalKind.invalidRequest);
-  }
-  final body = Map<String, Object?>.from(decoded);
+/// Validates and clamps a body returned by [parseChatRequest].
+///
+/// The input estimate is `jsonEncode(messages).length + jsonEncode(tools).length`
+/// characters, integer-divided by 4. Equal to [maxInputTokens] is allowed.
+ClampResult clampParsedChatRequest(
+  Map<String, Object?> body, {
+  required String model,
+  required int maxOutputTokens,
+  required int maxInputTokens,
+}) {
   final messages = body['messages'];
   if (messages is! List) {
     return ClampRefusal(ClampRefusalKind.invalidRequest);

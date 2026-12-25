@@ -19,6 +19,8 @@ final class BackendConfig {
     required this.limitTokens,
     required this.window,
     required this.maxConcurrentPerUser,
+    required this.turnGraceCalls,
+    required this.turnGraceWindow,
     required this.upstreamTimeout,
     required this.idleTimeout,
     required this.usageStore,
@@ -125,6 +127,10 @@ final class BackendConfig {
         2,
         errors,
       ),
+      turnGraceCalls: _nonNegative(env, 'TURN_GRACE_CALLS', 4, errors),
+      turnGraceWindow: Duration(
+        seconds: _positive(env, 'TURN_GRACE_SECONDS', 120, errors),
+      ),
       upstreamTimeout: Duration(
         seconds: _positive(env, 'UPSTREAM_TIMEOUT_SECONDS', 45, errors),
       ),
@@ -190,6 +196,13 @@ final class BackendConfig {
 
   /// In-flight requests allowed per user.
   final int maxConcurrentPerUser;
+
+  /// Follow-up requests accepted past the limit after an accepted user
+  /// message. `0` turns turn grace off.
+  final int turnGraceCalls;
+
+  /// How long after that user message the follow-ups are accepted.
+  final Duration turnGraceWindow;
 
   /// Budget for one upstream call.
   final Duration upstreamTimeout;
@@ -368,6 +381,21 @@ int _requiredPositive(
     return 1;
   }
   return _parsePositive(env[name]!, name, errors, fallback: 1);
+}
+
+int _nonNegative(
+  Map<String, String> env,
+  String name,
+  int fallback,
+  List<String> errors,
+) {
+  if (!env.containsKey(name)) return fallback;
+  final parsed = int.tryParse(env[name]!);
+  if (parsed == null || parsed < 0) {
+    errors.add('$name must be a non-negative integer.');
+    return fallback;
+  }
+  return parsed;
 }
 
 int _positive(

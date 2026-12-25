@@ -21,6 +21,7 @@ const _outcomeKeys = {
   'completionTokens',
   'estimated',
   'latencyMs',
+  'grace',
 };
 
 const _model = 'server-model';
@@ -126,16 +127,17 @@ void main() {
   });
 
   test(
-    'an invalid body after admit releases and does not call upstream',
+    'an invalid body is refused before admit and does not call upstream',
     () async {
       final session = await _Session.probe();
       try {
         final response = await session.post('{', token: 'good');
         _expectError(response, 400, 'invalid_request');
-        expect(session.order.events, ['kill', 'auth', 'admit', 'release']);
+        expect(session.order.events, ['kill', 'auth']);
         expect(session.upstream.requests, isEmpty);
-        expect(session.spy.admitted, 1);
-        expect(session.spy.releaseCalls, 1);
+        expect(session.spy.admitCalls, 0);
+        expect(session.spy.admitted, 0);
+        expect(session.spy.releaseCalls, 0);
         expect(session.spy.recordCalls, 0);
         session.expectLogs(requests: 1, absent: [_message, 'good']);
         expect(session.outcomes.single['kind'], 'invalid_request');

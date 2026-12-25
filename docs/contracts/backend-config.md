@@ -1,4 +1,4 @@
-<!-- contract: config@1.2.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.5.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
@@ -20,6 +20,8 @@ Defines what an operator configures and what a developer can replace. Names are 
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
+| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. |
+| `TURN_GRACE_SECONDS` | no | `120` | How long after that message they are accepted. |
 | `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
 | `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
 | `USAGE_STORE` | no | `memory` | `memory` or `file`. |
@@ -34,7 +36,7 @@ Defines what an operator configures and what a developer can replace. Names are 
 
 ### Startup validation
 
-The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer; `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`). The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
+The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer, except `TURN_GRACE_CALLS`, which must be a non-negative integer (`TURN_GRACE_SECONDS` is a positive integer); `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`). The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
 
 ## Extension interfaces (Dart)
 
@@ -64,16 +66,16 @@ abstract interface class KillSwitch { bool isActive(); }
 
 ## Behavior rules
 
-1. **Pipeline order**: size check, kill switch, authenticate, admit, clamp/validate, forward, relay, record. Each step may end the request with the error in `proxy-wire.md`; nothing after `admit` runs without a matching `record` or `release`.
+1. **Pipeline order**: size check, kill switch, authenticate, allow-list, read and parse the body (`400` before any slot is taken), admit, clamp/validate, forward, relay, record. A follow-up (last message role `tool`) within the turn grace of an admitted user message skips only the limit check. Each step may end the request with the error in `proxy-wire.md`; nothing after `admit` runs without a matching `record` or `release`.
 2. **Key secrecy**: the key lives only in the upstream client. It is never in a response, a log line, an error, or the startup banner. The user's `Authorization` is never forwarded.
 3. **Clamping**: `model` is replaced; `max_tokens = min(requested ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)`; only allow-listed chat-completion fields are forwarded; streaming requests get `stream_options.include_usage = true`.
 4. **Usage**: tokens recorded are `prompt_tokens + completion_tokens` from the upstream response. If an abort or upstream failure leaves no usage, record the estimate (request characters ÷ 4 + relayed characters ÷ 4) when any output was relayed; record zero and `release` when the provider was never reached.
-5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Documented maximum overshoot: `MAX_CONCURRENT_PER_USER × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Turn grace: after a request whose last message has role `user` is admitted under the limit, up to `TURN_GRACE_CALLS` follow-up requests (last message role `tool`) of the same user within `TURN_GRACE_SECONDS` are admitted with the limit check skipped; a new admitted user message starts a new allowance; `TURN_GRACE_CALLS=0` turns it off. Documented maximum overshoot: `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
 6. **Streaming**: relayed frame by frame without buffering the whole reply; client disconnect aborts the upstream request and records usage per rule 4; upstream failure after the first byte writes one SSE error frame and closes without `[DONE]`.
-7. **Logging**: one line per request containing `RequestOutcome` fields only, written to stdout by the executable, with the same request id as the `X-ShikKit-Request-Id` response header.
+7. **Logging**: one line per request containing `RequestOutcome` fields only (plus `grace: true` on a request accepted on a turn-grace allowance), written to stdout by the executable, with the same request id as the `X-ShikKit-Request-Id` response header.
 8. **Health**: `GET /healthz` is served at the root and under `BASE_PATH`. It returns `200` with no body details and no authentication, and never reveals configuration.
 9. **Non-goals**: user management, billing, dashboards, per-organization limits, multiple providers, content moderation.
 
 ## Store contract tests
 
-`reference_backend` exports a reusable test suite (`usageStoreContractTests(factory)`) that any custom `UsageStore` can run: per-user isolation, window rollover, atomic `admit` under concurrent calls, `record`/`release` pairing, `resetAt` equals window end.
+`reference_backend` exports a reusable test suite (`usageStoreContractTests(factory)`) that any custom `UsageStore` can run: per-user isolation, window rollover, atomic `admit` under concurrent calls, `record`/`release` pairing, `resetAt` equals window end, and that `admit` with `limitTokens: 9007199254740991` (the value the relay passes for a follow-up on a turn-grace allowance) admits a user past their usage and still enforces `maxConcurrent`.

@@ -334,6 +334,55 @@ void usageStoreContractTests(Future<UsageStore> Function() create) {
       },
     );
 
+    test('a very large limit admits a user past usage and still counts '
+        'concurrency', () async {
+      // The relay passes this limit for a follow-up that is allowed past
+      // the per-user limit. It is an ordinary limit, not a special value.
+      const huge = 9007199254740991;
+      final store = await create();
+      final now = DateTime.utc(2026, 10, 18, 12);
+
+      await store.admit(
+        'user',
+        now,
+        limitTokens: 5,
+        window: hour,
+        maxConcurrent: 1,
+      );
+      await store.record('user', 25, now, window: hour);
+      expect(
+        await store.admit(
+          'user',
+          now,
+          limitTokens: 5,
+          window: hour,
+          maxConcurrent: 1,
+        ),
+        isA<RefusedLimit>(),
+      );
+
+      expect(
+        await store.admit(
+          'user',
+          now,
+          limitTokens: huge,
+          window: hour,
+          maxConcurrent: 1,
+        ),
+        isA<Admitted>(),
+      );
+      expect(
+        await store.admit(
+          'user',
+          now,
+          limitTokens: huge,
+          window: hour,
+          maxConcurrent: 1,
+        ),
+        isA<RefusedConcurrent>(),
+      );
+    });
+
     test('record is attributed to the window containing its now', () async {
       final store = await create();
       final earlier = DateTime.utc(2026, 5, 1, 4, 30);
