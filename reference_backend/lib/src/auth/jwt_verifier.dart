@@ -44,6 +44,10 @@ final class JwtVerifier implements TokenVerifier {
   /// does a document whose `keys` is present but not a list. A key in the
   /// set that cannot be parsed is skipped.
   ///
+  /// A fetch that has not answered 10 seconds after it was sent is given
+  /// up: the fetch fails, keys held from an earlier fetch stay in use, and
+  /// the next request that needs a fetch tries again.
+  ///
   /// [subjectClaims] names the claims the user id is read from, first
   /// non-empty match wins. Defaults to `sub`. Issuers whose tokens carry the
   /// stable id in another claim (for example `nameid`) pass their own list —
@@ -97,7 +101,7 @@ Future<VerifiedUser?> _verifyHs256(
     'kty': 'oct',
     'k': base64Url.encode(utf8.encode(secret)).replaceAll('=', ''),
     'alg': 'HS256',
-    if (kid != null) 'kid': kid,
+    'kid': ?kid,
   });
   final store = JsonWebKeyStore()..addKey(key);
   final bool signed;
@@ -174,12 +178,19 @@ final class _JwksVerifier {
     required this.issuer,
     required this.audience,
     required this.subjectClaims,
-  });
+  }) : _fetchTimeout = switch (Zone.current[#shikkitJwksFetchTimeout]) {
+         final Duration limit => limit,
+         _ => const Duration(seconds: 10),
+       };
 
   final Uri _url;
   final String issuer;
   final String audience;
   final List<String> subjectClaims;
+
+  /// How long one fetch of the key set may take before it is given up.
+  final Duration _fetchTimeout;
+
   final http.Client _http = http.Client();
   Map<String, JsonWebKey> _keys = {};
   Future<void>? _inflight;
@@ -232,9 +243,21 @@ final class _JwksVerifier {
 
   Future<void> _load() async {
     final http.Response response;
+    // Completing [abort] closes the connection of a fetch that is given
+    // up, so a key server that never answers holds no socket.
+    final abort = Completer<void>();
     try {
-      response = await _http.get(_url);
+      final request = http.AbortableRequest(
+        'GET',
+        _url,
+        abortTrigger: abort.future,
+      );
+      response = await _http
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(_fetchTimeout);
     } catch (_) {
+      if (!abort.isCompleted) abort.complete();
       throw StateError('JWKS fetch failed.');
     }
     if (response.statusCode != 200) {
