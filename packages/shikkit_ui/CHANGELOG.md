@@ -1,3 +1,8 @@
+## 0.8.0
+- Added (CR-0037): the activity reports of `shikkit_core` 1.13.0, which this version requires. With reports on, the saved record holds the conversation's id and a resumed chat keeps it; a new chat, and a chat only shown again, get a new one. With reports off the record holds no id, as before.
+- Added (CR-0037): `ActionResultView.toolCallId`, the id of the card's own action call. Optional and null by default. Pass it to `AgentConversation.reportOutcome` to tie an outcome the app reports to that action.
+- Changed (CR-0037): `startNewChat()` and `forgetConversation()` end the activity reports of the chat before, also without a store and after `dispose()`. What waits is dropped, and nothing of that chat is reported from then on, not from an action still running; that action ends as before. An app calls `forgetConversation()` (or `startNewChat()`) before the next user signs in. `dispose()` alone does not end the reports.
+- An app version from before this change that reads a chat saved with reports on clears that chat. Nothing changes with reports off.
 ## 0.7.2
 
 - Fixed (CR-0031): on Flutter 3.32.0 to 3.32.5, a card with a layout builder no longer reports an error when its data changes while it is scrolled off screen. Nothing to change in the app.

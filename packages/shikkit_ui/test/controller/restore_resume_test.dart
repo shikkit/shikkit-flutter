@@ -310,6 +310,125 @@ void main() {
       contains('Earlier messages in this conversation are from $savedDate.'),
     );
   });
+
+  // CR-0037 (US2): a saved chat holds the conversation id while activity
+  // reports are on, and a resumed chat keeps it.
+  group('the conversation id', () {
+    final hex32 = RegExp(r'^[0-9a-f]{32}$');
+
+    AgentChatController resumed(
+      ChatFixture fixture,
+      FakeConversationStore store,
+    ) {
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+        persistence: ChatPersistence(
+          store: store,
+          key: 'u1',
+          mode: ConversationRestore.resume,
+        ),
+      );
+      addTearDown(controller.dispose);
+      return controller;
+    }
+
+    test('with reports on, the saved record holds it and a resumed chat '
+        'keeps it', () async {
+      final store = FakeConversationStore();
+      final firstFixture = ChatFixture(
+        responses: const [
+          ScriptedStreamResponse(
+            response: ModelResponse(
+              content: 'first reply',
+              finishReason: 'stop',
+            ),
+          ),
+        ],
+        activityReports: const ActivityReports(),
+      );
+      final first = resumed(firstFixture, store);
+      await pumpEventQueue();
+      await first.send('Hello');
+      await pumpEventQueue();
+
+      final savedId = firstFixture.conversation.conversationId;
+      expect(savedId, matches(hex32));
+      final saved = store.records['u1']!;
+      expect(saved.conversationId, savedId);
+      expect(saved.toJson()['conversationId'], savedId);
+      // It is as the record reader writes and reads it.
+      expect(
+        StoredConversation.fromJson(saved.toJson()).conversationId,
+        savedId,
+      );
+
+      // The next visit resumes the chat: the id is the one it was saved with.
+      final secondFixture = ChatFixture(
+        responses: const [reply],
+        activityReports: const ActivityReports(),
+      );
+      final second = resumed(secondFixture, store);
+      await pumpEventQueue();
+
+      expect(second.entries.map((entry) => entry.runtimeType), [
+        UserMessageEntry,
+        AssistantMessageEntry,
+      ]);
+      expect(secondFixture.conversation.conversationId, savedId);
+      await second.send('And now?');
+      await pumpEventQueue();
+      expect(store.records['u1']!.conversationId, savedId);
+    });
+
+    test('a record saved without the key is restored', () async {
+      final store = FakeConversationStore(initial: {'u1': seedRecord()});
+      expect(store.records['u1']!.conversationId, isNull);
+      final fixture = ChatFixture(
+        responses: const [reply],
+        activityReports: const ActivityReports(),
+      );
+      final controller = resumed(fixture, store);
+      await pumpEventQueue();
+
+      expect(controller.entries, hasLength(2));
+      // No id was saved, so the chat gets a new one and saves that.
+      final fresh = fixture.conversation.conversationId;
+      expect(fresh, matches(hex32));
+      await controller.send('What now?');
+      await pumpEventQueue();
+      expect(store.records['u1']!.conversationId, fresh);
+      expect(
+        fixture.provider.requests.single.history.last.content,
+        'What now?',
+      );
+    });
+
+    test(
+      'a record whose id breaks the form is treated as a damaged record',
+      () async {
+        // A custom store can build a record without validating it.
+        final seed = seedRecord();
+        final broken = StoredConversation(
+          savedAt: seed.savedAt,
+          lastActivityAt: seed.lastActivityAt,
+          rows: seed.rows,
+          history: seed.history,
+          conversationId: 'not valid',
+        );
+        final store = FakeConversationStore(initial: {'u1': broken});
+        final fixture = ChatFixture(
+          responses: const [reply],
+          activityReports: const ActivityReports(),
+        );
+        final controller = resumed(fixture, store);
+        await pumpEventQueue();
+
+        // Cleared like any record the reader refuses; the chat starts fresh.
+        expect(store.calls, ['load u1', 'clear u1']);
+        expect(controller.entries, isEmpty);
+      },
+    );
+  });
 }
 
 String _iso(DateTime time) => time.toUtc().toIso8601String();

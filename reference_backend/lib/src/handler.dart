@@ -11,15 +11,20 @@ import 'limits/kill_switch.dart';
 import 'limits/turn_grace.dart';
 import 'limits/usage_store.dart';
 import 'upstream/upstream_client.dart';
+import 'wire/activity.dart';
 import 'wire/capped_body.dart';
 import 'wire/clamp.dart';
 import 'wire/early_close.dart';
 import 'wire/errors.dart';
 
-/// Shelf handler for `POST /chat/completions` and `GET /healthz`.
+/// Shelf handler for `POST /chat/completions`, `POST /events` and
+/// `GET /healthz`.
 ///
-/// Order: declared size, kill switch, authenticate, allowlist, capped body
-/// read, decode and parse, admit, clamp, forward, relay, record. A refusal
+/// Order for a chat request: declared size, kill switch, authenticate,
+/// allowlist, capped body read, decode and parse, admit, clamp, forward,
+/// relay, record. A report posted to `/events` follows the first steps
+/// without the kill switch and stops at the parsed body: it is never
+/// admitted, never forwarded and uses none of the user's allowance. A refusal
 /// made before the body read answers, drops at most the size limit of the
 /// rest of the body, then closes the connection. A malformed body is
 /// answered before admission and takes no slot. A follow-up (last message
@@ -45,7 +50,11 @@ Handler createHandler({
     window: config.turnGraceWindow,
   );
   final chatPath = '${config.basePath}/chat/completions';
+  final eventsPath = '${config.basePath}/events';
   final healthPath = '${config.basePath}/healthz';
+  // A report is capped at the contract's size, and lower when the operator
+  // set a smaller body cap.
+  final eventsLimit = min(config.maxRequestBytes, maxActivityReportBytes);
 
   Future<Response> serve(
     Request request,
@@ -88,7 +97,9 @@ Handler createHandler({
           ..kind = 'not_found';
         return Response(405);
       }
-      if (path != chatPath && path != '$chatPath/') {
+      final isChat = path == chatPath || path == '$chatPath/';
+      final isEvents = path == eventsPath || path == '$eventsPath/';
+      if (!isChat && !isEvents) {
         outcome
           ..status = 404
           ..kind = 'not_found';
@@ -116,13 +127,34 @@ Handler createHandler({
       // From here on the request may carry a body the relay has not read.
       outcome.bodyUnread = true;
 
+      final bodyLimit = isEvents ? eventsLimit : config.maxRequestBytes;
       final declaredSize = declaredBodySize(request.headers);
-      if (declaredSize != null && declaredSize > config.maxRequestBytes) {
+      if (declaredSize != null && declaredSize > bodyLimit) {
         outcome
           ..status = 413
           ..kind = 'too_large';
         return requestTooLarge();
       }
+
+      if (isEvents) {
+        // Awaited here, not returned: the `finally` below writes the request
+        // line, and in an async function it runs as soon as a returned
+        // future is made, before that future completes.
+        return await _serveEvents(
+          request,
+          outcome,
+          verifier: verifier,
+          allowlist: allowlist,
+          logger: logger,
+          bodyLimit: bodyLimit,
+        );
+      }
+
+      // The id is kept only when well formed, goes on the request line and
+      // is forwarded nowhere: the upstream client builds its own headers.
+      outcome.conversationId = checkedConversationId(
+        request.headers['x-shikkit-conversation-id'],
+      );
 
       if (killSwitch.isActive()) {
         outcome
@@ -440,6 +472,111 @@ Handler createHandler({
   return handle;
 }
 
+/// Answers a report of activity events posted to `/events` (CR-0037).
+///
+/// Order: token (`401`), verifier (`503`), allow list (`503`), capped body
+/// read (`413`), UTF-8 and shape (`400`), then `202` and one log line per
+/// event taken. The kill switch, the usage store and the provider are never
+/// asked: a report is the device's word, so it changes no limit and is
+/// forwarded nowhere. The user is the one in the token; nothing in the body
+/// names one.
+///
+/// Only the fields that passed their check reach [logger]. Content of a
+/// report (`arguments`, `result`, `content_cut`) is dropped by the parser and
+/// never logged.
+///
+/// A failure thrown here, for example by [logger], is answered by the
+/// caller's catch-all.
+Future<Response> _serveEvents(
+  Request request,
+  _Outcome outcome, {
+  required TokenVerifier verifier,
+  required Allowlist allowlist,
+  required void Function(String line)? logger,
+  required int bodyLimit,
+}) async {
+  final token = _bearer(request);
+  if (token == null) {
+    outcome
+      ..status = 401
+      ..kind = 'unauthenticated';
+    return unauthenticated();
+  }
+
+  final VerifiedUser? user;
+  try {
+    user = await verifier.verify(token);
+  } catch (_) {
+    outcome
+      ..status = 503
+      ..kind = 'auth_unavailable'
+      ..userId = null;
+    return authUnavailable();
+  }
+  if (user == null) {
+    outcome
+      ..status = 401
+      ..kind = 'unauthenticated';
+    return unauthenticated();
+  }
+  outcome.userId = user.id;
+
+  if (!allowlist.admits(user.id)) {
+    outcome
+      ..status = 503
+      ..kind = 'disabled';
+    return assistantDisabled();
+  }
+
+  final read = await readCapped(request.read(), bodyLimit);
+  final List<int> bytes;
+  switch (read) {
+    case BodyTooLarge():
+      // The source is left paused; the rest of the body stays unread, so
+      // the answer closes the connection after a bounded drain.
+      outcome
+        ..status = 413
+        ..kind = 'too_large';
+      return requestTooLarge();
+    case BodyRead():
+      bytes = read.bytes;
+  }
+  outcome.bodyUnread = false;
+
+  final String raw;
+  try {
+    raw = const Utf8Decoder().convert(bytes);
+  } on FormatException {
+    outcome
+      ..status = 400
+      ..kind = 'invalid_request';
+    return invalidRequest();
+  }
+
+  final report = parseActivityReport(raw);
+  if (report == null) {
+    outcome
+      ..status = 400
+      ..kind = 'invalid_request';
+    return invalidRequest();
+  }
+
+  for (final event in report.events) {
+    logger?.call(
+      jsonEncode({
+        'record': 'activity',
+        'userId': user.id,
+        if (report.client.isNotEmpty) 'client': report.client,
+        ...event,
+      }),
+    );
+  }
+  outcome
+    ..status = 202
+    ..kind = 'ok';
+  return Response(202);
+}
+
 /// The limit passed to the store for a follow-up on a turn-grace
 /// allowance. Larger than any recorded usage, and exact in 64-bit integers
 /// and in doubles, so every store reads the same number.
@@ -579,6 +716,7 @@ void _log(
       'completionTokens': outcome.completionTokens,
       'estimated': outcome.estimated,
       if (outcome.grace) 'grace': true,
+      'conversationId': ?outcome.conversationId,
       'latencyMs': started.elapsedMilliseconds,
     }),
   );
@@ -599,6 +737,10 @@ final class _Outcome {
   /// True when the request was accepted on a turn-grace allowance. The log
   /// record carries `grace: true` only then.
   bool grace = false;
+
+  /// The conversation id of a chat request whose header is well formed. The
+  /// log record carries `conversationId` only then.
+  String? conversationId;
 
   /// Whether the request may still carry a body the relay has not read.
   ///

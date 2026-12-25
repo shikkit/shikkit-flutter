@@ -12,8 +12,8 @@ Copy-paste template for a B2C shopping assistant. It is a workspace example, not
 
 ```yaml
 dependencies:
-  shikkit_core: ^1.11.0
-  shikkit_ui: ^0.3.0
+  shikkit_core: ^1.13.0
+  shikkit_ui: ^0.8.0
   flutter:
     sdk: flutter
 ```

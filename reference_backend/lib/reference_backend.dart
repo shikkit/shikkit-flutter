@@ -39,7 +39,8 @@ final class BackendServer {
 ///
 /// [verifier], [store], [killSwitch], and [allowlist] replace the
 /// environment defaults.
-/// [logger] receives one JSON [RequestOutcome](../contracts) line per request.
+/// [logger] receives one JSON [RequestOutcome](../contracts) line per request,
+/// and one line per event of an activity report that was taken.
 /// [address] defaults to loopback. The process entrypoint passes
 /// [InternetAddress.anyIPv4] so a container's published port accepts traffic.
 Future<BackendServer> startServer(

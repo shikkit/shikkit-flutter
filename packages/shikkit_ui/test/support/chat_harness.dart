@@ -215,6 +215,7 @@ class ChatFixture {
     ConfirmationHandler? onConfirm,
     this.submitConfirmationText,
     this.submitDescription,
+    this.activityReports,
   }) : provider = ScriptedStreamingProvider(responses),
        submitExecutions = <Map<String, Object?>>[] {
     conversation = AgentConversation(
@@ -224,6 +225,7 @@ class ChatFixture {
       limits: limits,
       budget: budget,
       onConfirm: onConfirm,
+      activityReports: activityReports,
     );
   }
 
@@ -254,6 +256,14 @@ class ChatFixture {
   /// Model-facing description of the registered `submit_request` tool.
   /// Null keeps the standard harness description.
   final String? submitDescription;
+
+  /// Activity reports of the conversation, as a host turns them on. Null
+  /// (the default) keeps them off.
+  ///
+  /// The scripted provider is one the test wrote, so nothing is reported;
+  /// the conversation then only gives its conversation id, which a saved
+  /// record holds while reports are on.
+  final ActivityReports? activityReports;
 
   /// Conversation under test. Registered tools are `lookup_status` and
   /// `submit_request` only.

@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:meta/meta.dart';
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 
+import '../activity/activity_reporter.dart';
+import '../activity/activity_reports.dart';
 import '../budget/budget_guard.dart';
 import '../budget/usage.dart';
 import '../cost/cost_controls.dart';
@@ -160,6 +162,11 @@ List<Message> _appStatePair(String content) {
   ];
 }
 
+/// The host's answer to a confirmation: whether it approved, and whether the
+/// host answered at all. A stop that ended the wait, and a conversation with
+/// no confirmation handler, are no answer.
+typedef _ConfirmationAnswer = ({bool approved, bool answered});
+
 /// Source of the random suffix of a UI-started run's idempotency key.
 final Random _retryKeyRandom = Random.secure();
 
@@ -221,6 +228,13 @@ class AgentConversation {
   ///
   /// [currentState], when set, gives the assistant the app's current state;
   /// see the field.
+  ///
+  /// [activityReports], when set, turns on activity reports: the kit then
+  /// tells the relay how each action and each run of this conversation ended.
+  /// They need the kit's own provider in proxy mode; otherwise nothing is
+  /// reported and nothing throws. Off by default: while they are off no
+  /// report and no conversation id is sent or stored, and runs behave as
+  /// before.
   AgentConversation({
     required AgentProvider provider,
     required AgentToolRegistry tools,
@@ -232,15 +246,64 @@ class AgentConversation {
     this.onUsage,
     this.costControls,
     this.currentState,
+    this.activityReports,
   }) : _provider = provider,
        _tools = tools,
        _isAuthenticated = isAuthenticated {
     _checkAppStateName();
+    _reporter = _newReporter();
   }
 
   final AgentProvider _provider;
   final AgentToolRegistry _tools;
   final FutureOr<bool> Function() _isAuthenticated;
+
+  /// Sends this conversation's reports. Null while reports are off, and also
+  /// for a provider the app wrote itself or a direct connection: then nothing
+  /// is reported.
+  late final ActivityReporter? _reporter;
+
+  /// Random id of this conversation: 32 hex characters that say nothing
+  /// about the user. Sent and stored only while activity reports are on.
+  ///
+  /// Created with the conversation, replaced by every [importHistory] (a new
+  /// chat gets a new one; a resumed chat keeps its own) and otherwise never
+  /// changed.
+  late String _conversationId = randomHexId(16);
+
+  /// The reporter of this conversation, or null when nothing is reported.
+  ActivityReporter? _newReporter() {
+    final settings = activityReports;
+    final provider = _provider;
+    if (settings == null || !providerTakesActivityReports(provider)) {
+      return null;
+    }
+    return ActivityReporter(
+      provider as OpenAiCompatibleProvider,
+      settings,
+      conversationId: _conversationId,
+      diagnose: (diagnostic) => emit(costControls, diagnostic),
+    );
+  }
+
+  /// Random id of this conversation, with no meaning.
+  ///
+  /// Always readable. It is sent and stored only while activity reports are
+  /// on. A new conversation gets a new one, every [importHistory] replaces
+  /// it, and a resumed chat keeps the id it was saved with.
+  String get conversationId => _conversationId;
+
+  /// Runs [run] inside a zone that holds its report context, or as it is
+  /// while reports are off. The zone exists only when reports are on.
+  Future<T> _inRunZone<T>(
+    Future<T> Function() run, {
+    required bool quickReply,
+  }) {
+    final reporter = _reporter;
+    if (reporter == null) return run();
+    return reporter.inRunZone(run, quickReply: quickReply);
+  }
+
   final List<HistoryEntry> _history = [];
   UsageReport _conversationUsage = _zeroUsage;
   int? _lastPromptTokens;
@@ -313,6 +376,10 @@ class AgentConversation {
   /// Cost controls for this conversation. With none, the standard history
   /// policy still applies; see [CostControls.history].
   final CostControls? costControls;
+
+  /// Activity reports of this conversation. Null (the default) keeps them
+  /// off; see [ActivityReports].
+  final ActivityReports? activityReports;
 
   /// What is true in the app right now, for the assistant to know.
   ///
@@ -418,9 +485,32 @@ class AgentConversation {
   /// reply that arrives later is ignored. A new chat, an empty import, thus
   /// holds none.
   ///
+  /// The import is another chat for the activity reports: the reports of the
+  /// chat before end here, as [endConversationActivityReports] ends them.
+  /// What waited is dropped, nothing of a run that began before is reported
+  /// also when it ends after this call, and reports start again under the
+  /// conversation's id. That is [conversationId] when one is given and
+  /// activity reports are on; otherwise a new random id, which is also what
+  /// an import without an id gives. So a resumed chat keeps its own id, and
+  /// a new chat gets a new one. The call a host makes to save a chat passes
+  /// [conversationId] here when it resumes it.
+  ///
+  /// Throws [FormatException] for a [conversationId] that is not 1 to 64
+  /// letters, digits, `_` or `-`, like a saved record with such a value;
+  /// nothing changes then.
+  ///
   /// Throws [StateError] while a streamed run is in progress; wait for
   /// [whenConversationRunSettled] first.
-  void importHistory(List<Message> messages, {required DateTime from}) {
+  void importHistory(
+    List<Message> messages, {
+    required DateTime from,
+    String? conversationId,
+  }) {
+    if (conversationId != null && !isStoredConversationId(conversationId)) {
+      throw const FormatException(
+        'A conversation id must be 1 to 64 letters, digits, "_" or "-".',
+      );
+    }
     if (_streamActive) {
       throw StateError('A conversation run is already in progress.');
     }
@@ -445,6 +535,7 @@ class AgentConversation {
       _resumeDate = _summary == null ? null : from;
       _lastPromptTokens = null;
       _lastRequestCharacters = null;
+      _adoptConversationId(conversationId);
       return;
     }
 
@@ -547,6 +638,64 @@ class AgentConversation {
     // The policy applies at once. The resume date is set first so the
     // fixed-size estimate includes the line.
     _compactHistory();
+    _adoptConversationId(conversationId);
+  }
+
+  /// Gives the conversation its id after an import, and restarts its reports.
+  ///
+  /// The restored [conversationId] is taken when activity reports are on;
+  /// anything else is a new random id. The reporter of the conversation ends
+  /// the reports of the chat before and starts them again under that id. With
+  /// reports off, or for a provider that reports nothing, only the id changes.
+  void _adoptConversationId(String? conversationId) {
+    _conversationId = activityReports != null && conversationId != null
+        ? conversationId
+        : randomHexId(16);
+    _reporter?.restart(_conversationId);
+  }
+
+  /// The form of an outcome name, which is the form of an action name.
+  static final RegExp _outcomeName = RegExp(r'^[a-zA-Z0-9_]{1,64}$');
+
+  /// Reports an outcome the app knows of itself, such as one the user
+  /// confirmed on a result card.
+  ///
+  /// Call it once, where the outcome is known. [name] must have the form of
+  /// an action name (`[a-zA-Z0-9_]{1,64}`); any other name is a developer
+  /// error and throws [ArgumentError] while activity reports are on, also
+  /// for a provider that reports nothing. With [toolCallId] set to the
+  /// `toolCallId` of the result card's [ActionResultView], the report ties
+  /// the outcome to that action; an action that did not run in this chat
+  /// since its last [importHistory] is left out, and the outcome is still
+  /// sent.
+  ///
+  /// [details] holds small values, flat: at most 20 entries, keys in the
+  /// form of an action name, and values that are a bool, a finite number or
+  /// a string of at most 200 characters. Never put names, phone numbers or
+  /// free text in them. An entry that breaks a rule is left out and reported
+  /// to the cost diagnostics as a `ShapingFailed`. The values are never
+  /// given to the model, never shown to the user and never saved.
+  ///
+  /// The call returns at once and never waits for the relay; a lost report
+  /// is accepted. While activity reports are off it does nothing. After the
+  /// reports of the chat ended, nothing is sent until the next
+  /// [importHistory].
+  void reportOutcome(
+    String name, {
+    Map<String, Object?>? details,
+    String? toolCallId,
+  }) {
+    if (activityReports == null) return;
+    if (!_outcomeName.hasMatch(name)) {
+      throw ArgumentError.value(name, 'name', 'must match [a-zA-Z0-9_]{1,64}');
+    }
+    final reporter = _reporter;
+    if (reporter == null) return;
+    try {
+      reporter.outcomeEnded(name, details: details, toolCallId: toolCallId);
+    } catch (_) {
+      // A report never disturbs the chat, whatever went wrong.
+    }
   }
 
   /// Whether [actionName] may run now. False for an unregistered name, and
@@ -651,7 +800,7 @@ class AgentConversation {
   }) {
     return _openStream(
       cancellation: cancellation,
-      run: (events, token) async {
+      run: (events, token) => _inRunZone(quickReply: true, () async {
         final outcome = await _runDirectAction(
           actionName,
           arguments,
@@ -668,7 +817,7 @@ class AgentConversation {
         // way. No double emission: _runDirectAction never emits it.
         _emit(events, TurnFinished(result));
         return result;
-      },
+      }),
     );
   }
 
@@ -737,6 +886,7 @@ class AgentConversation {
         status: ActionStatus.invalidArguments,
         error: "Unknown tool '$actionName'.",
       );
+      _noteReason(id, actionReasonUnknown);
       _emit(events, ActionFinished(outcome));
       return outcome;
     }
@@ -749,6 +899,7 @@ class AgentConversation {
         status: ActionStatus.invalidArguments,
         error: _actionUnavailable,
       );
+      _noteReason(id, actionReasonUnavailable);
       _emit(events, ActionFinished(outcome));
       return outcome;
     }
@@ -762,6 +913,7 @@ class AgentConversation {
         status: ActionStatus.invalidArguments,
         error: problems.join('\n'),
       );
+      _noteReason(id, actionReasonBadArguments);
       _emit(events, ActionFinished(outcome));
       return outcome;
     }
@@ -785,8 +937,11 @@ class AgentConversation {
           decision: decision,
         ),
       );
-      final approved = await _awaitDecision(decision, cancellation);
-      if (!approved || cancellation.isCancelled) {
+      final askedAt = _confirmationAsked(id);
+      final answer = await _awaitDecision(decision, cancellation);
+      _confirmationAnswered(id, askedAt, answer.answered);
+      if (!answer.approved || cancellation.isCancelled) {
+        _noteStopped(id, cancellation);
         return _finishDirect(
           events,
           id: id,
@@ -800,6 +955,7 @@ class AgentConversation {
     }
 
     if (cancellation.isCancelled) {
+      _noteStopped(id, cancellation);
       return _finishDirect(
         events,
         id: id,
@@ -822,6 +978,7 @@ class AgentConversation {
         cancellation: cancellation,
       );
       if (cancellation.isCancelled) {
+        _noteStopped(id, cancellation);
         return _finishDirect(
           events,
           id: id,
@@ -840,6 +997,7 @@ class AgentConversation {
           status: ActionStatus.invalidArguments,
           error: _actionUnavailable,
         );
+        _noteReason(id, actionReasonUnavailable);
         _emit(events, ActionFinished(outcome));
         return outcome;
       }
@@ -910,6 +1068,17 @@ class AgentConversation {
     int? shapedChars,
     AgentTool? tool,
   }) {
+    // A result the handler returned is read by the outcome function, once;
+    // every other end of the run is its own outcome.
+    final bool returnedResult;
+    final ReturnedOutcome? returned;
+    if (status == ActionStatus.succeeded && tool != null) {
+      returnedResult = true;
+      returned = _returnedOutcome(tool, result);
+    } else {
+      returnedResult = false;
+      returned = null;
+    }
     final outcome = _directOutcome(
       id: id,
       actionName: actionName,
@@ -917,19 +1086,19 @@ class AgentConversation {
       status: status,
       result: result,
       error: error,
+      returned: returned,
     );
     _publishOutcome(outcome);
+    // The texts the history is about to hold are what the report may show.
+    final argumentsJson = jsonEncode(arguments);
+    _noteContent(id, argumentsText: argumentsJson, resultText: toolContent);
     _emit(events, ActionFinished(outcome));
     _currentTurn = _nextTurn++;
     _remember(
       Message(
         role: MessageRole.assistant,
         toolCalls: [
-          ToolCall(
-            id: id,
-            name: actionName,
-            argumentsJson: jsonEncode(arguments),
-          ),
+          ToolCall(id: id, name: actionName, argumentsJson: argumentsJson),
         ],
       ),
     );
@@ -937,33 +1106,40 @@ class AgentConversation {
       _toolResult(id, toolContent),
       fullChars: fullChars,
       shapedChars: shapedChars,
-      // A result the handler returned is read by the outcome function; every
-      // other end of the run is its own outcome.
-      outcome: tool != null && status == ActionStatus.succeeded
-          ? _returnedOutcome(tool, result)
-          : status,
+      outcome: returnedResult ? _historyOutcome(returned) : status,
     );
     return outcome;
   }
 
-  /// Outcome recorded for a result the handler of [tool] returned.
+  /// What the outcome function of [tool] says of the [result] its handler
+  /// returned.
   ///
-  /// Without an outcome function the result counts as succeeded. With one,
-  /// it reads the raw result once: `succeeded` and `failed` as they are,
-  /// `unknown` or a throw as not known. A throw shows nobody anything and
-  /// stops nothing.
-  ActionStatus? _returnedOutcome(AgentTool tool, Object? result) {
+  /// Null without an outcome function. With one, it reads the raw result
+  /// once: `succeeded`, `failed` or `unknown` as the function says, and
+  /// [ReturnedOutcome.unknown] when it throws. A throw shows nobody anything
+  /// and stops nothing.
+  ReturnedOutcome? _returnedOutcome(AgentTool tool, Object? result) {
     final outcomeOf = tool.outcomeOf;
-    if (outcomeOf == null) return ActionStatus.succeeded;
-    final ReturnedOutcome returned;
+    if (outcomeOf == null) return null;
     try {
-      returned = outcomeOf(result);
+      return outcomeOf(result);
     } catch (_) {
-      return null;
+      return ReturnedOutcome.unknown;
     }
+  }
+
+  /// How a returned result is recorded in the history when the action's
+  /// outcome function said [returned].
+  ///
+  /// As before: a result of an action without an outcome function counts as
+  /// succeeded, and one the function could not classify is not known.
+  ActionStatus? _historyOutcome(ReturnedOutcome? returned) {
     return switch (returned) {
+      // No outcome function.
+      null => ActionStatus.succeeded,
       ReturnedOutcome.succeeded => ActionStatus.succeeded,
       ReturnedOutcome.failed => ActionStatus.failed,
+      // The function threw.
       ReturnedOutcome.unknown => null,
     };
   }
@@ -1021,6 +1197,7 @@ class AgentConversation {
     required ActionStatus status,
     Object? result,
     String? error,
+    ReturnedOutcome? returned,
   }) {
     return _outcome(
       call: ToolCall(
@@ -1033,6 +1210,7 @@ class AgentConversation {
       origin: ActionOrigin.quickReply,
       result: result,
       error: error,
+      returned: returned,
     );
   }
 
@@ -1081,8 +1259,26 @@ class AgentConversation {
     return controller.stream;
   }
 
-  /// Shared turn body. [send] calls this with no sink, so it uses [AgentProvider.complete].
+  /// Shared turn body, run with its report context. [send] calls this with no
+  /// sink, so it uses [AgentProvider.complete].
   Future<TurnResult> _runTurn(
+    String userMessage, {
+    bool appendUserMessage = true,
+    StreamController<AgentEvent>? events,
+    TurnCancellation? cancellation,
+  }) {
+    return _inRunZone(
+      quickReply: false,
+      () => _runTurnBody(
+        userMessage,
+        appendUserMessage: appendUserMessage,
+        events: events,
+        cancellation: cancellation,
+      ),
+    );
+  }
+
+  Future<TurnResult> _runTurnBody(
     String userMessage, {
     bool appendUserMessage = true,
     StreamController<AgentEvent>? events,
@@ -1179,6 +1375,7 @@ class AgentConversation {
         history: _requestHistory(view, state),
         maxTokens: limits.maxResponseTokens,
       );
+      _tagRequest(request);
       var requestCharacters = _requestCharacters(request);
       var projection = _projectionFor(requestCharacters);
       final guard = budget;
@@ -1198,6 +1395,7 @@ class AgentConversation {
         events: events,
         cancellation: cancellation,
       );
+      _noteRequestId(request);
 
       // A request refused as too large is retried exactly once per run, with
       // a tighter, request-only view of the same history. The refused call
@@ -1240,6 +1438,7 @@ class AgentConversation {
             history: _requestHistory(view, state),
             maxTokens: limits.maxResponseTokens,
           );
+          _tagRequest(request);
           requestCharacters = _requestCharacters(request);
           projection = _projectionFor(requestCharacters);
           prefixReusedTokens = _prefixTracker.reusedTokens(request);
@@ -1256,6 +1455,7 @@ class AgentConversation {
             events: events,
             cancellation: cancellation,
           );
+          _noteRequestId(request);
         }
       }
       if (read.cancelled) {
@@ -1599,6 +1799,9 @@ class AgentConversation {
       summarySoFar: _summary?.text ?? '',
       folded: folded,
     );
+    // For the conversation id on the request only: the id of the relay's
+    // answer is not one of the run's requests.
+    _tagRequest(request);
     _summaryJob = job;
     // The call is a model call like any other: the spending guard is asked
     // first, and a refusal is one failed summary.
@@ -1934,11 +2137,13 @@ class AgentConversation {
     final tool = _tools[call.name];
     if (tool == null) {
       final text = "Unknown tool '${call.name}'.";
-      _emit(
+      _noteReason(call.id, actionReasonUnknown);
+      _finishCall(
         events,
         ActionFinished(
           _invalidOutcome(call, _argumentMap(call.argumentsJson), text),
         ),
+        argumentsText: call.argumentsJson,
       );
       _remember(
         _toolResult(call.id, text),
@@ -1947,7 +2152,8 @@ class AgentConversation {
       return;
     }
     if (!offeredNames.contains(tool.name) || !await _conditionAllows(tool)) {
-      _emit(
+      _noteReason(call.id, actionReasonUnavailable);
+      _finishCall(
         events,
         ActionFinished(
           _invalidOutcome(
@@ -1956,6 +2162,8 @@ class AgentConversation {
             _actionUnavailable,
           ),
         ),
+        argumentsText: call.argumentsJson,
+        resultText: _actionUnavailable,
       );
       _remember(
         _toolResult(call.id, _actionUnavailable),
@@ -1969,7 +2177,13 @@ class AgentConversation {
       decoded = jsonDecode(call.argumentsJson);
     } on FormatException catch (error) {
       final text = 'Invalid arguments: ${error.message}';
-      _emit(events, ActionFinished(_invalidOutcome(call, const {}, text)));
+      _noteReason(call.id, actionReasonBadArguments);
+      _finishCall(
+        events,
+        ActionFinished(_invalidOutcome(call, const {}, text)),
+        argumentsText: call.argumentsJson,
+        resultText: text,
+      );
       _remember(
         _toolResult(call.id, text),
         outcome: ActionStatus.invalidArguments,
@@ -1978,7 +2192,13 @@ class AgentConversation {
     }
     if (decoded is! Map) {
       const text = 'Invalid arguments: arguments must be a JSON object.';
-      _emit(events, ActionFinished(_invalidOutcome(call, const {}, text)));
+      _noteReason(call.id, actionReasonBadArguments);
+      _finishCall(
+        events,
+        ActionFinished(_invalidOutcome(call, const {}, text)),
+        argumentsText: call.argumentsJson,
+        resultText: text,
+      );
       _remember(
         _toolResult(call.id, text),
         outcome: ActionStatus.invalidArguments,
@@ -1990,7 +2210,13 @@ class AgentConversation {
     final problems = validateArguments(tool.params, arguments);
     if (problems.isNotEmpty) {
       final text = problems.join('\n');
-      _emit(events, ActionFinished(_invalidOutcome(call, arguments, text)));
+      _noteReason(call.id, actionReasonBadArguments);
+      _finishCall(
+        events,
+        ActionFinished(_invalidOutcome(call, arguments, text)),
+        argumentsText: call.argumentsJson,
+        resultText: text,
+      );
       _remember(
         _toolResult(call.id, text),
         outcome: ActionStatus.invalidArguments,
@@ -2022,17 +2248,24 @@ class AgentConversation {
             decision: ConfirmationDecision(),
           ),
         );
-        approved = await _approved(request);
+        final askedAt = _confirmationAsked(call.id);
+        final answer = await _approved(request);
+        _confirmationAnswered(call.id, askedAt, answer.answered);
+        approved = answer.approved;
       } else {
         final decision = ConfirmationDecision();
         _emit(
           events,
           ConfirmationRequested(request: request, decision: decision),
         );
-        approved = await _awaitDecision(decision, cancellation);
+        final askedAt = _confirmationAsked(call.id);
+        final answer = await _awaitDecision(decision, cancellation);
+        _confirmationAnswered(call.id, askedAt, answer.answered);
+        approved = answer.approved;
       }
       if (!approved || (streaming && (cancellation?.isCancelled ?? false))) {
-        _emit(
+        _noteStopped(call.id, streaming ? cancellation : null);
+        _finishCall(
           events,
           ActionFinished(
             _outcome(
@@ -2041,6 +2274,8 @@ class AgentConversation {
               status: ActionStatus.declined,
             ),
           ),
+          argumentsText: call.argumentsJson,
+          resultText: _userDeclined,
         );
         _remember(
           _toolResult(call.id, _userDeclined),
@@ -2057,11 +2292,14 @@ class AgentConversation {
       if (tool.availableWhen != null &&
           !await _approvedActionAvailable(tool, cancellation: cancellation) &&
           !(streaming && (cancellation?.isCancelled ?? false))) {
-        _emit(
+        _noteReason(call.id, actionReasonUnavailable);
+        _finishCall(
           events,
           ActionFinished(
             _invalidOutcome(call, confirmedArguments, _actionUnavailable),
           ),
+          argumentsText: call.argumentsJson,
+          resultText: _actionUnavailable,
         );
         _remember(
           _toolResult(call.id, _actionUnavailable),
@@ -2072,7 +2310,8 @@ class AgentConversation {
     }
 
     if (streaming && (cancellation?.isCancelled ?? false)) {
-      _emit(
+      _noteStopped(call.id, streaming ? cancellation : null);
+      _finishCall(
         events,
         ActionFinished(
           _outcome(
@@ -2081,6 +2320,8 @@ class AgentConversation {
             status: ActionStatus.declined,
           ),
         ),
+        argumentsText: call.argumentsJson,
+        resultText: _userDeclined,
       );
       _remember(
         _toolResult(call.id, _userDeclined),
@@ -2114,22 +2355,32 @@ class AgentConversation {
       for (final diagnostic in shaped.diagnostics) {
         emit(costControls, diagnostic);
       }
+      // The outcome function reads the result once, before the outcome is
+      // published, so the app's own event carries what it said.
+      final returned = _returnedOutcome(tool, result);
       final outcome = _outcome(
         call: call,
         arguments: confirmedArguments,
         status: ActionStatus.succeeded,
         result: result,
+        returned: returned,
       );
       _publishOutcome(outcome);
-      _emit(events, ActionFinished(outcome));
+      _finishCall(
+        events,
+        ActionFinished(outcome),
+        argumentsText: call.argumentsJson,
+        resultText: shaped.json,
+      );
       _remember(
         _toolResult(call.id, shaped.json),
         fullChars: shaped.fullChars,
         shapedChars: shaped.shapedChars,
-        outcome: _returnedOutcome(tool, result),
+        outcome: _historyOutcome(returned),
       );
     } catch (error) {
       emit(costControls, ToolExecutionFailed(tool.name, error));
+      final toolContent = _safeToolError(costControls, tool, error);
       final outcome = _outcome(
         call: call,
         arguments: confirmedArguments,
@@ -2137,9 +2388,14 @@ class AgentConversation {
         error: error.toString(),
       );
       _publishOutcome(outcome);
-      _emit(events, ActionFinished(outcome));
+      _finishCall(
+        events,
+        ActionFinished(outcome),
+        argumentsText: call.argumentsJson,
+        resultText: toolContent,
+      );
       _remember(
-        _toolResult(call.id, _safeToolError(costControls, tool, error)),
+        _toolResult(call.id, toolContent),
         outcome: ActionStatus.failed,
       );
     }
@@ -2179,6 +2435,7 @@ class AgentConversation {
     ActionOrigin origin = ActionOrigin.assistant,
     Object? result,
     String? error,
+    ReturnedOutcome? returned,
   }) {
     return ActionOutcome(
       toolCallId: call.id,
@@ -2190,6 +2447,7 @@ class AgentConversation {
       origin: origin,
       result: result,
       error: error,
+      returned: returned,
     );
   }
 
@@ -2203,19 +2461,24 @@ class AgentConversation {
     return const {};
   }
 
-  Future<bool> _awaitDecision(
+  Future<_ConfirmationAnswer> _awaitDecision(
     ConfirmationDecision decision,
     TurnCancellation? cancellation,
   ) async {
-    if (cancellation == null) return decision.future;
+    if (cancellation == null) {
+      return (approved: await decision.future, answered: true);
+    }
     if (cancellation.isCancelled) {
       decision.reject();
-      return false;
+      return (approved: false, answered: false);
     }
     final winner = Completer<bool>();
+    var answered = false;
     unawaited(
       decision.future.then((approved) {
-        if (!winner.isCompleted) winner.complete(approved);
+        if (winner.isCompleted) return;
+        answered = true;
+        winner.complete(approved);
       }),
     );
     unawaited(
@@ -2226,8 +2489,59 @@ class AgentConversation {
       }),
     );
     final approved = await winner.future;
-    if (cancellation.isCancelled) return false;
-    return approved;
+    if (cancellation.isCancelled) return (approved: false, answered: answered);
+    return (approved: approved, answered: answered);
+  }
+
+  /// When the confirmation of the action [toolCallId] was asked, for
+  /// [_confirmationAnswered]. Null while reports are off.
+  int? _confirmationAsked(String toolCallId) {
+    if (_actionRun(toolCallId) == null) return null;
+    return _reporter?.now;
+  }
+
+  /// Notes how long the host took to answer the confirmation of the action
+  /// [toolCallId], asked at [askedAt], but only when the host answered: a
+  /// stop that ended the wait, or no confirmation handler, is no answer.
+  void _confirmationAnswered(String toolCallId, int? askedAt, bool answered) {
+    if (askedAt == null || !answered) return;
+    final ended = _reporter?.now;
+    if (ended == null) return;
+    _actionRun(toolCallId)?.confirmMs = max(0, ended - askedAt);
+  }
+
+  /// Links [request] to this conversation for the provider, while reports
+  /// are on.
+  ///
+  /// The provider then sends the conversation id with the request, and notes
+  /// the relay's request id as soon as its answer begins, so a call that is
+  /// cancelled, fails or cannot be read is known too.
+  void _tagRequest(ModelRequest request) {
+    final reporter = _reporter;
+    if (reporter == null) return;
+    try {
+      attachRequestExchange(
+        request,
+        conversationId: () => reporter.conversationIdForRequests,
+      );
+    } catch (_) {
+      // A report never disturbs the chat, whatever went wrong.
+    }
+  }
+
+  /// Adds the relay's request id of [request] to the report context of the
+  /// run in progress, when its answer carried a usable one. Called after
+  /// the call, however it ended.
+  void _noteRequestId(ModelRequest request) {
+    if (_reporter == null) return;
+    try {
+      final run = currentActivityRun;
+      final relayRequestId = relayRequestIdOf(request);
+      if (run == null || relayRequestId == null) return;
+      run.requestIds.add(relayRequestId);
+    } catch (_) {
+      // A report never disturbs the chat, whatever went wrong.
+    }
   }
 
   Future<_ModelRead> _readModel({
@@ -2336,6 +2650,7 @@ class AgentConversation {
   /// [ConfirmationDecision] nobody awaits), so an observer can never approve
   /// or reject an action; the run's own sink receives the live event.
   void _emit(StreamController<AgentEvent>? events, AgentEvent event) {
+    _report(event);
     if (_observedEvents.hasListener && !_observedEvents.isClosed) {
       final observed = event is ConfirmationRequested
           ? ConfirmationRequested(
@@ -2347,6 +2662,44 @@ class AgentConversation {
     }
     if (events == null || events.isClosed || !events.hasListener) return;
     events.add(event);
+  }
+
+  /// Hands [event] to the reporter of the run in progress.
+  ///
+  /// An action that started is noted with the time its handler began; an
+  /// action that ended and a run that ended become events. A run that ended
+  /// asks for a report to be sent. The run's report context is read from the
+  /// zone, so nothing is passed through the loop, and this runs whether or
+  /// not anyone listens. Nothing here may throw into a run.
+  void _report(AgentEvent event) {
+    final reporter = _reporter;
+    if (reporter == null) return;
+    try {
+      final run = currentActivityRun;
+      if (run == null) return;
+      switch (event) {
+        case ActionStarted(:final toolCallId):
+          run.actions.putIfAbsent(toolCallId, ActivityActionRun.new).startedAt =
+              reporter.now;
+          reporter.actionStarted(toolCallId, run.turnId);
+        case ActionFinished(:final outcome):
+          final tool = _tools[outcome.actionName];
+          reporter.actionEnded(
+            run,
+            outcome,
+            // The name of an action the app does not have is never reported.
+            registered: tool != null,
+            // Its rule for the report's values runs only if this is taken.
+            reportDetails: tool?.reportDetails,
+          );
+        case TurnFinished(:final result):
+          reporter.turnEnded(run, result);
+          reporter.requestSend();
+        default:
+      }
+    } catch (_) {
+      // A report never disturbs the chat, whatever went wrong.
+    }
   }
 
   void _dropUnfinishedToolCalls(int assistantIndex, Set<String> finishedIds) {
@@ -2389,14 +2742,73 @@ class AgentConversation {
     );
   }
 
-  Future<bool> _approved(ConfirmationRequest request) async {
+  Future<_ConfirmationAnswer> _approved(ConfirmationRequest request) async {
     final confirm = onConfirm;
-    if (confirm == null) return false;
+    if (confirm == null) return (approved: false, answered: false);
     try {
-      return await confirm(request);
+      return (approved: await confirm(request), answered: true);
     } catch (_) {
-      return false;
+      return (approved: false, answered: false);
     }
+  }
+
+  /// The report context of the action [toolCallId] of the run in progress.
+  ///
+  /// Null while reports are off, and outside a run: then nothing is noted.
+  /// Made on first use, so the notes taken before a handler starts (the
+  /// confirmation, a refusal) have a place to go.
+  ActivityActionRun? _actionRun(String toolCallId) {
+    final run = currentActivityRun;
+    if (run == null || _reporter == null) return null;
+    return run.actions.putIfAbsent(toolCallId, ActivityActionRun.new);
+  }
+
+  /// Notes that a stop by the user kept the action [toolCallId] from running,
+  /// when [cancellation] says the run is stopped.
+  void _noteStopped(String toolCallId, TurnCancellation? cancellation) {
+    if (!(cancellation?.isCancelled ?? false)) return;
+    _actionRun(toolCallId)?.stopped = true;
+  }
+
+  /// Notes [reason], why the call [toolCallId] was not valid.
+  void _noteReason(String toolCallId, String reason) {
+    _actionRun(toolCallId)?.reason = reason;
+  }
+
+  /// Ends the call of [outcome] for its report, then for the run.
+  ///
+  /// An assistant-requested call: its report gets the arguments exactly as
+  /// the model wrote them, and [resultText], which is the text put in the
+  /// history for this call right after. None for a call to an action the app
+  /// does not have: that text quotes the unknown name.
+  void _finishCall(
+    StreamController<AgentEvent>? events,
+    ActionFinished event, {
+    required String argumentsText,
+    String? resultText,
+  }) {
+    _noteContent(
+      event.outcome.toolCallId,
+      argumentsText: argumentsText,
+      resultText: resultText,
+    );
+    _emit(events, event);
+  }
+
+  /// Notes the content of the call [toolCallId] for its report: the text of
+  /// its arguments and of its result, each the exact text the history holds
+  /// for that call. So a report shows what the assistant got, never the full
+  /// result the app keeps. Nothing is noted while reports are off.
+  void _noteContent(
+    String toolCallId, {
+    required String argumentsText,
+    String? resultText,
+  }) {
+    if (_reporter == null) return;
+    final action = _actionRun(toolCallId);
+    if (action == null) return;
+    action.argumentsText = argumentsText;
+    action.resultText = resultText;
   }
 
   /// Adds [message] to the history of the current turn.
@@ -2600,6 +3012,21 @@ class AgentConversation {
       content: content,
     );
   }
+}
+
+/// Ends the activity reports of the chat [conversation] holds, at once.
+///
+/// A new chat and the sign-out call of the chat package end them, because the
+/// user may have changed: the waiting events are dropped, and nothing of a
+/// run that began earlier is reported, also when it ends later. A report
+/// already on its way may finish. The reports start again with the next
+/// `importHistory`. With reports off nothing happens. Internal, like
+/// [actionAvailabilityNeedsCheck]: not part of the package export, and the
+/// chat package depends on it, so do not change it without updating that
+/// package.
+@internal
+void endConversationActivityReports(AgentConversation conversation) {
+  conversation._reporter?.endReports();
 }
 
 /// Whether [conversation] must ask [AgentConversation.isActionAvailable]

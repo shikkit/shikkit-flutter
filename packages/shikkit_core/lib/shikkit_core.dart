@@ -7,7 +7,18 @@ export 'src/tools/param_schema.dart';
 export 'src/tools/tool_registry.dart';
 export 'src/provider/agent_provider.dart';
 export 'src/provider/messages.dart';
-export 'src/provider/openai_compatible_provider.dart';
+export 'src/provider/openai_compatible_provider.dart'
+    hide
+        ActivityReportAnswer,
+        ActivityReportAnswered,
+        ActivityReportNoAnswer,
+        ActivityReportNoToken,
+        ActivityReportWithdrawn,
+        RequestExchange,
+        attachRequestExchange,
+        postActivityReport,
+        providerTakesActivityReports,
+        relayRequestIdOf;
 export 'src/provider/provider_config.dart';
 export 'src/provider/provider_failure.dart'
     show
@@ -15,6 +26,7 @@ export 'src/provider/provider_failure.dart'
         ProviderFailureKind,
         classifyHttpFailure,
         classifyErrorFrame;
+export 'src/activity/activity_reports.dart';
 export 'src/budget/budget_guard.dart';
 export 'src/budget/pricing.dart';
 export 'src/budget/usage.dart';
@@ -29,9 +41,11 @@ export 'src/loop/agent_conversation.dart'
     hide
         actionAvailabilityNeedsCheck,
         actionIsReadOnly,
+        endConversationActivityReports,
         whenConversationRunSettled;
 export 'src/persistence/conversation_store.dart';
-export 'src/persistence/stored_conversation.dart' hide validateStoredHistory;
+export 'src/persistence/stored_conversation.dart'
+    hide validateStoredHistory, isStoredConversationId;
 export 'src/loop/agent_limits.dart';
 export 'src/loop/confirmation.dart';
 export 'src/loop/turn_result.dart';

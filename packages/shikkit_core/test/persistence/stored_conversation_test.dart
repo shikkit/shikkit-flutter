@@ -285,4 +285,78 @@ void main() {
     });
     expectRejected(json);
   });
+
+  // CR-0037 (US2): the conversation id of the chat, saved while reports are
+  // on. Absent is valid: a chat saved with reports off holds none.
+  group('the conversation id', () {
+    test('round trips through JSON', () {
+      final json = validJson()..['conversationId'] = 'Chat-1_abcdef';
+      final record = decode(json);
+      expect(record.conversationId, 'Chat-1_abcdef');
+      expect(record.toJson(), json);
+    });
+
+    test('is absent in a record that holds none', () {
+      final record = decode(validJson());
+      expect(record.conversationId, isNull);
+      // Byte-for-byte as before the key existed.
+      expect(record.toJson(), validJson());
+      expect(jsonEncode(record.toJson()), isNot(contains('conversationId')));
+    });
+
+    test('accepts the shortest and the longest well-formed value', () {
+      for (final id in ['a', 'A', '0', '-', '_', 'x' * 64, 'z' * 64]) {
+        expect(decode(validJson()..['conversationId'] = id).conversationId, id);
+      }
+    });
+
+    test('rejects a value that breaks the form', () {
+      for (final id in [
+        '',
+        'x' * 65,
+        'two words',
+        'line\nbreak',
+        'ends with a newline\n',
+        'tab\t',
+        'é',
+        'a.b',
+        'a/b',
+        'a+b',
+        'a=b',
+        'a:b',
+        7,
+        true,
+        <Object?>[],
+      ]) {
+        expectRejected(validJson()..['conversationId'] = id);
+      }
+    });
+
+    test('reads an explicit null as no id, like the other optional keys', () {
+      final record = decode(validJson()..['conversationId'] = null);
+      expect(record.conversationId, isNull);
+      expect(record.toJson(), validJson());
+    });
+
+    test('keeps the schema version at 1', () {
+      final json = validJson()..['conversationId'] = 'Chat-1';
+      expect(decode(json).schemaVersion, 1);
+      expect(json['schemaVersion'], 1);
+    });
+
+    test('is kept by a record built with the constructor', () {
+      final record = StoredConversation(
+        savedAt: savedAt,
+        lastActivityAt: lastActivityAt,
+        conversationId: 'Chat-2',
+      );
+      expect(record.conversationId, 'Chat-2');
+      expect(
+        StoredConversation.fromJson(
+          jsonDecode(jsonEncode(record.toJson())) as Object?,
+        ).conversationId,
+        'Chat-2',
+      );
+    });
+  });
 }

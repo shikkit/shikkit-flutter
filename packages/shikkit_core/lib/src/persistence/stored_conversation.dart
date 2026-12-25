@@ -5,6 +5,10 @@ import '../provider/messages.dart';
 /// Record schema this version of the kit reads and writes.
 const int _schemaVersion = 1;
 
+/// Form of a saved conversation id: letters, digits, `_` and `-`, at most
+/// 64 of them.
+final RegExp _conversationIdForm = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
 /// One user's conversation as saved between visits.
 ///
 /// Holds the rows the chat shows and the history the assistant holds, with
@@ -17,14 +21,19 @@ const int _schemaVersion = 1;
 /// Rows carry a fixed `kind`: `user` (text, at), `assistant` (text, at,
 /// optional truncated) and `action` (non-empty name, label, arguments as a
 /// string-keyed map of JSON values, status `succeeded`/`failed`/`declined`,
-/// at, optional result as any JSON value). Nothing else is ever written.
+/// at, optional result as any JSON value). The only other key is the
+/// optional [conversationId]. Nothing else is ever written.
 class StoredConversation {
   /// Creates a record. The fields are stored as given; see [fromJson] for
   /// the rules a saved record must satisfy.
+  ///
+  /// [conversationId] is stored only for a chat whose activity reports are
+  /// on; see the field.
   StoredConversation({
     this.schemaVersion = _schemaVersion,
     required this.savedAt,
     required this.lastActivityAt,
+    this.conversationId,
     List<Map<String, Object?>> rows = const [],
     List<Message> history = const [],
   }) : rows = List<Map<String, Object?>>.of(rows),
@@ -40,7 +49,7 @@ class StoredConversation {
     _checkKeys(
       json,
       const {'schemaVersion', 'savedAt', 'lastActivityAt', 'rows', 'history'},
-      const {},
+      const {'conversationId'},
       'The record',
     );
     final version = json['schemaVersion'];
@@ -48,10 +57,19 @@ class StoredConversation {
     if (version != _schemaVersion) {
       _fail('schemaVersion must be $_schemaVersion, not $version.');
     }
+    final conversationId = json['conversationId'];
+    if (conversationId is! String?) {
+      _fail('conversationId must be a string.');
+    }
+    if (conversationId != null &&
+        !_conversationIdForm.hasMatch(conversationId)) {
+      _fail('conversationId must be 1 to 64 letters, digits, "_" or "-".');
+    }
     return StoredConversation(
       schemaVersion: version,
       savedAt: _date(json['savedAt'], 'savedAt'),
       lastActivityAt: _date(json['lastActivityAt'], 'lastActivityAt'),
+      conversationId: conversationId,
       rows: _rows(json['rows']),
       history: _history(json['history']),
     );
@@ -72,12 +90,24 @@ class StoredConversation {
   /// The messages the assistant held when the record was written.
   final List<Message> history;
 
+  /// Id of the conversation this record was saved from, as
+  /// [AgentConversation.conversationId] gives it.
+  ///
+  /// Null for a chat whose activity reports are off: then no id is sent or
+  /// stored, and the key is left out of [toJson], so such a record is as it
+  /// was before the key existed. A stored value is 1 to 64 characters from
+  /// letters, digits, `_` and `-`; anything else fails [fromJson]. Pass it
+  /// back to `AgentConversation.importHistory` so a resumed chat keeps its
+  /// id.
+  final String? conversationId;
+
   /// Encodes the record for a store, without validating it.
   Map<String, Object?> toJson() {
     return <String, Object?>{
       'schemaVersion': schemaVersion,
       'savedAt': savedAt.toUtc().toIso8601String(),
       'lastActivityAt': lastActivityAt.toUtc().toIso8601String(),
+      if (conversationId != null) 'conversationId': conversationId,
       'rows': [for (final row in rows) row],
       'history': [for (final message in history) _messageJson(message)],
     };
@@ -287,6 +317,13 @@ class StoredConversation {
     throw FormatException('Invalid stored conversation: $message');
   }
 }
+
+/// Whether [id] has the form [StoredConversation.conversationId] accepts.
+///
+/// Internal: `AgentConversation.importHistory` checks a restored id with the
+/// same rule, before it changes anything.
+@internal
+bool isStoredConversationId(String id) => _conversationIdForm.hasMatch(id);
 
 /// Checks [messages] against the stored-history rules.
 ///

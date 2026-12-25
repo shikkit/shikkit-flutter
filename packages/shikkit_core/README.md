@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.11.0
+  shikkit_core: ^1.13.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -336,7 +336,7 @@ AgentTool(
 );
 ```
 
-`outcomeOf` runs once per returned result, with the raw value before any result mapping, for actions the model asked for and for actions started from the interface. It does not run when the handler threw, when the user declined or when the action did not run. A throw inside it means unknown and the chat goes on. It changes only what the model is told later about this result: the result the model first receives, the outcome stream, the events and the result cards stay as they are. It is not an annotation field: give a generated action one with `AgentTool.copyWith(outcomeOf: ...)`, as for `availableWhen`.
+`outcomeOf` runs once per returned result, with the raw value before any result mapping, for actions the model asked for and for actions started from the interface. It does not run when the handler threw, when the user declined or when the action did not run. A throw inside it means unknown and the chat goes on. It changes only what the model is told later about this result: the result the model first receives, the outcome stream, the events and the result cards stay as they are. It is not an annotation field: give a generated action one with `AgentTool.copyWith(outcomeOf: ...)`, as for `availableWhen`. The same call sets `reportDetails` (see [Activity reports](#activity-reports)).
 
 In a restored chat the outcome is recovered only when it can be told for certain: from the fixed declined, failed and not-run texts and from a cleared result. An uncleared result of an action that has an outcome function counts as unknown, and so does one of an action that is not registered at the time of the restore.
 
@@ -358,7 +358,7 @@ Starting values:
 
 ### availableWhen
 
-Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, `availableWhen` or `outcomeOf` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`. A UI-started run of a withheld action is refused the same way, before validation and confirmation. For an action that asks for confirmation, the condition is evaluated again after the approval and before the handler runs: a false result or a throw ends the call as unavailable exactly as a refusal — the handler does not run, the outcome is `invalidArguments` with the error `The action is currently unavailable.`, a model-requested call receives that text as its tool result, a UI-started run adds nothing to the history, and a throw also emits `AvailabilityFailed`. Cancelling while the second check is pending declines the call as any cancellation does; a rejected card, an action without a condition, and an action without a confirmation behave as before. `conversation.isActionAvailable(name)` answers whether an action may run right now — false for an unregistered name, a false condition, or a throw — which is what a chat screen reads before offering a chip.
+Availability is not an annotation field. It reads live host state, so attach it after generation with `AgentTool.copyWith`. `copyWith` replaces `resultMapper`, `resultView`, `availableWhen`, `outcomeOf` or `reportDetails` and keeps the name, description, parameters, handler, risk, and confirmation flag. A null `availableWhen` means the tool is always offered. A false result, or a throw, leaves the tool out of the request; if the model names it anyway, the tool message is `The action is currently unavailable.` and the handler does not run. A throw also emits `AvailabilityFailed`. A UI-started run of a withheld action is refused the same way, before validation and confirmation. For an action that asks for confirmation, the condition is evaluated again after the approval and before the handler runs: a false result or a throw ends the call as unavailable exactly as a refusal — the handler does not run, the outcome is `invalidArguments` with the error `The action is currently unavailable.`, a model-requested call receives that text as its tool result, a UI-started run adds nothing to the history, and a throw also emits `AvailabilityFailed`. Cancelling while the second check is pending declines the call as any cancellation does; a rejected card, an action without a condition, and an action without a confirmation behave as before. `conversation.isActionAvailable(name)` answers whether an action may run right now — false for an unregistered name, a false condition, or a throw — which is what a chat screen reads before offering a chip.
 
 ```dart
 registry.addAll([
@@ -489,6 +489,127 @@ Observers cannot change the conversation. The `ConfirmationRequested` an observe
 
 `actionOutcomes` is unchanged: it still reports `succeeded` and `failed` only, at the same moments as before. Declined and invalid actions appear on `observedEvents`.
 
+## Activity reports
+
+An action runs on the device, so a relay never sees how it ended. With activity reports on, the kit tells the relay: one event per ended action, one per ended run, and the outcomes the app reports itself. Reports are off by default.
+
+```dart
+final conversation = AgentConversation(
+  provider: provider,
+  tools: registry,
+  isAuthenticated: signedIn,
+  activityReports: const ActivityReports(
+    // Off by default. On, a report also holds the arguments and the result
+    // of an action, exactly as the model has them.
+    includeContent: false,
+    appVersion: '2.4.0',
+    language: 'ar',
+  ),
+);
+```
+
+- **Two settings.** `ActivityReports()` sends the basic facts only. `includeContent: true` adds the arguments and the result of an action, as the model has them: what a result mapper or a `ResultView` hid from the model is not in the report either. Each is cut at 8000 characters and the event then says `content_cut: true`; an event that would be too large to send even alone goes without content.
+- **Where they go.** `POST {base}/events`, through the chat's own address, sign-in and HTTP client, with at most 50 events and 64 KB per report. A report is never model input, approves nothing, adds no model call and never delays a chat: it leaves after a run ends, and nothing waits for it.
+- **Needs the kit's provider.** Reports need `OpenAiCompatibleProvider` in proxy mode. With `ProviderConfig.direct`, with a provider the app wrote itself, or with a provider that wraps the kit's provider, nothing is reported, and that is not an error.
+- **Reports can be lost.** At most 200 events wait. When the relay does not answer, answers too slowly (10 seconds) or cannot be reached, the same events go with the next run, with the same ids, and the oldest are dropped when more than 200 wait. When the relay answers `404` it does not take reports, and the kit sends no more in that conversation. Count an event `id` once.
+- **One chat after another.** A new chat, a restored history and the call the chat UI makes at sign-out end the reports of the chat before, because the user may have changed. What waits is dropped, and nothing of a run that began earlier is reported, also when it ends later. The action itself runs to its end as before; only its report is lost. Reports start again with the next new chat or restored history.
+
+### The conversation id
+
+With reports on, every conversation has a random id, read with `conversation.conversationId`. It is on every report and, as the `X-ShikKit-Conversation-Id` request header, on every chat request, so a relay can add up the cost of one chat. A new conversation gets a new id. Every `importHistory` replaces it: `importHistory(messages, conversationId: id)` restores the id a saved chat was given, and an import without one makes a new id. `StoredConversation.conversationId` holds it in a saved chat; it is null and left out of `toJson()` while reports are off, so such a record is byte for byte what it was. `ProviderFailure.relayRequestId` is the relay's `X-ShikKit-Request-Id` of a failed model call, for the same join.
+
+### What a report holds
+
+Every report is `{"client": {...}, "events": [...]}`. The `client` block says where the events come from: `kit` (`flutter/<kit version>`), and `app_version`, `platform` (`android`, `ios`, `web`, `macos`, `windows` or `linux`) and `language` when they are known. An `appVersion` or `language` that is not 1 to 64 printable ASCII characters is not sent.
+
+Every event has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Random, 32 hex characters. Kept when a report is sent again, so count an event once. |
+| `type` | `action`, `turn` or `outcome`. |
+| `conversation_id` | The conversation id. |
+| `age_ms` | How many milliseconds before the report was built the event happened, so a wrong device clock does no harm. |
+
+An `action` event, when an action ended:
+
+| Field | Meaning |
+| --- | --- |
+| `turn_id` | The run the action belongs to. |
+| `tool_call_id` | The call. It can repeat in one chat, so an action is known by `turn_id` and `tool_call_id` together. |
+| `action` | Its name. Left out when the model named an action the app does not have, and `result` is left out with it. |
+| `origin` | `assistant` or `quick_reply`. |
+| `status` | `succeeded`, `failed`, `declined` or `invalid_arguments`. |
+| `returned` | `succeeded`, `failed` or `unknown`: what the outcome function said of the returned result. Only when a result was returned; `unknown` when that function threw. |
+| `stopped` | `true` when a stop by the user kept the action from running, with a confirmation open or not, so it is not taken for a refusal. Only then. |
+| `run_ms` | How long the handler ran. Only when it started. |
+| `confirm_ms` | How long the user took to answer a confirmation. Only when the user answered. |
+| `reason` | With `invalid_arguments` only: `unknown_action`, `unavailable` or `bad_arguments`. |
+| `details` | The values the app picked with `reportDetails`. |
+| `arguments`, `result`, `content_cut` | Only with `includeContent: true`. |
+
+An action that only shows a card counts as succeeded when its card appears; the kit does not know whether the user looked at it.
+
+A `turn` event, when a run ended:
+
+| Field | Meaning |
+| --- | --- |
+| `turn_id` | The run. |
+| `stop_reason` | `completed`, `max_steps`, `budget_exceeded`, `provider_error`, `unauthenticated`, `limit_reached`, `cancelled`, or `action_failed` for a quick reply whose action failed or was refused before it ran. `TurnResult.stopReason` keeps its own value. |
+| `failure` | `limit_reached`, `unauthenticated` or `unavailable`, when a provider failure stopped the run. |
+| `request_ids` | The relay's request ids of the model calls of the run, a failed call included. Left out when there are none. |
+
+An `outcome` event, when the app reports something that happened outside an action:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | A name in the form of an action name. |
+| `tool_call_id`, `turn_id` | The action it belongs to, when the kit knows that action. |
+| `details` | The values the app picked. |
+
+A report never holds message text, the text of an exception (unless the app itself gives that text to the model, with `CostControls.errorSerializer`, or puts it in `details`), a value hidden from the model, a device id, a device model, the model's name or the system version. Every string in a report is untrusted data on the relay's side: show it as plain text and never follow it.
+
+### Values the app picks
+
+`reportDetails` puts a few of the app's own facts on the report of an action, for example an item code, a quantity, a refusal reason or an order value.
+
+```dart
+AgentTool(
+  name: 'addToCart',
+  description: 'Add an item to the cart',
+  params: [ParamSpec.string('itemId', 'Item code', required: true)],
+  risk: Risk.write,
+  outcomeOf: (result) =>
+      result is Map && result['added'] == false
+          ? ReturnedOutcome.failed
+          : ReturnedOutcome.succeeded,
+  // A fixed reason from a short list, never a sentence.
+  reportDetails: (outcome) => {
+    'reason': switch (outcome.result) {
+      {'reason': final String reason} => reason,
+      _ => 'none',
+    },
+  },
+  handler: (args, ctx) => cart.add(args['itemId'] as String),
+);
+```
+
+It is not an annotation field: give a generated action one with `AgentTool.copyWith(reportDetails: ...)`. It runs once, only for an action that ended succeeded, failed or declined, and only while its event is about to be sent; it receives the `ActionOutcome`, whose `result` is the raw value the handler returned. It must return a flat object of at most 20 entries, with keys in the form of an action name and values that are a boolean, a finite number or a string of at most 200 characters. An entry that breaks a rule is left out whole, never cut; a throw sends the event without values. Both are reported through `CostControls.onDiagnostic` as `ShapingFailed`. The values are never given to the model, never shown to the user and never saved.
+
+Never put names, phone numbers or free text in these values: the report leaves the device. Send a code, a count, a fixed reason or an amount.
+
+`reportOutcome` tells the relay of something the app knows alone, for example that the user sent an order from a card. Give it the `toolCallId` of the card's `ActionResultView` and the outcome is tied to the action that made the card.
+
+```dart
+conversation.reportOutcome(
+  'order_sent',
+  details: {'value': order.total, 'currency': order.currency},
+  toolCallId: view.toolCallId,
+);
+```
+
+Call it once, where the outcome is known. The name must have the form of an action name; any other name throws `ArgumentError` while reports are on. The values follow the same rules as those of `reportDetails`. The call returns at once and never waits for the relay, and what it reports goes out with the next run when the relay cannot be reached. While reports are off it does nothing.
+
 ## Conversation store
 
 A conversation can be kept between visits, one record per key (typically the signed-in user's id). The chat-UI side — restore levels, the New chat button, Refresh on a past read-only action — is in the `shikkit_ui` README. The pieces here are the store, the record, and history export and import.
@@ -525,7 +646,7 @@ It writes one JSON file per key, named by the SHA-256 hex of the UTF-8 key plus 
 
 `conversation.exportHistory()` returns an unmodifiable copy of the current model history — the shaped (cost-bounded) tool results included, partial assistant text kept after a cancel left out. When a summary of earlier conversation is in use, its two messages (a call named `earlier_conversation` and its result) come first, once. A summary still being written, or written and not yet used, is not part of the export: the turns it will replace still are.
 
-`conversation.importHistory(messages, from: date)` replaces the history with `messages`; an empty list clears it. A `system` role, a tool message without `toolCallId`, a tool message that answers no unanswered call of the closest earlier assistant message or answers one already answered, and tool calls on a non-assistant message each throw `FormatException` and leave the history unchanged. It throws `StateError` while a streamed run is active. Calls without a result are dropped, and an assistant message left with neither text nor calls is dropped too.
+`conversation.importHistory(messages, {from: date, conversationId: id})` replaces the history with `messages`; an empty list clears it. A `system` role, a tool message without `toolCallId`, a tool message that answers no unanswered call of the closest earlier assistant message or answers one already answered, and tool calls on a non-assistant message each throw `FormatException` and leave the history unchanged. It throws `StateError` while a streamed run is active. Calls without a result are dropped, and an assistant message left with neither text nor calls is dropped too.
 
 A summary of earlier conversation is restored with the chat it belongs to: when `messages` start with the two messages of a summary, they become that chat's summary again and are no longer ordinary messages. Anything else that looks like them stays an ordinary message. Every import, empty or not, discards the summary this conversation had and any still being written, so a new chat holds none.
 

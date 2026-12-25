@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:test/test.dart';
 
+import '../support/activity_relay.dart';
 import '../support/scripted_streaming_provider.dart';
 
 /// User story 3 (CR-0025): `importHistory` replaces the model history with a
@@ -360,5 +361,126 @@ void main() {
     ], from: restoredFrom);
     final second = await conversation.send('second');
     expect(second.stopReason, TurnStopReason.budgetExceeded);
+  });
+
+  // CR-0037 (US2): the import restores the conversation id of the saved chat
+  // while activity reports are on, and ends the reports of the chat before.
+  group('with a conversation id', () {
+    final restored = [user('a1'), assistant('r1')];
+
+    test('with reports on and a well-formed id, the id is restored', () async {
+      final relay = ActivityRelay();
+      final conversation = reportConversation(relay);
+
+      conversation.importHistory(
+        restored,
+        from: restoredFrom,
+        conversationId: 'Chat_restored-1',
+      );
+
+      expect(conversation.conversationId, 'Chat_restored-1');
+      // A quick reply reports under the restored id, and the chat request
+      // after it names the same conversation.
+      await collectEvents(conversation.runActionStream('lookup', {'id': '7'}));
+      await settleReports();
+      await conversation.send('And the model?');
+      expect(
+        oneReport(relay).map((event) => event['conversation_id']).toSet(),
+        {'Chat_restored-1'},
+      );
+      expect(
+        headerOf(relay.chatRequests.single, 'x-shikkit-conversation-id'),
+        'Chat_restored-1',
+      );
+    });
+
+    test(
+      'with a badly formed id, throws FormatException and changes nothing',
+      () async {
+        final relay = ActivityRelay();
+        final conversation = reportConversation(relay);
+        conversation.importHistory(
+          [user('old'), assistant('reply')],
+          from: restoredFrom,
+          conversationId: 'Chat_old',
+        );
+        final idBefore = conversation.conversationId;
+
+        for (final bad in ['', 'two words', 'x' * 65, 'a.b', 'line\nbreak']) {
+          expect(
+            () => conversation.importHistory(
+              restored,
+              from: restoredFrom,
+              conversationId: bad,
+            ),
+            throwsFormatException,
+            reason: '"$bad"',
+          );
+        }
+
+        // The history is the one before, and so is the conversation. The reports
+        // of that chat were not ended: its next run is still reported, under
+        // the id it had.
+        expect(conversation.exportHistory().map((m) => m.content), [
+          'old',
+          'reply',
+        ]);
+        expect(conversation.conversationId, idBefore);
+        await collectEvents(
+          conversation.runActionStream('lookup', {'id': '7'}),
+        );
+        await settleReports();
+        expect(
+          oneReport(relay).map((event) => event['conversation_id']).toSet(),
+          {idBefore},
+        );
+      },
+    );
+
+    test('without an id gives a new one, and reports run under it', () async {
+      final relay = ActivityRelay();
+      final conversation = reportConversation(relay);
+      final before = conversation.conversationId;
+
+      conversation.importHistory(const [], from: restoredFrom);
+
+      final after = conversation.conversationId;
+      expect(after, isNot(before));
+      expect(after, matches(RegExp(r'^[0-9a-f]{32}$')));
+      await conversation.send('Hello');
+      await settleReports();
+      expect(
+        oneReport(relay).map((event) => event['conversation_id']).toSet(),
+        {after},
+      );
+      expect(
+        headerOf(relay.chatRequests.single, 'x-shikkit-conversation-id'),
+        after,
+      );
+    });
+
+    test('with reports off the given id is not taken', () async {
+      final relay = ActivityRelay();
+      final conversation = reportConversation(relay, reports: null);
+      final before = conversation.conversationId;
+
+      conversation.importHistory(
+        restored,
+        from: restoredFrom,
+        conversationId: 'Chat_restored-1',
+      );
+
+      // A new random id, as for any import; nothing is sent.
+      expect(conversation.conversationId, isNot('Chat_restored-1'));
+      expect(conversation.conversationId, isNot(before));
+      expect(conversation.conversationId, matches(RegExp(r'^[0-9a-f]{32}$')));
+      await conversation.send('Hello');
+      expect(
+        relay.chatRequests.single.headers.keys.map((k) => k.toLowerCase()),
+        isNot(contains('x-shikkit-conversation-id')),
+      );
+      await settleReports();
+      expect(relay.reportRequests, isEmpty);
+    });
   });
 }

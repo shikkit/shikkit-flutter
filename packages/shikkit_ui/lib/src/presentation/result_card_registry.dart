@@ -105,6 +105,7 @@ ActionResultView? _resultView(ActionEntry entry) {
     arguments: entry.arguments,
     result: entry.result,
     status: status,
+    toolCallId: entry.toolCallId,
   );
 }
 

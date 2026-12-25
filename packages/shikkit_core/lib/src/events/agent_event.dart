@@ -1,5 +1,6 @@
 import '../loop/confirmation.dart';
 import '../loop/turn_result.dart';
+import '../tools/agent_tool.dart';
 import 'confirmation_decision.dart';
 
 /// One signal from a streamed conversation run.
@@ -118,6 +119,11 @@ enum ActionStatus {
 /// Result of one action, for the event stream and host refresh.
 class ActionOutcome {
   /// Creates an outcome.
+  ///
+  /// [returned] is what the action's outcome function said of [result]. The
+  /// kit sets it; it is null when nothing was returned, when the action has
+  /// no outcome function, and [ReturnedOutcome.unknown] when that function
+  /// threw.
   const ActionOutcome({
     required this.toolCallId,
     required this.actionName,
@@ -126,6 +132,7 @@ class ActionOutcome {
     required this.origin,
     this.result,
     this.error,
+    this.returned,
   });
 
   /// Model tool-call id, or the quick-reply id.
@@ -151,4 +158,12 @@ class ActionOutcome {
   /// Set when [status] is [ActionStatus.failed] or
   /// [ActionStatus.invalidArguments].
   final String? error;
+
+  /// What the action's own rule said of the returned [result].
+  ///
+  /// Set only when a result was returned: [ReturnedOutcome.unknown] when the
+  /// action has an outcome function that threw, and null when it has none.
+  /// The rule runs once per result, as before; it changes neither [status]
+  /// nor what the model is told.
+  final ReturnedOutcome? returned;
 }

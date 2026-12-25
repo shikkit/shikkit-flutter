@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.5.1 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.6.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -82,17 +82,46 @@ A file usage store needs a path the process can write. Mount a directory owned b
 
 ## Behind a gateway
 
-Set `BASE_PATH` when a gateway or reverse proxy forwards only a subtree to the relay, for example `/prefix/v1`. Chat is then served at `/prefix/v1/chat/completions` and the health check at both `/healthz` (kept at the root for container and orchestrator probes that hit the process directly) and `/prefix/v1/healthz`. With no prefix set, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is simply a prefix the operator chose; the client does not know about version segments and appends `/chat/completions` to whatever `baseUrl` it is configured with. The scheme of `baseUrl` is a client rule: a proxy configuration, built with `ProviderConfig.proxy` or `ProviderConfig(...)` without an API key, accepts `http` or `https` only and refuses any other scheme at construction.
+Set `BASE_PATH` when a gateway or reverse proxy forwards only a subtree to the relay, for example `/prefix/v1`. Chat is then served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, and the health check at both `/healthz` (kept at the root for container and orchestrator probes that hit the process directly) and `/prefix/v1/healthz`. With no prefix set, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is simply a prefix the operator chose; the client does not know about version segments and appends `/chat/completions` to whatever `baseUrl` it is configured with. The scheme of `baseUrl` is a client rule: a proxy configuration, built with `ProviderConfig.proxy` or `ProviderConfig(...)` without an API key, accepts `http` or `https` only and refuses any other scheme at construction.
 
 ## Browser apps
 
-`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the relay. A preflight (`OPTIONS` on the chat path) from an allowed origin is answered `204` with `Access-Control-Allow-Origin` set to that origin exactly, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age: 600` — never a wildcard, because a wildcard with a user token would let any website call the relay for a signed-in user. `Access-Control-Allow-Headers` allows the header names the browser asked for in `Access-Control-Request-Headers`, so a browser app can send extra request headers. Only the first 50 entries of that list are considered, and an entry is allowed only when it is a valid header-name token of at most 100 characters; everything else is dropped and never echoed. When no header is left, the answer is `Authorization, Content-Type`. The preflight answer carries `Vary: Origin, Access-Control-Request-Headers`, because it depends on both. Real requests from an allowed origin carry `Access-Control-Expose-Headers: X-ShikKit-Request-Id, Retry-After`, so browser code can read the request id and the reset time. Every other origin, and every preflight when nothing is configured, gets no `access-control-*` header at all. There is no `Access-Control-Allow-Credentials` and no `*`.
+`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the relay. A preflight (`OPTIONS` on the chat path) from an allowed origin is answered `204` with `Access-Control-Allow-Origin` set to that origin exactly, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers`, and `Access-Control-Max-Age: 600` — never a wildcard, because a wildcard with a user token would let any website call the relay for a signed-in user. `Access-Control-Allow-Headers` allows the header names the browser asked for in `Access-Control-Request-Headers`, so a browser app can send extra request headers. Only the first 50 entries of that list are considered, and an entry is allowed only when it is a valid header-name token of at most 100 characters; everything else is dropped and never echoed. When no header is left, the answer is `Authorization, Content-Type`. The preflight answer carries `Vary: Origin, Access-Control-Request-Headers`, because it depends on both. Real requests from an allowed origin carry `Access-Control-Expose-Headers: X-ShikKit-Request-Id, Retry-After`, so browser code can read the request id and the reset time. The preflight of `/events` is answered the same way. A gateway or CDN in front of the relay that answers preflights with its own fixed list of allowed headers must allow `X-ShikKit-Conversation-Id` on the chat path, besides `Authorization` and `Content-Type`: an app with activity reports on sends that header with every chat request, and the browser blocks the request when it is not allowed. Every other origin, and every preflight when nothing is configured, gets no `access-control-*` header at all. There is no `Access-Control-Allow-Credentials` and no `*`.
 
 A wildcard in the host of an entry, such as `https://*.example.com`, stops the relay at start-up: the process exits with a message that names `CORS_ALLOWED_ORIGINS`. Write an IPv6 origin with its address in brackets, as a browser sends it, for example `http://[::1]:3000`.
 
 ## Request ids and logs
 
-Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`. The line contains the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request that was accepted on a turn-grace allowance (the key is absent on every other request) — and never the token, the provider key, or message text. Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
+Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`. The line contains the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request that was accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed (each key is absent on every other request) — and never the token, the provider key, or message text. A report that was taken also writes one `"record":"activity"` line per event (see Activity reports). Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
+
+## Activity reports
+
+An action runs on the device, so the relay never sees how it ended. An app turns reports on with `AgentConversation(activityReports: ActivityReports())` (see the `shikkit_core` README). The kit then posts what it saw to `POST /events`, under `BASE_PATH` too, with the same `Authorization` as a chat request and after a run ends. Nothing changes for an app that leaves reports off: it sends no report and no conversation id.
+
+- **What is answered.** `202` with an empty body when the report was taken. The path follows the chat path's rules: trailing slash optional, preflight from an allowed origin allowed (`204`), any other method `405`, a path beside it `404`, and `X-ShikKit-Request-Id` on every answer.
+- **Order of checks.** A declared size over the report limit is `413`, before anything else. Then the token (`401 unauthenticated`), the verifier (`503 auth_unavailable` when it fails), the allow list (`503 assistant_disabled`), the capped read (`413 request_too_large`), and the shape of the body (`400 invalid_request`). A report is well formed when it is UTF-8, a JSON object whose `events` is a list of 1 to 50 entries, and at most 64 KB — or at most `MAX_REQUEST_BYTES` when that is lower. A refusal made before the body was read closes the connection as described below.
+- **What it costs.** Nothing. A report is never admitted, never counted and never forwarded: the usage store, the concurrency cap, the kill switch and the provider are not asked. A user over their limit, and a user while the kill switch is active, can still report.
+- **Whose it is.** The user is the one in the token. Nothing in the body names a user, and nothing from the body is used as one.
+- **The relay has no limit on reports.** To bound how many a caller may send, put that limit on a gateway in front of the relay, on `/events` only.
+- **A lost report.** The kit sends the same events again, with the same event ids, when a report did not arrive. The relay takes each as it comes and keeps no list of ids: count an event id once where the log is read. When the relay answers `404` on `/events` (a gateway that does not forward the path), the kit stops reporting in that conversation.
+
+The log has one line per event taken, told apart from a request line by `"record":"activity"`:
+
+```json
+{"record":"activity","userId":"u1","client":{"kit":"flutter/1.13.0","platform":"android"},"id":"…","type":"action","conversation_id":"…","age_ms":12,"turn_id":"…","tool_call_id":"call-1","action":"add_item","origin":"quick_reply","status":"succeeded","details":{"reason":"out_of_stock"}}
+```
+
+- Only fields that passed their check are written. A field of an event that is unknown, or whose value breaks its rule, is left out and the rest of the event is kept. An event of a type the relay does not know, or without a valid `id`, `type`, `conversation_id` or `age_ms`, is ignored. A report of the right shape whose events were all ignored is still `202`.
+- `client` is left out when the block is missing, is not an object, or has no valid field.
+- `arguments`, `result` and `content_cut` are never written, whatever the app sent. The relay keeps no content of a report at all.
+- The request line of a report is as any other: `status: 202`, `kind: "ok"`, the token usage fields null.
+
+To read the log:
+
+- The actions of one chat line up with its model calls by `conversation_id`, which equals the `conversationId` of that chat's request lines, and `request_ids` on a `turn` event equals the `requestId` of those lines.
+- An action is known by `turn_id` and `tool_call_id` together; a `tool_call_id` alone can repeat in one chat.
+- Count an event once by its `id`, because the kit can send it twice.
+- A report is the word of the device, which can lose it or invent it. Use it to count and to look for problems, never for a limit, a bill or a decision the user sees.
 
 ## Requests without a token
 
@@ -100,7 +129,7 @@ A chat request with no usable bearer token (missing, empty, a non-bearer scheme,
 
 ## Refusals before the body is read
 
-This describes the reference relay, not a rule of the wire contract. When the relay can refuse a chat request without the body — a declared size over `MAX_REQUEST_BYTES`, an active kill switch, a missing or invalid token, a user outside the allow-list, or a body that went over the limit while it was being read — it answers first, then takes in and drops at most `MAX_REQUEST_BYTES` of the rest of that body, then closes the connection. That connection is not reused. For `404`, `405`, `GET /healthz` and a preflight that carries a body, `dart:io` reads the whole body first. This is an accepted limitation.
+This describes the reference relay, not a rule of the wire contract. When the relay can refuse a chat request without the body — a declared size over `MAX_REQUEST_BYTES`, an active kill switch, a missing or invalid token, a user outside the allow-list, or a body that went over the limit while it was being read — it answers first, then takes in and drops at most `MAX_REQUEST_BYTES` of the rest of that body, then closes the connection. The same holds for a report on `/events`. That connection is not reused. For `404`, `405`, `GET /healthz` and a preflight that carries a body, `dart:io` reads the whole body first. This is an accepted limitation.
 
 ## Provider failures
 
@@ -133,7 +162,7 @@ The allowance is kept in memory. It is lost when the process restarts, and with 
 
 ## Kill switch
 
-Either method refuses new chat requests. In-flight calls are not cut off.
+Either method refuses new chat requests. In-flight calls are not cut off. Activity reports on `/events` are still taken while it is active.
 
 - Set `KILL_SWITCH=on` and redeploy or restart the process. The flag is read at startup. Set it to `off` (or unset it) and redeploy to serve again.
 - Set `KILL_SWITCH_FILE` to a path the process can see. Creating that file (for example `touch /var/run/assistant-off`) refuses requests on the next check. Deleting the file allows requests again, with no restart. In a container, mount the parent directory into the container and touch the file on that mount.

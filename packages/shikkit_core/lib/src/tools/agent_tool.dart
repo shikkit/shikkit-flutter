@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 
+import '../events/agent_event.dart' show ActionOutcome;
 import 'param_schema.dart';
 
 final RegExp _toolName = RegExp(r'^[a-zA-Z0-9_]{1,64}$');
@@ -35,6 +36,7 @@ class AgentTool {
     this.availableWhen,
     this.confirmationText,
     this.outcomeOf,
+    this.reportDetails,
   }) : name = _checkName(name),
        params = List<ParamSpec>.unmodifiable(params);
 
@@ -97,13 +99,30 @@ class AgentTool {
   /// or the model is told the action succeeded.
   final ReturnedOutcome Function(Object? result)? outcomeOf;
 
+  /// Picks small values of [ActionOutcome.result] for this action's activity
+  /// report.
+  ///
+  /// It runs once, after the action ended as succeeded, failed or declined,
+  /// and only while activity reports are on and can be sent. It gets the
+  /// outcome with the raw result. What it returns must be flat: at most 20
+  /// entries, keys in the form of an action name, and values that are a
+  /// bool, a finite number or a string of at most 200 characters. An entry
+  /// that breaks a rule is left out whole; a throw sends the report without
+  /// values. Both are reported to the cost diagnostics as a
+  /// `ShapingFailed`.
+  ///
+  /// Never put names, phone numbers or free text in these values: the report
+  /// leaves the device. The values are never given to the model, never
+  /// shown to the user and never saved.
+  final Map<String, Object?>? Function(ActionOutcome outcome)? reportDetails;
+
   /// True when the host must confirm this call before it runs.
   ///
   /// Critical actions always need confirmation.
   bool get needsConfirmation => requiresConfirmation || risk == Risk.critical;
 
-  /// Returns a copy with [resultMapper], [resultView], [availableWhen] or
-  /// [outcomeOf] replaced.
+  /// Returns a copy with [resultMapper], [resultView], [availableWhen],
+  /// [outcomeOf] or [reportDetails] replaced.
   ///
   /// Omitted arguments keep the current value. Name, description, parameters,
   /// handler, risk, and [requiresConfirmation] stay as they are, so
@@ -113,6 +132,7 @@ class AgentTool {
     ResultView? resultView,
     FutureOr<bool> Function()? availableWhen,
     ReturnedOutcome Function(Object? result)? outcomeOf,
+    Map<String, Object?>? Function(ActionOutcome outcome)? reportDetails,
   }) {
     return AgentTool(
       name: name,
@@ -126,6 +146,7 @@ class AgentTool {
       availableWhen: availableWhen ?? this.availableWhen,
       confirmationText: confirmationText,
       outcomeOf: outcomeOf ?? this.outcomeOf,
+      reportDetails: reportDetails ?? this.reportDetails,
     );
   }
 
