@@ -341,7 +341,9 @@ Handler createHandler({
             await record(usage);
             outcome
               ..status = 200
-              ..kind = usage.estimated ? 'upstream_error' : 'ok';
+              ..kind = usage.failed || usage.estimated
+                  ? 'upstream_error'
+                  : 'ok';
           } else {
             await release();
             outcome

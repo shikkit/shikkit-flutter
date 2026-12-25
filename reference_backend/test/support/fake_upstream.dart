@@ -44,6 +44,22 @@ class UpstreamFrame {
   final Duration delayBefore;
 }
 
+/// Stream bytes written exactly as given: no `data:` prefix and no added
+/// blank line. Use it for comments, named events, several events in one
+/// chunk, or bytes that are not UTF-8.
+final class RawEvent {
+  /// The UTF-8 bytes of [text].
+  RawEvent(String text) : _bytes = utf8.encode(text);
+
+  /// [bytes] as they are.
+  const RawEvent.bytes(List<int> bytes) : _bytes = bytes;
+
+  final List<int> _bytes;
+
+  /// The bytes written to the stream.
+  List<int> get bytes => _bytes;
+}
+
 /// Scripted reply for one upstream request.
 sealed class UpstreamBehavior {
   const UpstreamBehavior();
@@ -139,8 +155,9 @@ class FakeUpstream {
   /// Client disconnects observed before the scripted behavior finished.
   ///
   /// Incremented when a stall's socket closes before [StallUpstream.duration]
-  /// elapses, and when an SSE response is cancelled before the writer marks
-  /// the script complete. A finished script does not increment it.
+  /// elapses, when an SSE response is cancelled before the writer marks
+  /// the script complete, and when a held response is closed by its client.
+  /// A finished script does not increment it.
   int clientCloses = 0;
 
   /// Origin with no trailing slash, for example `http://127.0.0.1:54321`.
@@ -217,6 +234,8 @@ class FakeUpstream {
         return _error(behavior);
       case DropUpstream():
         _drop(request, behavior);
+      case HoldUpstream():
+        _holdOpen(request, behavior);
       case StallUpstream():
         _stall(request, behavior);
     }
@@ -282,25 +301,23 @@ class FakeUpstream {
     try {
       for (final frame in behavior.frames) {
         await _wait(frame.delayBefore);
-        _add(controller, utf8.encode(_event(frame)));
+        _add(controller, _event(frame));
       }
       final prompt = behavior.promptTokens;
       final completion = behavior.completionTokens;
       if (prompt != null && completion != null) {
         _add(
           controller,
-          utf8.encode(
-            _event(
-              UpstreamFrame({
-                'id': 'chatcmpl-fake',
-                'object': 'chat.completion.chunk',
-                'choices': <Object?>[],
-                'usage': {
-                  'prompt_tokens': prompt,
-                  'completion_tokens': completion,
-                },
-              }),
-            ),
+          _event(
+            UpstreamFrame({
+              'id': 'chatcmpl-fake',
+              'object': 'chat.completion.chunk',
+              'choices': <Object?>[],
+              'usage': {
+                'prompt_tokens': prompt,
+                'completion_tokens': completion,
+              },
+            }),
           ),
         );
       }
@@ -327,18 +344,10 @@ class FakeUpstream {
     List<UpstreamFrame> frames,
   ) async {
     try {
-      sink.add(
-        utf8.encode(
-          'HTTP/1.1 200 OK\r\n'
-          'content-type: text/event-stream\r\n'
-          'cache-control: no-cache\r\n'
-          'transfer-encoding: chunked\r\n'
-          '\r\n',
-        ),
-      );
+      sink.add(utf8.encode(_head));
       for (final frame in frames) {
         await _wait(frame.delayBefore);
-        final payload = utf8.encode(_event(frame));
+        final payload = _event(frame);
         sink.add(utf8.encode('${payload.length.toRadixString(16)}\r\n'));
         sink.add(payload);
         sink.add(utf8.encode('\r\n'));
@@ -350,6 +359,50 @@ class FakeUpstream {
       } else {
         await sink.close();
       }
+    }
+  }
+
+  Never _holdOpen(Request request, HoldUpstream behavior) {
+    request.hijack((channel) {
+      unawaited(_writeHold(channel.sink, channel.stream, behavior.frames));
+    });
+  }
+
+  /// Writes the stream headers and one chunk per frame, then leaves the
+  /// response open: no final chunk. [incoming] ending means the client
+  /// closed the socket.
+  Future<void> _writeHold(
+    StreamSink<List<int>> sink,
+    Stream<List<int>> incoming,
+    List<UpstreamFrame> frames,
+  ) async {
+    var closed = false;
+    void clientClosed() {
+      if (closed) return;
+      closed = true;
+      clientCloses++;
+      final socket = sink;
+      if (socket is Socket) socket.destroy();
+    }
+
+    incoming.listen(
+      (_) {},
+      onError: (Object _) => clientClosed(),
+      onDone: clientClosed,
+      cancelOnError: true,
+    );
+    try {
+      sink.add(utf8.encode(_head));
+      for (final frame in frames) {
+        await _wait(frame.delayBefore);
+        final payload = _event(frame);
+        sink.add(utf8.encode('${payload.length.toRadixString(16)}\r\n'));
+        sink.add(payload);
+        sink.add(utf8.encode('\r\n'));
+      }
+      if (sink is IOSink) await sink.flush();
+    } catch (_) {
+      // The client closed the socket while a frame was still being written.
     }
   }
 
@@ -401,10 +454,21 @@ void _requireUsagePair(int? promptTokens, int? completionTokens) {
   }
 }
 
-String _event(UpstreamFrame frame) {
+/// The headers of a raw chunked event stream, as [DropUpstream] and
+/// [HoldUpstream] write them.
+const _head =
+    'HTTP/1.1 200 OK\r\n'
+    'content-type: text/event-stream\r\n'
+    'cache-control: no-cache\r\n'
+    'transfer-encoding: chunked\r\n'
+    '\r\n';
+
+/// The bytes of one frame on the wire.
+List<int> _event(UpstreamFrame frame) {
   final data = frame.data;
+  if (data is RawEvent) return data.bytes;
   final payload = data is String ? data : jsonEncode(data);
-  return 'data: $payload\n\n';
+  return utf8.encode('data: $payload\n\n');
 }
 
 void _add(StreamController<List<int>> controller, List<int> bytes) {
@@ -453,6 +517,12 @@ final class DropUpstream extends UpstreamBehavior {
   ///
   /// Null writes every frame in [frames].
   final int? after;
+}
+
+final class HoldUpstream extends UpstreamBehavior {
+  const HoldUpstream({required this.frames});
+
+  final List<UpstreamFrame> frames;
 }
 
 final class ErrorUpstream extends UpstreamBehavior {

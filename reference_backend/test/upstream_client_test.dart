@@ -315,6 +315,461 @@ void main() {
       });
     },
   );
+
+  // A provider that fails inside its stream describes the failure in its
+  // own words. The caller gets the relay's error and nothing of that.
+
+  group('a provider error inside the stream', () {
+    test('after text, the text is relayed and usage is estimated', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(frames: [_text, _errorEvent], done: false),
+        );
+
+        expect(frames.first, contains('Hi'));
+        _expectRelayError(frames, usage, relayed: true);
+        expect(usage.estimated, isTrue);
+        expect(
+          usage.promptTokens + usage.completionTokens,
+          _estimate(upstream.requests.single.body, frames),
+        );
+      });
+    });
+
+    test('as the first event relays nothing', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(frames: [_errorEvent], done: false),
+        );
+
+        _expectRelayError(frames, usage, relayed: false);
+        expect(usage.estimated, isTrue);
+        expect(frames, hasLength(1));
+      });
+    });
+
+    test('after a keep-alive line relays no data', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [_raw(': ping\n\n'), _errorEvent],
+            done: false,
+          ),
+        );
+
+        expect(frames.first, ': ping\n\n');
+        _expectRelayError(frames, usage, relayed: false);
+      });
+    });
+
+    test('behind an event name line is still an error', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [_raw('event: error\n$_errorWire')],
+            done: false,
+          ),
+        );
+
+        _expectRelayError(frames, usage, relayed: false);
+      });
+    });
+
+    test('with the code of the usage limit is not passed on', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [
+              _raw(
+                'data: {"error":{"message":"over the quota",'
+                '"code":"usage_limit_reached"}}\n\n',
+              ),
+            ],
+            done: false,
+          ),
+        );
+
+        _expectRelayError(frames, usage, relayed: false);
+        expect(frames.join().contains('usage_limit_reached'), isFalse);
+        expect(frames.join().contains('over the quota'), isFalse);
+      });
+    });
+
+    test('that also carries content and usage drops the whole event', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [
+              _raw(
+                'data: {"error":{"message":"SECRET_PROVIDER_TEXT",'
+                '"code":"secret_code"},'
+                '"choices":[{"delta":{"content":"leaked"}}],'
+                '"usage":{"prompt_tokens":900,"completion_tokens":800}}\n\n',
+              ),
+            ],
+            done: false,
+          ),
+        );
+
+        _expectRelayError(frames, usage, relayed: false);
+        expect(frames.join().contains('leaked'), isFalse);
+        expect(usage.estimated, isTrue);
+        expect(usage.promptTokens + usage.completionTokens, lessThan(1700));
+      });
+    });
+
+    test('after the usage chunk keeps the provider token counts', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [
+              const UpstreamFrame({
+                'id': 'chatcmpl-fake',
+                'object': 'chat.completion.chunk',
+                'choices': <Object?>[],
+                'usage': {'prompt_tokens': 12, 'completion_tokens': 5},
+              }),
+              _errorEvent,
+            ],
+            done: false,
+          ),
+        );
+
+        _expectRelayError(frames, usage, relayed: true);
+        expect(usage.estimated, isFalse);
+        expect(usage.promptTokens, 12);
+        expect(usage.completionTokens, 5);
+      });
+    });
+
+    test('hides the events after it, in the same chunk and later', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [
+              _raw('$_errorWire${_textWire}data: [DONE]\n\n'),
+              _text,
+              _raw('data: [DONE]\n\n'),
+            ],
+            done: false,
+          ),
+        );
+
+        _expectRelayError(frames, usage, relayed: false);
+        expect(frames, hasLength(1));
+      });
+    });
+
+    test(
+      'closes the provider request without waiting for the idle limit',
+      () async {
+        await _run((upstream, client) async {
+          upstream.setScript([
+            HoldUpstream(frames: [_errorEvent]),
+          ]);
+          final capture = _Capture.start(client.relay(_body(stream: true)));
+          final stopwatch = Stopwatch()..start();
+          await capture.done.timeout(const Duration(seconds: 1));
+
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+          final usage = await capture.usage.timeout(const Duration(seconds: 2));
+          _expectRelayError(capture.frames, usage, relayed: false);
+          await _until(() => upstream.clientCloses == 1);
+        });
+      },
+    );
+
+    test('is not a chunk whose error field is null', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: [
+              const UpstreamFrame({
+                'id': 'chatcmpl-fake',
+                'object': 'chat.completion.chunk',
+                'error': null,
+                'choices': [
+                  {
+                    'delta': {'content': 'Hi'},
+                  },
+                ],
+              }),
+            ],
+            promptTokens: 3,
+            completionTokens: 2,
+          ),
+        );
+
+        expect(frames.first, contains('"error":null'));
+        expect(frames.first, contains('Hi'));
+        expect(frames.where(_isUnavailableFrame), isEmpty);
+        expect(frames.last, 'data: [DONE]\n\n');
+        expect(usage.failed, isFalse);
+        expect(usage.estimated, isFalse);
+        expect(usage.relayed, isTrue);
+      });
+    });
+  });
+
+  // A reply the provider accepted but could not finish: the caller gets
+  // one relay error, also when nothing was sent before.
+
+  group('a reply that cannot finish', () {
+    test('a drop before any frame ends with one relay error', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          const DropUpstream(frames: []),
+        );
+
+        expect(frames, hasLength(1));
+        _expectRelayError(frames, usage, relayed: false);
+      });
+    });
+
+    test('a clean close before any frame ends with one relay error', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(frames: [], done: false),
+        );
+
+        expect(frames, hasLength(1));
+        _expectRelayError(frames, usage, relayed: false);
+      });
+    });
+
+    test('silence past the idle limit ends with one relay error', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          const HoldUpstream(frames: []),
+        );
+
+        expect(frames, hasLength(1));
+        _expectRelayError(frames, usage, relayed: false);
+      }, idleTimeout: const Duration(milliseconds: 150));
+    });
+
+    test(
+      'only a keep-alive line, then a drop, is a reply with no data',
+      () async {
+        await _run((upstream, client) async {
+          final (frames, usage) = await _read(
+            upstream,
+            client,
+            DropUpstream(frames: [_raw(': ping\n\n')]),
+          );
+
+          expect(frames.first, ': ping\n\n');
+          _expectRelayError(frames, usage, relayed: false);
+        });
+      },
+    );
+
+    test(
+      'bytes that are not UTF-8 end the reply with no unhandled error',
+      () async {
+        // `data: ` then one byte that is not UTF-8, and a blank line.
+        final notUtf8 = UpstreamFrame(
+          RawEvent.bytes([
+            0x64,
+            0x61,
+            0x74,
+            0x61,
+            0x3a,
+            0x20,
+            0xff,
+            0x0a,
+            0x0a,
+          ]),
+        );
+        final zoneErrors = <Object>[];
+        List<String> frames = const [];
+        UpstreamUsage? usage;
+        await runZonedGuarded(() async {
+          await _run((upstream, client) async {
+            final read = await _read(
+              upstream,
+              client,
+              DropUpstream(frames: [notUtf8]),
+            );
+            frames = read.$1;
+            usage = read.$2;
+          });
+        }, (Object error, StackTrace stack) => zoneErrors.add(error));
+
+        expect(zoneErrors, isEmpty, reason: 'unhandled errors: $zoneErrors');
+        expect(frames, hasLength(1));
+        _expectRelayError(frames, usage!, relayed: false);
+      },
+    );
+
+    test('a caller cancel before any frame adds nothing', () async {
+      await _run((upstream, client) async {
+        upstream.setScript([const HoldUpstream(frames: [])]);
+        final relay = client.relay(_body(stream: true));
+        final capture = _Capture.start(relay);
+        expect(await relay.established, isTrue);
+
+        await capture.subscription.cancel();
+
+        final usage = await capture.usage.timeout(const Duration(seconds: 2));
+        expect(capture.frames, isEmpty);
+        expect(usage.failed, isFalse);
+        expect(usage.relayed, isFalse);
+      });
+    });
+
+    test('a usage chunk followed by a drop still ends with one DONE', () async {
+      await _run((upstream, client) async {
+        final (frames, usage) = await _read(
+          upstream,
+          client,
+          DropUpstream(frames: [_usageChunk]),
+        );
+
+        _expectFinishedWithUsage(frames, usage);
+      });
+    });
+
+    test(
+      'a usage chunk followed by silence still ends with one DONE',
+      () async {
+        await _run((upstream, client) async {
+          final (frames, usage) = await _read(
+            upstream,
+            client,
+            HoldUpstream(frames: [_usageChunk]),
+          );
+
+          _expectFinishedWithUsage(frames, usage);
+        }, idleTimeout: const Duration(milliseconds: 150));
+      },
+    );
+  });
+
+  test(
+    'a non-streaming reply that carries an error is UpstreamUnavailable',
+    () async {
+      await _run((upstream, client) async {
+        upstream.setScript([
+          ErrorUpstream(
+            200,
+            body:
+                '{"error":{"message":"SECRET_PROVIDER_TEXT"},'
+                '"usage":{"prompt_tokens":1,"completion_tokens":1}}',
+          ),
+        ]);
+
+        Object? error;
+        try {
+          await client.complete(_body()).timeout(const Duration(seconds: 2));
+        } catch (caught) {
+          error = caught;
+        }
+        expect(error, isA<UpstreamUnavailable>());
+        expect('$error'.contains('SECRET_PROVIDER_TEXT'), isFalse);
+      });
+    },
+  );
+}
+
+/// One content frame of the provider.
+const _text = UpstreamFrame({
+  'choices': [
+    {
+      'delta': {'content': 'Hi'},
+    },
+  ],
+});
+
+/// The same content frame, as raw stream bytes.
+const _textWire = 'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n';
+
+/// A provider error on the wire. Its message and code must never leave
+/// the relay.
+const _errorWire =
+    'data: {"error":{"message":"SECRET_PROVIDER_TEXT",'
+    '"code":"secret_code"}}\n\n';
+
+/// A provider error, as one frame.
+final _errorEvent = _raw(_errorWire);
+
+/// A usage chunk of the provider.
+const _usageChunk = UpstreamFrame({
+  'id': 'chatcmpl-fake',
+  'object': 'chat.completion.chunk',
+  'choices': <Object?>[],
+  'usage': {'prompt_tokens': 12, 'completion_tokens': 5},
+});
+
+/// What a reply ends with when the provider sent its usage and then
+/// stopped: one end marker, the provider's counts, and no error frame.
+void _expectFinishedWithUsage(List<String> frames, UpstreamUsage usage) {
+  expect(frames.last, 'data: [DONE]\n\n');
+  expect(frames.where((frame) => frame.contains('[DONE]')), hasLength(1));
+  expect(frames.where(_isUnavailableFrame), isEmpty);
+  expect(usage.failed, isFalse);
+  expect(usage.estimated, isFalse);
+  expect(usage.relayed, isTrue);
+  expect(usage.promptTokens, 12);
+  expect(usage.completionTokens, 5);
+}
+
+/// [text] as it is on the wire: one frame holding raw stream bytes.
+UpstreamFrame _raw(String text) => UpstreamFrame(RawEvent(text));
+
+/// Relays [behavior] to the end and returns the frames and the usage.
+Future<(List<String>, UpstreamUsage)> _read(
+  FakeUpstream upstream,
+  UpstreamClient client,
+  UpstreamBehavior behavior,
+) async {
+  upstream.setScript([behavior]);
+  final capture = _Capture.start(client.relay(_body(stream: true)));
+  await capture.done.timeout(const Duration(seconds: 2));
+  final usage = await capture.usage.timeout(const Duration(seconds: 2));
+  return (capture.frames, usage);
+}
+
+/// What a reply that ends in failure gives the caller: one relay error
+/// frame, last; no end marker; nothing of the provider's own error.
+void _expectRelayError(
+  List<String> frames,
+  UpstreamUsage usage, {
+  required bool relayed,
+}) {
+  final wire = frames.join();
+  expect(frames, isNotEmpty);
+  expect(frames.where(_isUnavailableFrame), hasLength(1));
+  expect(_isUnavailableFrame(frames.last), isTrue);
+  expect(wire.contains('[DONE]'), isFalse);
+  expect(wire.contains('SECRET_PROVIDER_TEXT'), isFalse);
+  expect(wire.contains('secret_code'), isFalse);
+  expect(usage.failed, isTrue);
+  expect(usage.relayed, relayed);
 }
 
 /// A stream's content frame and its finish frame; the usage chunk follows.
