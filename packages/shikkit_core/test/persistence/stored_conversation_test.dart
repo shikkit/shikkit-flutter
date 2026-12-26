@@ -359,4 +359,59 @@ void main() {
       );
     });
   });
+  group('the ended key of an assistant row', () {
+    for (final ended in const ['stopped', 'incomplete']) {
+      test('accepts $ended and round-trips', () {
+        final json = validJson();
+        (json['rows'] as List)[1]['ended'] = ended;
+        final record = decode(json);
+        expect(record.rows[1]['ended'], ended);
+        expect(record.toJson(), json);
+      });
+    }
+
+    test('absent means complete', () {
+      final record = decode(validJson());
+      expect(record.rows[1].containsKey('ended'), isFalse);
+      expect(record.rows[2].containsKey('ended'), isFalse);
+    });
+
+    test('rejects any other value', () {
+      for (final value in const [
+        'complete',
+        'cancelled',
+        'STOPPED',
+        '',
+        'stopped ',
+      ]) {
+        final json = validJson();
+        (json['rows'] as List)[1]['ended'] = value;
+        expectRejected(json);
+      }
+    });
+
+    test('rejects a non-string', () {
+      for (final value in const [true, 1, null, <Object?>[]]) {
+        final json = validJson();
+        (json['rows'] as List)[1]['ended'] = value;
+        expectRejected(json);
+      }
+    });
+
+    test('is rejected on a user or action row', () {
+      final userJson = validJson();
+      (userJson['rows'] as List)[0]['ended'] = 'stopped';
+      expectRejected(userJson);
+
+      final actionJson = validJson();
+      (actionJson['rows'] as List)[3]['ended'] = 'incomplete';
+      expectRejected(actionJson);
+    });
+
+    test('a record without it encodes as before', () {
+      final record = decode(validJson());
+      expect(record.toJson(), validJson());
+      expect(jsonEncode(record.toJson()), isNot(contains('ended')));
+    });
+  });
 }

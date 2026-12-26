@@ -22,13 +22,15 @@ final class ProviderFailure {
   /// [ProviderFailureKind.limitReached], when the backend supplied a reset
   /// time. [detail] is developer-only and is never shown to an end user.
   /// [relayRequestId] is set by the kit's own provider, on a failure that
-  /// came after the relay had begun to answer.
+  /// came after the relay had begun to answer. [noAnswer] is set by the
+  /// kit's own provider when the call failed before any answer began.
   const ProviderFailure(
     this.kind, {
     this.resetAt,
     this.statusCode,
     this.detail = '',
     this.relayRequestId,
+    this.noAnswer = false,
   });
 
   /// Which failure the host should handle.
@@ -49,6 +51,14 @@ final class ProviderFailure {
   /// Null when the call failed before any answer began, and for a provider
   /// other than the kit's own. The client sends nothing because of it.
   final String? relayRequestId;
+
+  /// Whether the call failed before any answer began.
+  ///
+  /// True for a transport failure or timeout before the response headers
+  /// arrived from the kit's own provider. False for an HTTP error, an
+  /// unreadable answer, a failure while reading the body or stream, and
+  /// for any other provider.
+  final bool noAnswer;
 }
 
 /// Maps an HTTP error to a [ProviderFailure].
