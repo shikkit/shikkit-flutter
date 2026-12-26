@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -132,6 +133,25 @@ void main() {
         ),
       );
       expect(streamed.failure.noAnswer, isTrue);
+    });
+
+    test('true for a TLS handshake failure before response headers', () async {
+      const failure = HandshakeException(
+        'Connection terminated during handshake',
+      );
+      final error = await failedComplete(
+        providerFor(MockClient((_) async => throw failure)),
+      );
+      expect(error.failure.kind, ProviderFailureKind.unavailable);
+      expect(error.failure.noAnswer, isTrue);
+      expect(error.cause, same(failure));
+
+      final streamed = await failedStream(
+        providerFor(MockClient.streaming((request, _) async => throw failure)),
+      );
+      expect(streamed.failure.kind, ProviderFailureKind.unavailable);
+      expect(streamed.failure.noAnswer, isTrue);
+      expect(streamed.cause, same(failure));
     });
 
     test('true for a timeout before response headers', () async {

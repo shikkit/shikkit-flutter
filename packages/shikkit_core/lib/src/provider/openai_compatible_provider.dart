@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 
 import 'package:meta/meta.dart';
 
+import 'transport_error.dart' if (dart.library.io) 'transport_error_io.dart';
+
 import 'agent_provider.dart';
 import 'messages.dart';
 import 'provider_config.dart';
@@ -490,6 +492,10 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
         'Provider response was not valid JSON.',
         cause: error,
       );
+    } catch (error) {
+      if (!isPlatformTransportError(error)) rethrow;
+      if (abortState.timedOut) throw _timedOut(error, true);
+      throw _transportFailed(error, true);
     } finally {
       // No request outlives this loop: every exit releases the trigger so
       // nothing leaks an unresolved abort.
@@ -602,7 +608,11 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       // The request never opened (for example a token-provider failure):
       // still release the trigger before propagating.
       abortState.complete();
-      rethrow;
+      if (error is ProviderException || !isPlatformTransportError(error)) {
+        rethrow;
+      }
+      if (abortState.timedOut) throw failed(_timedOut(error, answerBegan));
+      throw failed(_transportFailed(error, answerBegan));
     }
   }
 
@@ -657,7 +667,12 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       // The request never opened (for example a token-provider failure):
       // still release the trigger before propagating.
       abortState.complete();
-      rethrow;
+      if (error is ProviderException || !isPlatformTransportError(error)) {
+        rethrow;
+      }
+      if (abortState.timedOut) throw _timedOut(error, false);
+      if (abortState.callerAborted) return null;
+      throw _transportFailed(error, false);
     }
   }
 
@@ -691,7 +706,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       onError: (Object error) {
         if (done.isCompleted) return;
         finish();
-        if (error is http.ClientException) {
+        if (error is http.ClientException || isPlatformTransportError(error)) {
           // A timeout that already fired surfaces as the timeout, even when
           // the abort it triggered raised the error (D3); an abort the
           // caller caused ends as a cancel, not an error (FR-008).
@@ -1098,11 +1113,10 @@ ProviderException _withRelayId(
   );
 }
 
-ProviderException _transportFailed(
-  http.ClientException error,
-  bool answerBegan,
-) {
-  final message = error.message;
+ProviderException _transportFailed(Object error, bool answerBegan) {
+  final message = error is http.ClientException
+      ? error.message
+      : error.toString();
   return ProviderException(
     'Provider request failed: $message',
     cause: error,

@@ -174,6 +174,17 @@ final x = 1;
       expect(texts, contains('italic|true|true'));
     });
 
+    test('thousands of unclosed openers do not overflow the stack', () {
+      for (final mark in ['*', '_']) {
+        final blocks = _arriving('${mark}a ' * 5000);
+        expect(blocks, hasLength(1), reason: mark);
+        expect(_blockText(blocks.single), 'a ' * 5000, reason: mark);
+        for (final span in blocks.single.spans) {
+          expect(span.italic, isTrue, reason: mark);
+        }
+      }
+    });
+
     test('a run that cannot open is text', () {
       final spaced = _arriving('a * b');
       expect(_blockText(spaced.single), 'a * b');

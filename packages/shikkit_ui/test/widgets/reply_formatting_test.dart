@@ -337,6 +337,32 @@ final x = 1;
     );
   });
 
+  testWidgets('nested list indent follows the reply direction', (tester) async {
+    await _pumpReply(tester, '- أ\n  - ب', direction: TextDirection.ltr);
+    var markers = find.descendant(
+      of: find.byType(MessageBubble),
+      matching: find.text('•'),
+    );
+    expect(markers, findsNWidgets(2));
+    expect(
+      tester.getCenter(markers.at(1)).dx,
+      lessThan(tester.getCenter(markers.at(0)).dx),
+      reason: 'an RTL reply indents its nested list on the right',
+    );
+
+    await _pumpReply(tester, '- one\n  - two', direction: TextDirection.rtl);
+    markers = find.descendant(
+      of: find.byType(MessageBubble),
+      matching: find.text('•'),
+    );
+    expect(markers, findsNWidgets(2));
+    expect(
+      tester.getCenter(markers.at(1)).dx,
+      greaterThan(tester.getCenter(markers.at(0)).dx),
+      reason: 'an LTR reply indents its nested list on the left',
+    );
+  });
+
   testWidgets('a long code line wraps without overflow', (tester) async {
     final line = List.filled(200, 'x').join();
     await _pumpReply(tester, '```\n$line\n```');

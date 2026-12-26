@@ -382,7 +382,7 @@ class _ListItemRowState extends State<_ListItemRow> {
     return Padding(
       padding: EdgeInsetsDirectional.only(
         start: (widget.theme.gap ?? 12) * block.level,
-      ),
+      ).resolve(widget.replyDirection),
       child: SelectionContainer(
         delegate: _selection,
         child: Row(

@@ -521,6 +521,17 @@ class _InlineParser {
     _spans.add(ReplySpan(text, bold: bold, italic: italic, code: code));
   }
 
+  void _flush(_ParseFrame frame, int upTo) {
+    if (upTo > frame.literalStart) {
+      _emit(
+        source.substring(frame.literalStart, upTo),
+        frame.bold,
+        frame.italic,
+        frame.code,
+      );
+    }
+  }
+
   void _parseRange(
     int start,
     int end, {
@@ -528,136 +539,154 @@ class _InlineParser {
     required bool italic,
     required bool code,
   }) {
-    var i = start;
-    var literalStart = start;
-
-    void flush(int upTo) {
-      if (upTo > literalStart) {
-        _emit(source.substring(literalStart, upTo), bold, italic, code);
-      }
-    }
-
-    while (i < end) {
-      final literalEnd = _literalRunEnd(i, end);
-      if (literalEnd > i) {
-        i = literalEnd;
+    // Nested emphasis is parsed with an explicit frame stack so untrusted
+    // text cannot overflow the call stack.
+    final frames = <_ParseFrame>[
+      _ParseFrame(start, end, bold: bold, italic: italic, code: code),
+    ];
+    while (frames.isNotEmpty) {
+      final frame = frames.last;
+      if (frame.i >= frame.end) {
+        _flush(frame, frame.end);
+        frames.removeLast();
         continue;
       }
-      final value = source.codeUnitAt(i);
-      if (value == _backslash) {
-        if (i + 1 < end && _isEscapable(source.codeUnitAt(i + 1))) {
-          flush(i);
-          _emit(source.substring(i + 1, i + 2), bold, italic, code);
-          i += 2;
-          literalStart = i;
+      var pushedChild = false;
+      while (frame.i < frame.end) {
+        final i = frame.i;
+        final literalEnd = _literalRunEnd(i, frame.end);
+        if (literalEnd > i) {
+          frame.i = literalEnd;
           continue;
         }
-        i++;
-        continue;
-      }
-      if (value == _backtick) {
-        var runEnd = i + 1;
-        while (runEnd < end && source.codeUnitAt(runEnd) == _backtick) {
-          runEnd++;
-        }
-        final runLength = runEnd - i;
-        final close = _findBacktickClose(runEnd, end, runLength);
-        if (close != null) {
-          flush(i);
-          _emit(source.substring(runEnd, close), bold, italic, true);
-          i = close + runLength;
-          literalStart = i;
-          continue;
-        }
-        if (arriving) {
-          flush(i);
-          _parseRange(runEnd, end, bold: bold, italic: italic, code: true);
-          i = end;
-          literalStart = end;
-          break;
-        }
-        i = runEnd;
-        continue;
-      }
-      if (value == _star || value == _underscore) {
-        var runEnd = i + 1;
-        while (runEnd < end && source.codeUnitAt(runEnd) == value) {
-          runEnd++;
-        }
-        final runLength = runEnd - i;
-        if (runLength > 3) {
-          i = runEnd;
-          continue;
-        }
-        final prev = i > start ? source.codeUnitAt(i - 1) : null;
-        final next = runEnd < end ? source.codeUnitAt(runEnd) : null;
-        if (value == _underscore &&
-            prev != null &&
-            next != null &&
-            _isWordCode(prev) &&
-            _isWordCode(next)) {
-          i = runEnd;
-          continue;
-        }
-        if (value == _star &&
-            prev != null &&
-            next != null &&
-            _isDigitCode(prev) &&
-            _isDigitCode(next)) {
-          i = runEnd;
-          continue;
-        }
-        final bool canOpen;
-        if (runLength == 1) {
-          canOpen =
-              next != null &&
-              !_isSpaceCode(next) &&
-              (!_isPunctuationCode(next) ||
-                  prev == null ||
-                  _isSpaceCode(prev) ||
-                  _isPunctuationCode(prev));
-        } else {
-          canOpen = next != null && !_isSpaceCode(next);
-        }
-        if (canOpen) {
-          final close = _findDelimiterClose(runEnd, end, value, runLength);
-          if (close != null) {
-            flush(i);
-            final addBold = runLength >= 2;
-            final addItalic = runLength == 1 || runLength == 3;
-            _parseRange(
-              runEnd,
-              close,
-              bold: bold || addBold,
-              italic: italic || addItalic,
-              code: code,
+        final value = source.codeUnitAt(i);
+        if (value == _backslash) {
+          if (i + 1 < frame.end && _isEscapable(source.codeUnitAt(i + 1))) {
+            _flush(frame, i);
+            _emit(
+              source.substring(i + 1, i + 2),
+              frame.bold,
+              frame.italic,
+              frame.code,
             );
-            i = close + runLength;
-            literalStart = i;
+            frame.i = i + 2;
+            frame.literalStart = frame.i;
+            continue;
+          }
+          frame.i++;
+          continue;
+        }
+        if (value == _backtick) {
+          var runEnd = i + 1;
+          while (runEnd < frame.end && source.codeUnitAt(runEnd) == _backtick) {
+            runEnd++;
+          }
+          final runLength = runEnd - i;
+          final close = _findBacktickClose(runEnd, frame.end, runLength);
+          if (close != null) {
+            _flush(frame, i);
+            _emit(
+              source.substring(runEnd, close),
+              frame.bold,
+              frame.italic,
+              true,
+            );
+            frame.i = close + runLength;
+            frame.literalStart = frame.i;
             continue;
           }
           if (arriving) {
-            flush(i);
-            final addBold = runLength >= 2;
-            final addItalic = runLength == 1 || runLength == 3;
-            _parseRange(
-              runEnd,
-              end,
-              bold: bold || addBold,
-              italic: italic || addItalic,
-              code: code,
-            );
-            i = end;
-            literalStart = end;
-            break;
+            _flush(frame, i);
+            frame.code = true;
+            frame.i = runEnd;
+            frame.literalStart = runEnd;
+            continue;
           }
+          frame.i = runEnd;
+          continue;
         }
-        i = runEnd;
-        continue;
+        if (value == _star || value == _underscore) {
+          var runEnd = i + 1;
+          while (runEnd < frame.end && source.codeUnitAt(runEnd) == value) {
+            runEnd++;
+          }
+          final runLength = runEnd - i;
+          if (runLength > 3) {
+            frame.i = runEnd;
+            continue;
+          }
+          final prev = i > frame.start ? source.codeUnitAt(i - 1) : null;
+          final next = runEnd < frame.end ? source.codeUnitAt(runEnd) : null;
+          if (value == _underscore &&
+              prev != null &&
+              next != null &&
+              _isWordCode(prev) &&
+              _isWordCode(next)) {
+            frame.i = runEnd;
+            continue;
+          }
+          if (value == _star &&
+              prev != null &&
+              next != null &&
+              _isDigitCode(prev) &&
+              _isDigitCode(next)) {
+            frame.i = runEnd;
+            continue;
+          }
+          final bool canOpen;
+          if (runLength == 1) {
+            canOpen =
+                next != null &&
+                !_isSpaceCode(next) &&
+                (!_isPunctuationCode(next) ||
+                    prev == null ||
+                    _isSpaceCode(prev) ||
+                    _isPunctuationCode(prev));
+          } else {
+            canOpen = next != null && !_isSpaceCode(next);
+          }
+          if (canOpen) {
+            final close = _findDelimiterClose(
+              runEnd,
+              frame.end,
+              value,
+              runLength,
+            );
+            if (close != null) {
+              _flush(frame, i);
+              final addBold = runLength >= 2;
+              final addItalic = runLength == 1 || runLength == 3;
+              final child = _ParseFrame(
+                runEnd,
+                close,
+                bold: frame.bold || addBold,
+                italic: frame.italic || addItalic,
+                code: frame.code,
+              );
+              frame.i = close + runLength;
+              frame.literalStart = frame.i;
+              frames.add(child);
+              pushedChild = true;
+              break;
+            }
+            if (arriving) {
+              _flush(frame, i);
+              final addBold = runLength >= 2;
+              final addItalic = runLength == 1 || runLength == 3;
+              frame.bold = frame.bold || addBold;
+              frame.italic = frame.italic || addItalic;
+              frame.i = runEnd;
+              frame.literalStart = runEnd;
+              continue;
+            }
+          }
+          frame.i = runEnd;
+          continue;
+        }
+        frame.i++;
       }
-      i++;
+      if (pushedChild) continue;
     }
-    flush(end);
   }
 
   int? _findBacktickClose(int from, int end, int runLength) {
@@ -769,4 +798,23 @@ class _InlineParser {
     }
     return i;
   }
+}
+
+class _ParseFrame {
+  _ParseFrame(
+    this.start,
+    this.end, {
+    required this.bold,
+    required this.italic,
+    required this.code,
+  }) : i = start,
+       literalStart = start;
+
+  final int start;
+  final int end;
+  int i;
+  int literalStart;
+  bool bold;
+  bool italic;
+  bool code;
 }
