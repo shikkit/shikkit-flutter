@@ -196,7 +196,7 @@ An error the provider sends inside a reply is never passed on. The relay drops i
 
 A reply that started (the app has `200`) and cannot finish — no usage data and no end marker yet when the provider closes, drops, stays silent past `STREAM_IDLE_TIMEOUT_SECONDS`, or fails — ends the same way: one `upstream_unavailable` error frame and no `[DONE]`, unless the app cancelled the request. A reply that sent its usage data before that ends with `data: [DONE]` and no error.
 
-A reply in which the provider sent no data records no usage and frees the user's slot, so the same user can send again at once. A reply that sent text is counted as an estimate.
+A reply in which the provider sent no data records no usage and frees the user's slot, so the same user can send again at once. A reply that sent text is counted as an estimate: the completion estimate is the UTF-8 bytes of the model's text and of the names and arguments of the actions it asked for, divided by 4 and rounded up, and the prompt estimate stays the request characters ÷ 4. A provider call ended by a time limit is cancelled.
 
 A non-streamed answer that carries an error is `503 upstream_unavailable`, with none of the provider's text.
 
