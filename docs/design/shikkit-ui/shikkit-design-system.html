@@ -218,6 +218,21 @@
 <!-- ================= STATES (generated) ================= -->
 <div id="m-root"></div>
 
+<section class="sec" id="reply-formatting" data-od-id="section-reply-formatting">
+  <div class="sec-head"><span class="eyebrow">Components · formatting</span><h2>Formatted replies</h2>
+  <p class="lead">Assistant replies draw headings, emphasis, lists, inline code and code blocks with the existing type, colour and spacing tokens. Marks are never shown, and nothing in a reply is tappable or loaded. A restored question with no reply carries the caption.</p></div>
+  <div class="item" style="max-width:480px;flex-basis:420px"><div class="ak-lane pad">
+    <div class="ak-group is-assistant"><div class="ak-stack"><div class="ak-bubble pos-solo">
+      <h3>Order summary</h3>
+      <p>We found <strong>two items</strong> in <code>ready</code> state:</p>
+      <ol><li>First item<ul><li>Nested detail</li></ul></li><li>Second item</li></ol>
+      <pre><code>final status = lookup("order-1");</code></pre>
+    </div></div></div>
+    <div class="ak-group is-user"><div class="ak-stack"><div class="ak-bubble pos-solo">Where is my order?</div><div class="ak-meta">No reply arrived</div></div></div>
+  </div></div>
+  <div class="note"><b>Safety boundary.</b> Formatting changes appearance only: links, images, tables and HTML stay literal text, and no reply mark opens, loads or runs anything.</div>
+</section>
+
 <section class="sec" id="playground" data-od-id="section-playground">
   <div class="sec-head"><span class="eyebrow">States · live</span><h2>Live playground</h2>
   <p class="lead">The real components wired to a scripted assistant. Type a message or run a scenario; scroll up while it streams to see auto-follow release and the jump pill appear with an unread count. Everything responds to the theme controls.</p></div>
