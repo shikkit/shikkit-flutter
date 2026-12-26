@@ -17,6 +17,9 @@ const ShikKitStrings _shikKitStringsAr = ShikKitStrings(
   incomplete: 'الرد غير مكتمل',
   truncatedNote: 'لم يُعرض هذا الرد بالكامل.',
   errorGeneric: 'حدث خطأ ما.',
+  connectionFailed:
+      'تعذّر الوصول إلى المساعد. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.',
+  noReply: 'لم يصل رد',
   errorRetryLabel: 'أعد المحاولة',
   stepLimitReached: 'وصل هذا الرد إلى الحد الأقصى للخطوات.',
   signInRequired: 'سجّل الدخول لإرسال الرسائل.',

@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import '../controller/chat_entry.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../text/bidi.dart';
+import '../text/reply_blocks.dart';
 import '../theme/agent_chat_theme.dart';
+import 'reply_body.dart';
+import 'status_banner.dart' show formatChatTime;
 
 /// Loop length of the typing-dots and caret affordances. View-code constants,
 /// not theme tokens: the motion tokens cover transitions, not loop periods.
@@ -24,6 +27,7 @@ class MessageBubble extends StatefulWidget {
     required this.entry,
     this.continuesGroup = false,
     this.bottomGap,
+    this.noReply = false,
   });
 
   /// User or assistant message to display.
@@ -40,15 +44,21 @@ class MessageBubble extends StatefulWidget {
   /// gap; the message list passes the tight gap between grouped bubbles.
   final double? bottomGap;
 
+  /// Whether to show the "No reply arrived" caption under this user message.
+  ///
+  /// Set only for restored user messages followed by neither a reply nor an
+  /// action; live messages and unanswered assistant bubbles never show it.
+  final bool noReply;
+
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
 }
 
 class _MessageBubbleState extends State<MessageBubble>
     with TickerProviderStateMixin {
-  /// Length of the text at the last settled render. A growth while streaming
-  /// arms a chunk fade starting at this index.
-  int _renderedLength = 0;
+  /// Visible text at the last settled render. A growth while streaming arms
+  /// a chunk fade at the common prefix of the old and new visible text.
+  String _previousVisibleText = '';
 
   /// Index where the currently fading token chunk begins, or -1 when the whole
   /// text is settled.
@@ -60,10 +70,14 @@ class _MessageBubbleState extends State<MessageBubble>
 
   AnimationController? _chunkFade;
 
+  /// Blocks read from an assistant reply, kept between reads.
+  List<ReplyBlock> _replyBlocks = const <ReplyBlock>[];
+
   @override
   void initState() {
     super.initState();
-    _renderedLength = _entryText.length;
+    _readReply();
+    _resetChunkState();
     _listen(widget.entry);
   }
 
@@ -73,7 +87,41 @@ class _MessageBubbleState extends State<MessageBubble>
     if (identical(oldWidget.entry, widget.entry)) return;
     _unlisten(oldWidget.entry);
     _listen(widget.entry);
+    _readReply();
     _resetChunkState();
+  }
+
+  void _readReply() {
+    final entry = widget.entry;
+    if (entry is! AssistantMessageEntry) {
+      _replyBlocks = const <ReplyBlock>[];
+      return;
+    }
+    _replyBlocks = readReply(
+      entry.text,
+      arriving: entry.status == AssistantMessageStatus.streaming,
+    );
+  }
+
+  bool get _isPlainParagraph {
+    if (_replyBlocks.length != 1) return false;
+    final block = _replyBlocks.single;
+    if (block.kind != ReplyBlockKind.paragraph) return false;
+    if (block.text != _entryText) return false;
+    for (final span in block.spans) {
+      if (span.bold || span.italic || span.code) return false;
+    }
+    return true;
+  }
+
+  /// Whether the reply is drawn from its blocks rather than its raw text.
+  ///
+  /// A reply still arriving with no blocks yet holds only the start of a mark,
+  /// so nothing of its raw text is drawn.
+  bool get _drawsBlocks {
+    if (widget.entry is! AssistantMessageEntry) return false;
+    if (_replyBlocks.isEmpty) return _streaming;
+    return !_isPlainParagraph;
   }
 
   @override
@@ -88,6 +136,22 @@ class _MessageBubbleState extends State<MessageBubble>
     AssistantMessageEntry(:final text) => text,
     _ => '',
   };
+
+  String get _visibleText {
+    if (widget.entry is! AssistantMessageEntry) return _entryText;
+    if (!_drawsBlocks) return _entryText;
+    return _replyBlocks.map((block) => block.text).join();
+  }
+
+  int _commonPrefixLength(String previous, String next) {
+    final limit = previous.length < next.length ? previous.length : next.length;
+    var index = 0;
+    while (index < limit &&
+        previous.codeUnitAt(index) == next.codeUnitAt(index)) {
+      index++;
+    }
+    return index;
+  }
 
   bool get _streaming =>
       widget.entry is AssistantMessageEntry &&
@@ -108,14 +172,17 @@ class _MessageBubbleState extends State<MessageBubble>
 
   void _onEntry() {
     if (!mounted) return;
-    final text = _entryText;
+    _readReply();
+    final visible = _visibleText;
     // The first chunk has no fade: the bubble is built with that text already
     // present, so there is nothing older to fade against.
-    if (_streaming && _renderedLength > 0 && text.length > _renderedLength) {
-      _chunkStart = _renderedLength;
+    if (_streaming &&
+        _previousVisibleText.isNotEmpty &&
+        visible.length > _previousVisibleText.length) {
+      _chunkStart = _commonPrefixLength(_previousVisibleText, visible);
       _chunkArmed = true;
     }
-    _renderedLength = text.length;
+    _previousVisibleText = visible;
     if (!_streaming) _resetChunkState();
     setState(() {});
   }
@@ -123,7 +190,7 @@ class _MessageBubbleState extends State<MessageBubble>
   void _resetChunkState() {
     _chunkStart = -1;
     _chunkArmed = false;
-    _renderedLength = _entryText.length;
+    _previousVisibleText = _visibleText;
     _chunkFade?.stop();
   }
 
@@ -149,10 +216,11 @@ class _MessageBubbleState extends State<MessageBubble>
         ? theme.userBubbleColor!
         : theme.assistantBubbleColor!;
     final textColor = user ? theme.userTextColor! : theme.assistantTextColor!;
+    final visibleText = _visibleText;
     if (_chunkArmed) {
       _chunkArmed = false;
       if (_chunkStart >= 0 &&
-          _chunkStart < text.length &&
+          _chunkStart < visibleText.length &&
           motionEnabled(context, theme)) {
         final fade = _chunkFade ??= AnimationController(vsync: this);
         fade.duration = theme.motion!.fast;
@@ -182,7 +250,7 @@ class _MessageBubbleState extends State<MessageBubble>
                 Padding(
                   padding: EdgeInsetsDirectional.only(bottom: theme.tightGap!),
                   child: Text(
-                    _timestamp(context, entry.createdAt),
+                    formatChatTime(context, entry.createdAt),
                     style: theme.captionStyle!.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -212,7 +280,10 @@ class _MessageBubbleState extends State<MessageBubble>
                           ),
                         )
                       else ...[
-                        _bodyText(context, theme, text, textColor),
+                        if (_drawsBlocks)
+                          _formattedBody(theme, textColor, visibleText)
+                        else
+                          _bodyText(context, theme, text, textColor),
                         if (streaming)
                           ExcludeSemantics(
                             child: Align(
@@ -232,10 +303,64 @@ class _MessageBubbleState extends State<MessageBubble>
                   ),
                 ),
               ),
+              if (user && widget.noReply)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    top: theme.tightGap! * 2,
+                    start: theme.tightGap! * 2,
+                    end: theme.tightGap! * 2,
+                  ),
+                  child: Text(
+                    ShikKitLocalizations.of(context).noReply,
+                    style: theme.captionStyle!.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _formattedBody(
+    AgentChatTheme theme,
+    Color textColor,
+    String visibleText,
+  ) {
+    final fade = _chunkFade;
+    final fading =
+        _streaming &&
+        _chunkStart >= 0 &&
+        _chunkStart < visibleText.length &&
+        fade != null &&
+        fade.isAnimating;
+    if (!fading) {
+      return ReplyBody(
+        blocks: _replyBlocks,
+        theme: theme,
+        textColor: textColor,
+      );
+    }
+    return AnimatedBuilder(
+      animation: fade,
+      builder: (context, _) {
+        if (fade.status == AnimationStatus.completed) {
+          return ReplyBody(
+            blocks: _replyBlocks,
+            theme: theme,
+            textColor: textColor,
+          );
+        }
+        return ReplyBody(
+          blocks: _replyBlocks,
+          theme: theme,
+          textColor: textColor,
+          fadeStart: _chunkStart,
+          fadeProgress: theme.motion!.standardCurve.transform(fade.value),
+        );
+      },
     );
   }
 
@@ -646,20 +771,6 @@ class _MarkerRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Locale-aware clock time of [time], without adding a localization key.
-String _timestamp(BuildContext context, DateTime time) {
-  final localizations = Localizations.of<MaterialLocalizations>(
-    context,
-    MaterialLocalizations,
-  );
-  if (localizations != null) {
-    return localizations.formatTimeOfDay(TimeOfDay.fromDateTime(time));
-  }
-  final hour = time.hour.toString().padLeft(2, '0');
-  final minute = time.minute.toString().padLeft(2, '0');
-  return '$hour:$minute';
 }
 
 /// The tail rule: derives role geometry from the resolved [AgentChatTheme]'s

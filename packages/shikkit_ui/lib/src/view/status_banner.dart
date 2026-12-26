@@ -11,11 +11,32 @@ import '../presentation/result_card_registry.dart';
 import '../theme/agent_chat_theme.dart';
 import 'message_bubble.dart';
 
+/// Local time of day for [moment], in the device's 12- or 24-hour setting.
+///
+/// Uses [MaterialLocalizations]; without them it falls back to `HH:mm`.
+/// Internal to the view layer, not exported: the bubble time, the usage-limit
+/// strip and the past action rows all share it.
+String formatChatTime(BuildContext context, DateTime moment) {
+  final local = moment.toLocal();
+  final material = Localizations.of<MaterialLocalizations>(
+    context,
+    MaterialLocalizations,
+  );
+  if (material != null) {
+    return material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
+    );
+  }
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$hour:$minute';
+}
+
 /// Time of day for [moment], prefixed with the medium date when its local
 /// calendar day differs from [now].
 ///
-/// The time comes from [MaterialLocalizations], honoring the ambient 24-hour
-/// setting; without Material localizations it falls back to `HH:mm`, and no
+/// The time comes from [formatChatTime]; without Material localizations no
 /// date is ever prefixed. Shared by the usage-limit strip and the past
 /// action rows of a restored transcript.
 String formatChatTimestamp(
@@ -28,17 +49,7 @@ String formatChatTimestamp(
     context,
     MaterialLocalizations,
   );
-  final String time;
-  if (material != null) {
-    time = material.formatTimeOfDay(
-      TimeOfDay.fromDateTime(local),
-      alwaysUse24HourFormat: MediaQuery.of(context).alwaysUse24HourFormat,
-    );
-  } else {
-    time =
-        '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}';
-  }
+  final time = formatChatTime(context, moment);
   final sameDay =
       local.year == now.year &&
       local.month == now.month &&
@@ -211,7 +222,8 @@ class _StatusBannerState extends State<StatusBanner> {
   /// The error-phase copy and whether it is one of the explained failures
   /// (limit reached, action done) that carry the status-prefix semantics
   /// label. First match wins: a limit with a future reset time, the bare
-  /// limit, a succeeded action whose reply failed, then the generic failure.
+  /// limit, an unavailable action, a succeeded action whose reply failed,
+  /// a failure before any answer began, then the generic failure.
   (String, bool) _errorNotice(
     BuildContext context,
     ShikKitStrings strings,
@@ -239,6 +251,9 @@ class _StatusBannerState extends State<StatusBanner> {
         ),
         true,
       );
+    }
+    if (stop?.failure?.noAnswer == true) {
+      return (strings.connectionFailed, false);
     }
     return (strings.errorGeneric, false);
   }

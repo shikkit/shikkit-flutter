@@ -12,7 +12,11 @@ import '../support/chat_harness.dart';
 ///
 /// Only brand-neutral tokens belong here. None of the shipped inventory is a
 /// brand, so the set is empty until one is added on purpose.
-const _brandNeutralTokens = <String>{};
+const _brandNeutralTokens = <String>{
+  // The past-row pattern is the same label-and-time composition in both
+  // languages; only the label and time it is filled with differ.
+  'Lookup status · 10:30',
+};
 
 void main() {
   testWidgets('explicit strings win over the delegate and the built-in table', (
@@ -147,8 +151,8 @@ void main() {
   });
 
   test('every English and Arabic member is non-empty', () {
-    expect(_resolved(ShikKitStrings.en), hasLength(42));
-    expect(_resolved(ShikKitStrings.ar), hasLength(42));
+    expect(_resolved(ShikKitStrings.en), hasLength(48));
+    expect(_resolved(ShikKitStrings.ar), hasLength(48));
 
     for (final strings in [ShikKitStrings.en, ShikKitStrings.ar]) {
       for (final member in _resolved(strings)) {
@@ -278,6 +282,8 @@ List<({String name, String value})> _resolved(ShikKitStrings strings) {
     (name: 'incomplete', value: strings.incomplete),
     (name: 'truncatedNote', value: strings.truncatedNote),
     (name: 'errorGeneric', value: strings.errorGeneric),
+    (name: 'connectionFailed', value: strings.connectionFailed),
+    (name: 'noReply', value: strings.noReply),
     (name: 'errorRetryLabel', value: strings.errorRetryLabel),
     (name: 'stepLimitReached', value: strings.stepLimitReached),
     (name: 'signInRequired', value: strings.signInRequired),
@@ -317,6 +323,13 @@ List<({String name, String value})> _resolved(ShikKitStrings strings) {
       name: 'semanticsStatusChanged',
       value: strings.semanticsStatusChanged('Thinking'),
     ),
+    (name: 'newChatLabel', value: strings.newChatLabel),
+    (name: 'earlierConversation', value: strings.earlierConversation),
+    (
+      name: 'pastActionRow',
+      value: strings.pastActionRow('Lookup status', '10:30'),
+    ),
+    (name: 'refreshLabel', value: strings.refreshLabel),
     (name: 'actionUnavailable', value: strings.actionUnavailable),
   ];
 }

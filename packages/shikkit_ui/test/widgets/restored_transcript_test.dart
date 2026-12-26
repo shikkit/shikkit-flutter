@@ -38,6 +38,8 @@ void main() {
 
   String iso(DateTime time) => time.toUtc().toIso8601String();
 
+  ShikKitStrings strings() => ShikKitStrings.en;
+
   List<Map<String, Object>> defaultRows(DateTime at) {
     return [
       {'kind': 'user', 'text': 'Where is my order?', 'at': iso(at)},
@@ -361,6 +363,117 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(announcements, hasLength(1));
     expect(announcements.single, contains('A fresh reply'));
+    controller.dispose();
+  });
+
+  testWidgets('a restored question with no reply shows the caption', (
+    tester,
+  ) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record(
+        rows: [
+          {'kind': 'user', 'text': 'Where is my order?', 'at': iso(now)},
+          {'kind': 'assistant', 'text': 'Let me check.', 'at': iso(now)},
+          {'kind': 'user', 'text': 'Any news?', 'at': iso(now)},
+        ],
+      ),
+    );
+
+    expect(find.text(strings().noReply), findsOneWidget);
+    final captionTop = tester.getTopLeft(find.text(strings().noReply)).dy;
+    final bubbleBottom = tester.getBottomLeft(find.text('Any news?')).dy;
+    expect(captionTop, greaterThanOrEqualTo(bubbleBottom));
+    expect(find.bySemanticsLabel(strings().errorRetryLabel), findsNothing);
+    expect(find.text(strings().errorGeneric), findsNothing);
+    controller.dispose();
+  });
+
+  testWidgets('a restored question followed only by an action has no caption', (
+    tester,
+  ) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record(
+        rows: [
+          {'kind': 'user', 'text': 'Check my order', 'at': iso(now)},
+          {
+            'kind': 'action',
+            'name': 'lookup_status',
+            'label': 'Look up',
+            'arguments': {'id': 'a'},
+            'status': 'succeeded',
+            'at': iso(now),
+          },
+        ],
+      ),
+    );
+
+    expect(find.text(strings().noReply), findsNothing);
+    controller.dispose();
+  });
+
+  testWidgets('a restored stopped reply shows its mark and no Retry', (
+    tester,
+  ) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record(
+        rows: [
+          {'kind': 'user', 'text': 'Tell me', 'at': iso(now)},
+          {
+            'kind': 'assistant',
+            'text': 'Partial answer',
+            'at': iso(now),
+            'ended': 'stopped',
+          },
+        ],
+      ),
+    );
+
+    expect(find.text(strings().stopped), findsOneWidget);
+    expect(find.textContaining('Partial answer'), findsOneWidget);
+    expect(find.bySemanticsLabel(strings().errorRetryLabel), findsNothing);
+    expect(find.text(strings().errorGeneric), findsNothing);
+    controller.dispose();
+  });
+
+  testWidgets('the no-reply caption is Arabic and RTL', (tester) async {
+    final controller = await pumpRestored(
+      tester,
+      stored: record(
+        rows: [
+          {'kind': 'user', 'text': 'سؤال بلا رد', 'at': iso(now)},
+        ],
+      ),
+      locale: const Locale('ar'),
+      textDirection: TextDirection.rtl,
+      strings: ShikKitStrings.ar,
+    );
+
+    expect(find.text('لم يصل رد'), findsOneWidget);
+    expect(find.text('No reply arrived'), findsNothing);
+    controller.dispose();
+  });
+
+  testWidgets('a host translation overrides the no-reply caption', (
+    tester,
+  ) async {
+    final hostStrings = ShikKitStrings.en.copyWith(
+      noReply: 'Nothing came back.',
+    );
+    final controller = await pumpRestored(
+      tester,
+      stored: record(
+        rows: [
+          {'kind': 'user', 'text': 'Unanswered', 'at': iso(now)},
+        ],
+      ),
+      strings: hostStrings,
+    );
+
+    expect(find.text('Nothing came back.'), findsOneWidget);
+    expect(find.text('No reply arrived'), findsNothing);
     controller.dispose();
   });
 
