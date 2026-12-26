@@ -1,3 +1,13 @@
+## 0.10.0
+
+- Added (CR-0041): assistant replies are drawn as formatted text — bold, italics, headings, numbered and bulleted lists, inline code and code blocks — in English and Arabic. Everything else stays as written: links show their label and address, and images, tables, HTML tags and web addresses are plain text that cannot be tapped or loaded. Formatting is on for every app and applies to assistant replies only; user messages, cards and notices keep their text as written. Copying or hearing a reply gives the words without the marks.
+- Changed (CR-0041): a sent message or an accepted quick reply scrolls the list to the newest message and follows the reply. Scrolling up during a reply still holds.
+- Changed (CR-0041): bubble times use the device's local time and 12- or 24-hour setting.
+- Added (CR-0041): a stopped or broken-off reply with text is saved and restored with its "Stopped" or "Reply incomplete" mark and no Retry button. A restored user message followed by no reply or action shows "No reply arrived" (`noReply`) under it. A chat saved with such a reply is cleared by an older app version that does not know the saved key.
+- Added (CR-0041): when a call fails before any answer arrives — no network, server down, or no answer in time — the error banner shows the connection message (`connectionFailed`) with Retry. Other failures keep the general error text. Limit reached, an unavailable action and a finished action keep precedence, and a host that replaces the general error text still gets the connection message.
+- Added (CR-0041): two new required `ShikKitStrings` parameters, `connectionFailed` and `noReply` (48 keys in all), also in `copyWith`, `==` and `hashCode`. Breaking for hosts that call the `ShikKitStrings` constructor directly. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
+- Requires `shikkit_core: ^1.15.0`.
+
 ## 0.9.0
 - Added (CR-0038): a new banner message in English and Arabic, `actionUnavailable` ("This service isn't available right now." / "هذه الخدمة غير متاحة الآن."), replaceable like the kit's other texts. Breaking for hosts that call the `ShikKitStrings` constructor directly: the field is a required constructor parameter. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
 - Changed (CR-0038): a quick reply refused because its action is unavailable — by the relay's switched-off list or by the app's own `availableWhen` — shows `actionUnavailable` in the banner instead of the general error, with no Retry button. This also applies with relay switching off. The message is cleared by the next accepted message or tap and by a new chat.

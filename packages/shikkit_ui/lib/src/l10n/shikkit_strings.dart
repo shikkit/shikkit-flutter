@@ -26,6 +26,8 @@ class ShikKitStrings {
     required this.incomplete,
     required this.truncatedNote,
     required this.errorGeneric,
+    required this.connectionFailed,
+    required this.noReply,
     required this.errorRetryLabel,
     required this.stepLimitReached,
     required this.signInRequired,
@@ -118,6 +120,12 @@ class ShikKitStrings {
 
   /// Generic failure message.
   final String errorGeneric;
+
+  /// Message shown when a request failed before any answer began.
+  final String connectionFailed;
+
+  /// Caption under a restored message that has no reply.
+  final String noReply;
 
   /// Label for the retry control.
   final String errorRetryLabel;
@@ -261,6 +269,8 @@ class ShikKitStrings {
     String? incomplete,
     String? truncatedNote,
     String? errorGeneric,
+    String? connectionFailed,
+    String? noReply,
     String? errorRetryLabel,
     String? stepLimitReached,
     String? signInRequired,
@@ -310,6 +320,8 @@ class ShikKitStrings {
       incomplete: incomplete ?? this.incomplete,
       truncatedNote: truncatedNote ?? this.truncatedNote,
       errorGeneric: errorGeneric ?? this.errorGeneric,
+      connectionFailed: connectionFailed ?? this.connectionFailed,
+      noReply: noReply ?? this.noReply,
       errorRetryLabel: errorRetryLabel ?? this.errorRetryLabel,
       stepLimitReached: stepLimitReached ?? this.stepLimitReached,
       signInRequired: signInRequired ?? this.signInRequired,
@@ -364,6 +376,8 @@ class ShikKitStrings {
         incomplete == other.incomplete &&
         truncatedNote == other.truncatedNote &&
         errorGeneric == other.errorGeneric &&
+        connectionFailed == other.connectionFailed &&
+        noReply == other.noReply &&
         errorRetryLabel == other.errorRetryLabel &&
         stepLimitReached == other.stepLimitReached &&
         signInRequired == other.signInRequired &&
@@ -414,6 +428,8 @@ class ShikKitStrings {
     incomplete,
     truncatedNote,
     errorGeneric,
+    connectionFailed,
+    noReply,
     errorRetryLabel,
     stepLimitReached,
     signInRequired,

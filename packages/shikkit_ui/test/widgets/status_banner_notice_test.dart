@@ -348,6 +348,299 @@ void main() {
     expect(find.text(strings.actionDone('Lookup status')), findsOneWidget);
     expect(retryControl(), findsOneWidget);
   });
+
+  group('noAnswer banner', () {
+    ScriptedStreamResponse failingTurn(ProviderFailure failure) {
+      return ScriptedStreamResponse(
+        response: const ModelResponse(finishReason: 'stop'),
+        failure: failure,
+      );
+    }
+
+    testWidgets('shows the connection message with Retry', (tester) async {
+      final chat = await pumpChat(
+        tester,
+        fixture: ChatFixture(
+          responses: [
+            failingTurn(
+              const ProviderFailure(
+                ProviderFailureKind.unavailable,
+                noAnswer: true,
+              ),
+            ),
+          ],
+        ),
+      );
+      addTearDown(chat.controller!.dispose);
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(chat.controller!, ChatPhase.error);
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(StatusBanner),
+          matching: find.text(strings.connectionFailed),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(strings.errorGeneric), findsNothing);
+      expect(retryControl(), findsOneWidget);
+      expect(chat.controller!.canRetry, isTrue);
+    });
+
+    testWidgets('host override replaces the connection message', (
+      tester,
+    ) async {
+      final fixture = ChatFixture(
+        responses: [
+          failingTurn(
+            const ProviderFailure(
+              ProviderFailureKind.unavailable,
+              noAnswer: true,
+            ),
+          ),
+        ],
+      );
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+      );
+      fixture.controller = controller;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => AgentChatView(
+              controller: controller,
+              strings: ShikKitStrings.en.copyWith(
+                connectionFailed: 'Custom connection text',
+              ),
+            ),
+          ),
+        ),
+      );
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(controller, ChatPhase.error);
+      await tester.pump();
+
+      expect(find.text('Custom connection text'), findsOneWidget);
+      expect(find.text(strings.connectionFailed), findsNothing);
+      expect(retryControl(), findsOneWidget);
+    });
+
+    testWidgets('Arabic shows the Arabic connection message with Retry', (
+      tester,
+    ) async {
+      final ar = ShikKitStrings.ar;
+      final fixture = ChatFixture(
+        responses: [
+          failingTurn(
+            const ProviderFailure(
+              ProviderFailureKind.unavailable,
+              noAnswer: true,
+            ),
+          ),
+        ],
+      );
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+      );
+      fixture.controller = controller;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            _PermissiveMaterialDelegate(),
+            _PermissiveCupertinoDelegate(),
+          ],
+          debugShowCheckedModeBanner: false,
+          home: Builder(
+            builder: (context) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: AgentChatView(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await typeAndSendArabic(tester);
+      await untilPhase(controller, ChatPhase.error);
+      await tester.pump();
+
+      expect(find.text(ar.connectionFailed), findsOneWidget);
+      expect(find.text(ar.errorGeneric), findsNothing);
+      expect(find.bySemanticsLabel(ar.errorRetryLabel), findsOneWidget);
+    });
+
+    testWidgets('other failures show the general message', (tester) async {
+      final chat = await pumpChat(
+        tester,
+        fixture: ChatFixture(
+          responses: [
+            failingTurn(const ProviderFailure(ProviderFailureKind.unavailable)),
+          ],
+        ),
+      );
+      addTearDown(chat.controller!.dispose);
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(chat.controller!, ChatPhase.error);
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(StatusBanner),
+          matching: find.text(strings.errorGeneric),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(strings.connectionFailed), findsNothing);
+      expect(retryControl(), findsOneWidget);
+    });
+
+    testWidgets('limit reached keeps precedence over the connection message', (
+      tester,
+    ) async {
+      final chat = await pumpChat(
+        tester,
+        fixture: ChatFixture(
+          responses: [
+            failingTurn(
+              const ProviderFailure(
+                ProviderFailureKind.limitReached,
+                noAnswer: true,
+              ),
+            ),
+          ],
+        ),
+      );
+      addTearDown(chat.controller!.dispose);
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(chat.controller!, ChatPhase.error);
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(StatusBanner),
+          matching: find.text(strings.limitReached),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(strings.connectionFailed), findsNothing);
+      expect(retryControl(), findsNothing);
+    });
+
+    testWidgets(
+      'unavailable action keeps precedence over the connection message',
+      (tester) async {
+        var allowed = true;
+        final conversation = AgentConversation(
+          provider: ScriptedStreamingProvider(const []),
+          tools: AgentToolRegistry()
+            ..add(
+              AgentTool(
+                name: 'lookup_status',
+                description: 'Look up the status of one item.',
+                params: const [],
+                availableWhen: () => allowed,
+                handler: (args, _) => {'status': 'ready'},
+              ),
+            ),
+          isAuthenticated: () => true,
+        );
+        final controller = AgentChatController(conversation: conversation);
+        addTearDown(controller.dispose);
+        await pumpChat(
+          tester,
+          controller: controller,
+          quickReplies: const [
+            QuickReply(
+              id: 'status',
+              label: 'Check status',
+              actionName: 'lookup_status',
+            ),
+          ],
+        );
+        for (
+          var i = 0;
+          i < 40 && find.text('Check status').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.pump();
+        }
+        allowed = false;
+        await tester.tap(find.text('Check status'));
+        for (var i = 0; i < 40 && controller.phase != ChatPhase.error; i++) {
+          await tester.pump();
+        }
+        await tester.pump();
+
+        expect(controller.phase, ChatPhase.error);
+        expect(find.text(strings.actionUnavailable), findsOneWidget);
+        expect(find.text(strings.connectionFailed), findsNothing);
+        expect(retryControl(), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'finished action keeps precedence over the connection message',
+      (tester) async {
+        final chat = await pumpChat(
+          tester,
+          fixture: ChatFixture(
+            responses: [
+              const ScriptedStreamResponse(
+                response: ModelResponse(
+                  toolCalls: [
+                    ToolCall(
+                      id: 'call-1',
+                      name: 'lookup_status',
+                      argumentsJson: '{"id": "1"}',
+                    ),
+                  ],
+                  finishReason: 'tool_calls',
+                ),
+              ),
+              failingTurn(
+                const ProviderFailure(
+                  ProviderFailureKind.unavailable,
+                  noAnswer: true,
+                ),
+              ),
+            ],
+          ),
+        );
+        addTearDown(chat.controller!.dispose);
+        await typeAndSend(tester, 'Look it up');
+        await untilPhase(chat.controller!, ChatPhase.error);
+        await tester.pump();
+
+        expect(
+          find.descendant(
+            of: find.byType(StatusBanner),
+            matching: find.text(strings.actionDoneNoReply('Lookup status')),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(strings.connectionFailed), findsNothing);
+        expect(retryControl(), findsOneWidget);
+      },
+    );
+
+    test('ChatStopDetails differs when only noAnswer differs', () {
+      const base = ChatStopDetails(
+        reason: TurnStopReason.providerError,
+        failure: ProviderFailure(ProviderFailureKind.unavailable),
+      );
+      const flagged = ChatStopDetails(
+        reason: TurnStopReason.providerError,
+        failure: ProviderFailure(
+          ProviderFailureKind.unavailable,
+          noAnswer: true,
+        ),
+      );
+      expect(base, isNot(flagged));
+    });
+  });
 }
 
 Future<void> typeAndSend(WidgetTester tester, String text) async {

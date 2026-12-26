@@ -22,6 +22,14 @@ import 'quick_reply.dart';
 final Expando<Object> _historyClaims = Expando();
 final Expando<Object> _historyHolders = Expando();
 
+/// Internal notifier for an accepted send or quick reply.
+///
+/// The transcript list listens so it can follow the newest content again when
+/// the user sends from a scrolled-up position.
+class _SendSignal extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
 /// Owns the transcript, the visible phase, and one streamed conversation run.
 ///
 /// Text deltas update the streaming [AssistantMessageEntry] only. This
@@ -112,6 +120,9 @@ class AgentChatController extends ChangeNotifier {
   /// Ids of the entries restored from a stored record.
   final Set<String> _restoredIds = {};
 
+  /// Ids of restored user entries followed by no reply or action.
+  final Set<String> _noReplyIds = {};
+
   /// Stored labels of restored action entries, by entry id.
   final Map<String, String> _restoredLabels = {};
 
@@ -184,6 +195,8 @@ class AgentChatController extends ChangeNotifier {
   /// Whether a tapped reply's run has begun and is neither finished nor
   /// cancelled.
   bool get _quickReplyInFlight => _quickReply?.isCancelled == false;
+
+  final _SendSignal _sendSignal = _SendSignal();
 
   var _id = 0;
   var _releaseOutcomesAfterRun = false;
@@ -356,6 +369,7 @@ class AgentChatController extends ChangeNotifier {
     _refusedAsUnavailable = false;
     _lastDoneAction = null;
     _add(UserMessageEntry(id: _nextId(), text: text));
+    _sendSignal.fire();
     _setPhase(ChatPhase.thinking);
     final token = _beginTurn();
     Stream<AgentEvent> open() =>
@@ -469,7 +483,14 @@ class AgentChatController extends ChangeNotifier {
   /// restore is loading waits for it to settle, like a send. Tapped right
   /// after Stop, it waits for the stopped run of the same chat and can be
   /// stopped while it waits.
-  Future<void> runQuickReply(QuickReply reply) async {
+  Future<void> runQuickReply(QuickReply reply) {
+    return _runQuickReply(reply, notifySend: true);
+  }
+
+  Future<void> _runQuickReply(
+    QuickReply reply, {
+    required bool notifySend,
+  }) async {
     if (_disposed ||
         _busy ||
         _quickReplyInFlight ||
@@ -524,6 +545,7 @@ class AgentChatController extends ChangeNotifier {
     }
 
     _refusedAsUnavailable = false;
+    if (notifySend) _sendSignal.fire();
     final token = _beginTurn();
     _quickReply = token;
     if (_restoreLoading || _newChatDrain != null) {
@@ -690,6 +712,7 @@ class AgentChatController extends ChangeNotifier {
     } else {
       unawaited(_cancelOutcomes());
     }
+    _sendSignal.dispose();
     super.dispose();
   }
 
@@ -724,6 +747,7 @@ class AgentChatController extends ChangeNotifier {
     _token?.cancel();
     _entries.clear();
     _restoredIds.clear();
+    _noReplyIds.clear();
     _restoredLabels.clear();
     _restoredResults.clear();
     _restoredDecoded.clear();
@@ -1008,7 +1032,11 @@ class AgentChatController extends ChangeNotifier {
               id: _nextId(),
               createdAt: at,
               text: row['text']! as String,
-              status: AssistantMessageStatus.complete,
+              status: switch (row['ended']) {
+                'stopped' => AssistantMessageStatus.stopped,
+                'incomplete' => AssistantMessageStatus.incomplete,
+                _ => AssistantMessageStatus.complete,
+              },
               truncated: (row['truncated'] as bool?) ?? false,
             ),
           );
@@ -1037,6 +1065,24 @@ class AgentChatController extends ChangeNotifier {
     for (final entry in restored) {
       _restoredIds.add(entry.id);
     }
+    final missingReply = <String>{};
+    for (var i = 0; i < restored.length; i++) {
+      final entry = restored[i];
+      if (entry is! UserMessageEntry) continue;
+      var answered = false;
+      for (var j = i + 1; j < restored.length; j++) {
+        final next = restored[j];
+        if (next is UserMessageEntry) break;
+        if (next is AssistantMessageEntry || next is ActionEntry) {
+          answered = true;
+          break;
+        }
+      }
+      if (!answered) missingReply.add(entry.id);
+    }
+    _noReplyIds
+      ..clear()
+      ..addAll(missingReply);
     _entries.insertAll(0, restored);
     _decodeRestoredResults();
   }
@@ -1142,8 +1188,9 @@ class AgentChatController extends ChangeNotifier {
 
   /// Builds the record to save from the finished rows and the exported
   /// history. Kinds outside the record format — pending confirmations,
-  /// notices, streaming, stopped and incomplete replies, running actions —
-  /// are never written, and no raw result is stored without a codec.
+  /// notices, streaming and empty replies, running actions — are never
+  /// written; stopped and incomplete replies with text carry `ended`, and no
+  /// raw result is stored without a codec.
   StoredConversation _buildRecord() {
     final rows = <Map<String, Object?>>[];
     DateTime? lastActivity;
@@ -1158,13 +1205,21 @@ class AgentChatController extends ChangeNotifier {
           :final truncated,
           :final status,
         ):
-          if (status != AssistantMessageStatus.complete) continue;
+          if (status == AssistantMessageStatus.streaming || text.isEmpty) {
+            continue;
+          }
+          final ended = switch (status) {
+            AssistantMessageStatus.stopped => 'stopped',
+            AssistantMessageStatus.incomplete => 'incomplete',
+            _ => null,
+          };
           at = entry.createdAt.toUtc();
           rows.add({
             'kind': 'assistant',
             'text': text,
             'at': at.toIso8601String(),
             if (truncated) 'truncated': true,
+            'ended': ?ended,
           });
         case ActionEntry(:final actionName, :final arguments, :final status):
           if (status == ActionEntryStatus.running) continue;
@@ -1936,6 +1991,22 @@ Set<String> chatRestoredEntryIds(AgentChatController controller) {
   return controller._restoredIds;
 }
 
+/// Fires when an accepted send or quick reply adds content to the transcript.
+///
+/// Hidden from the package export: [MessageList] listens to it to follow the
+/// newest content after a send from a scrolled-up list.
+Listenable chatSendSignal(AgentChatController controller) {
+  return controller._sendSignal;
+}
+
+/// Ids of restored user messages with no reply or action after them.
+///
+/// Hidden from the package export: the transcript draws the "No reply arrived"
+/// caption under those bubbles only.
+Set<String> chatRestoredNoReplyIds(AgentChatController controller) {
+  return controller._noReplyIds;
+}
+
 /// Hands a view's [actions] map and resolved [labels] to [controller].
 ///
 /// Registrations are merged across views and kept after the views leave, so
@@ -1986,13 +2057,14 @@ void chatRefreshPastAction(AgentChatController controller, ActionEntry entry) {
   if (controller._disposed || controller._busy) return;
   if (!chatOffersRefresh(controller, entry)) return;
   unawaited(
-    controller.runQuickReply(
+    controller._runQuickReply(
       QuickReply(
         id: 'refresh-${entry.id}',
         label: entry.actionName,
         actionName: entry.actionName,
         arguments: entry.arguments,
       ),
+      notifySend: false,
     ),
   );
 }

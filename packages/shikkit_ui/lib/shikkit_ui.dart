@@ -14,6 +14,8 @@ export 'src/controller/agent_chat_controller.dart'
         chatRestoreClock,
         chatRestoreNow,
         chatRestoredEntryIds,
+        chatSendSignal,
+        chatRestoredNoReplyIds,
         chatRestoreMode,
         registerChatPresentations;
 export 'src/controller/chat_persistence.dart'

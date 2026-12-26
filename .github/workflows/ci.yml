@@ -111,6 +111,13 @@ jobs:
         working-directory: packages/shikkit_ui
         run: flutter test
 
+      - name: Test shikkit_ui local times
+        working-directory: packages/shikkit_ui
+        env:
+          TZ: Africa/Cairo
+          CI_EXPECT_TZ: '1'
+        run: flutter test test/widgets/local_time_test.dart
+
       - name: Test b2c_commerce_starter
         working-directory: examples/b2c_commerce_starter
         run: flutter test

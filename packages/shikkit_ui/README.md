@@ -80,6 +80,14 @@ Navigator.of(context).push(
 
 `actions` maps an action name to an `ActionPresentation` (label, argument labels, result card). `quickReplies` is the chip row above the composer. `emptyState` replaces the default empty transcript. `showStopButton: false` keeps the send control; the composer never swaps in Stop.
 
+## Formatted replies
+
+Assistant replies are drawn as formatted text: bold (`**` or `__`), italics (`*` or `_`), headings (`#` to `######`), numbered and bulleted lists, inline code and fenced code blocks. Formatting is always on and applies to assistant replies only.
+
+Everything else is text as written, with nothing to tap and nothing loaded: links show their label and address, and images, tables, HTML tags and web addresses stay literal. Marks in user messages, result cards, confirmation cards and notices also stay literal. A reply that is one plain paragraph keeps the plain selectable text path. While a reply is still arriving, an unfinished mark is not shown; a finished, stopped or broken-off reply shows an open mark as written.
+
+Copying a selection and the screen reader's "reply complete" announcement give the words without the marks, one block per line, with list numbers kept and bullet signs left out.
+
 ## Confirmation
 
 An action that requires confirmation (`requiresConfirmation`, or `Risk.critical`) shows a confirmation card. The card uses the kit's strings, a what-will-happen line, and the action arguments. The handler does not run until the user accepts.
@@ -178,9 +186,11 @@ At `show` or `resume`, `AgentChatScreen` shows a New chat button in the app bar.
 
 ### What is and is not saved
 
-Saved: the transcript the user sees — user messages, complete assistant replies, and past action rows (action name, label, arguments, status, time) — plus the model history with the shaped (cost-bounded) tool results, so `resume` continues from what the model last saw. The summary of earlier conversation, when the chat has one, is the first two messages of that history.
+Saved: the transcript the user sees — user messages, complete assistant replies, stopped and incomplete assistant replies that have text, and past action rows (action name, label, arguments, status, time) — plus the model history with the shaped (cost-bounded) tool results, so `resume` continues from what the model last saw. The summary of earlier conversation, when the chat has one, is the first two messages of that history.
 
-Never saved: pending confirmations, notices, streaming, stopped or incomplete replies, running actions, and results of actions without a codec. A summary that is still being written, or is written and not yet used, is not saved either; the messages it stands for still are, so nothing is lost.
+A stopped or incomplete reply that was saved returns with its "Stopped" or "Reply incomplete" mark and no Retry button. A restored user message followed by neither an assistant reply nor an action shows "No reply arrived" (`noReply`) under it. A chat holding a stopped or incomplete reply is cleared by an older app version that does not know the saved key.
+
+Never saved: pending confirmations, notices, streaming, stopped or incomplete replies with no text, running actions, and results of actions without a codec. A summary that is still being written, or is written and not yet used, is not saved either; the messages it stands for still are, so nothing is lost.
 
 ### Result codecs
 
@@ -293,6 +303,8 @@ supportedLocales: const [
 
 Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, the limit and action-done notices, and the other action lines) take the pattern, including `{label}`, `{status}`, or `{time}`, not a sentence that is already filled in.
 
+`connectionFailed` and `noReply` are required fields of `ShikKitStrings` (also in `copyWith`). Hosts that call the `ShikKitStrings` constructor directly must pass both; build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
+
 ```dart
 localizationsDelegates: [
   ShikKitLocalizations.withOverrides({
@@ -337,6 +349,8 @@ The composer shows Stop while the phase is thinking, responding, or waiting for 
 A turn stopped by the usage limit is not retryable — a retry could only hit the same limit — so the banner shows no Retry button. The banner says the limit is reached (`limitReached`) and, when the relay said when it resets, adds the continue time in the device's local time (`limitReachedUntil`): the localized time under Material localizations (honoring the 24-hour setting), `HH:mm` without them, and the date too when the reset is on a later local day. A reset time already in the past counts as unknown.
 
 When an action succeeded in the turn and the follow-up reply then fails for a reason other than the limit, the banner says the action is done and the assistant cannot reply right now (`actionDoneNoReply` with the action's label) instead of showing the generic error. Retry continues from the action's result without running it again, and the action's card stays done. A declined or failed action alone keeps the generic error, and so does a failed quick reply. The new banner texts are announced with the status-change prefix.
+
+When a provider call fails before any answer arrives — no network, the server is down, or no answer arrives in time — the banner shows `connectionFailed` ("Couldn't reach the assistant. Check your internet connection and try again.") with Retry. Once any answer has begun, an HTTP error, an unreadable answer or a reply that broke off keeps the general error (`errorGeneric`). Limit reached, an unavailable action and a finished action keep precedence, and `connectionFailed` has its own text, so a host that replaces `errorGeneric` still shows the connection message unless it replaces `connectionFailed` too. `connectionFailed` is a required field of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts.
 
 A quick reply refused because its action is unavailable — by the relay's list or by the app's own `availableWhen` — shows `actionUnavailable` ("This service isn't available right now.", or "هذه الخدمة غير متاحة الآن." in Arabic) in place of the general error, with no Retry button. This also applies with `relaySwitchesActions` off. `actionUnavailable` is a required field of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts; the banner message is cleared by the next accepted message or tap and by a new chat. While a tapped quick reply waits for its check (at most 3 seconds), its chip shows an 18 dp progress ring in the primary colour in place of its icon (a static three-quarter ring under reduced motion) with the screen-reader label `runningAction(label)`, and no chip is tappable.
 

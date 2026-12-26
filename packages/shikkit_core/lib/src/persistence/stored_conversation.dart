@@ -19,7 +19,7 @@ final RegExp _conversationIdForm = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 /// validate a record with `StoredConversation.fromJson(record.toJson())`.
 ///
 /// Rows carry a fixed `kind`: `user` (text, at), `assistant` (text, at,
-/// optional truncated) and `action` (non-empty name, label, arguments as a
+/// optional truncated, optional ended: `stopped` or `incomplete`) and `action` (non-empty name, label, arguments as a
 /// string-keyed map of JSON values, status `succeeded`/`failed`/`declined`,
 /// at, optional result as any JSON value). The only other key is the
 /// optional [conversationId]. Nothing else is ever written.
@@ -148,7 +148,7 @@ class StoredConversation {
         _checkKeys(
           entry,
           const {'kind', 'text', 'at'},
-          const {'truncated'},
+          const {'truncated', 'ended'},
           'An assistant row',
         );
         _text(entry['text'], 'An assistant row text');
@@ -156,6 +156,13 @@ class StoredConversation {
         final truncated = entry['truncated'];
         if (truncated is! bool?) {
           _fail('An assistant row truncated must be a bool.');
+        }
+        if (entry.containsKey('ended')) {
+          final ended = entry['ended'];
+          if (ended is! String ||
+              (ended != 'stopped' && ended != 'incomplete')) {
+            _fail('An assistant row ended must be "stopped" or "incomplete".');
+          }
         }
       case 'action':
         _checkKeys(

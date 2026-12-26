@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 
 import 'package:meta/meta.dart';
 
+import 'transport_error.dart' if (dart.library.io) 'transport_error_io.dart';
+
 import 'agent_provider.dart';
 import 'messages.dart';
 import 'provider_config.dart';
@@ -479,17 +481,21 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       // The idle timer fired: cancel the transport before failing.
       abortState.timedOut = true;
       abortState.complete();
-      throw _timedOut(error);
+      throw _timedOut(error, true);
     } on http.ClientException catch (error) {
       // A timeout that already fired surfaces as the timeout, even when the
       // abort it triggered raises through a client-injected path (D3).
-      if (abortState.timedOut) throw _timedOut(error);
-      throw _transportFailed(error);
+      if (abortState.timedOut) throw _timedOut(error, true);
+      throw _transportFailed(error, true);
     } on FormatException catch (error) {
       throw ProviderException(
         'Provider response was not valid JSON.',
         cause: error,
       );
+    } catch (error) {
+      if (!isPlatformTransportError(error)) rethrow;
+      if (abortState.timedOut) throw _timedOut(error, true);
+      throw _transportFailed(error, true);
     } finally {
       // No request outlives this loop: every exit releases the trigger so
       // nothing leaks an unresolved abort.
@@ -564,6 +570,9 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     // The relay's request id once this attempt's answer began: a failure
     // after that point names it, one before it names none.
     String? relayRequestId;
+    // Whether the response headers arrived. A timeout or transport failure
+    // before that point had no answer.
+    var answerBegan = false;
     ProviderException failed(ProviderException error) =>
         _withRelayId(error, relayRequestId);
     try {
@@ -581,6 +590,7 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       // One budget over send plus body read, like `.post().timeout` before.
       final response = await () async {
         final streamed = await _client.send(request);
+        answerBegan = true;
         relayRequestId = _relayRequestId(streamed.headers);
         exchange?.noteRelayRequestId(streamed.headers);
         return http.Response.fromStream(streamed);
@@ -589,16 +599,20 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     } on TimeoutException catch (error) {
       abortState.timedOut = true;
       abortState.complete();
-      throw failed(_timedOut(error));
+      throw failed(_timedOut(error, answerBegan));
     } on http.ClientException catch (error) {
       abortState.complete();
-      if (abortState.timedOut) throw failed(_timedOut(error));
-      throw failed(_transportFailed(error));
+      if (abortState.timedOut) throw failed(_timedOut(error, answerBegan));
+      throw failed(_transportFailed(error, answerBegan));
     } catch (error) {
       // The request never opened (for example a token-provider failure):
       // still release the trigger before propagating.
       abortState.complete();
-      rethrow;
+      if (error is ProviderException || !isPlatformTransportError(error)) {
+        rethrow;
+      }
+      if (abortState.timedOut) throw failed(_timedOut(error, answerBegan));
+      throw failed(_transportFailed(error, answerBegan));
     }
   }
 
@@ -640,20 +654,25 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     } on TimeoutException catch (error) {
       abortState.timedOut = true;
       abortState.complete();
-      throw _timedOut(error);
+      throw _timedOut(error, false);
     } on http.ClientException catch (error) {
       abortState.complete();
       // A timeout that already fired surfaces as the timeout, even when the
       // abort it triggered raised the error (D3); a caller abort ends as a
       // cancel; anything else keeps today's transport classification.
-      if (abortState.timedOut) throw _timedOut(error);
+      if (abortState.timedOut) throw _timedOut(error, false);
       if (abortState.callerAborted) return null;
-      throw _transportFailed(error);
+      throw _transportFailed(error, false);
     } catch (error) {
       // The request never opened (for example a token-provider failure):
       // still release the trigger before propagating.
       abortState.complete();
-      rethrow;
+      if (error is ProviderException || !isPlatformTransportError(error)) {
+        rethrow;
+      }
+      if (abortState.timedOut) throw _timedOut(error, false);
+      if (abortState.callerAborted) return null;
+      throw _transportFailed(error, false);
     }
   }
 
@@ -687,16 +706,16 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       onError: (Object error) {
         if (done.isCompleted) return;
         finish();
-        if (error is http.ClientException) {
+        if (error is http.ClientException || isPlatformTransportError(error)) {
           // A timeout that already fired surfaces as the timeout, even when
           // the abort it triggered raised the error (D3); an abort the
           // caller caused ends as a cancel, not an error (FR-008).
           if (abortState.timedOut) {
-            done.completeError(_timedOut(error));
+            done.completeError(_timedOut(error, true));
           } else if (abortState.callerAborted) {
             done.complete(null);
           } else {
-            done.completeError(_transportFailed(error));
+            done.completeError(_transportFailed(error, true));
           }
           return;
         }
@@ -717,7 +736,10 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       finish();
       unawaited(subscription?.cancel());
       done.completeError(
-        _timedOut(TimeoutException('Provider request timed out.', timeout)),
+        _timedOut(
+          TimeoutException('Provider request timed out.', timeout),
+          true,
+        ),
       );
     });
     unawaited(
@@ -997,11 +1019,15 @@ Map<String, Object?> _completionBody(
 
 /// The timeout failure. [error] is usually the [TimeoutException]; when the
 /// D3 guard fires it is the abort-induced [http.ClientException] instead.
-ProviderException _timedOut(Object error) {
+/// [answerBegan] is whether the response headers had arrived.
+ProviderException _timedOut(Object error, bool answerBegan) {
   return ProviderException(
     'Provider request timed out.',
     cause: error,
-    failure: const ProviderFailure(ProviderFailureKind.unavailable),
+    failure: ProviderFailure(
+      ProviderFailureKind.unavailable,
+      noAnswer: !answerBegan,
+    ),
   );
 }
 
@@ -1069,6 +1095,7 @@ ProviderFailure _withRelayRequestId(
     statusCode: failure.statusCode,
     detail: failure.detail,
     relayRequestId: relayRequestId,
+    noAnswer: failure.noAnswer,
   );
 }
 
@@ -1086,14 +1113,17 @@ ProviderException _withRelayId(
   );
 }
 
-ProviderException _transportFailed(http.ClientException error) {
-  final message = error.message;
+ProviderException _transportFailed(Object error, bool answerBegan) {
+  final message = error is http.ClientException
+      ? error.message
+      : error.toString();
   return ProviderException(
     'Provider request failed: $message',
     cause: error,
     failure: ProviderFailure(
       ProviderFailureKind.unavailable,
       detail: message.length <= 200 ? message : message.substring(0, 200),
+      noAnswer: !answerBegan,
     ),
   );
 }

@@ -111,7 +111,37 @@ class _MessageListState extends State<MessageList> {
   var _userDragging = false;
 
   @override
+  void initState() {
+    super.initState();
+    _listen(widget.controller);
+  }
+
+  @override
+  void didUpdateWidget(MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.controller, widget.controller)) return;
+    _unlisten(oldWidget.controller);
+    _listen(widget.controller);
+  }
+
+  void _listen(AgentChatController controller) {
+    if (controller.isDisposed) return;
+    chatSendSignal(controller).addListener(_onSendSignal);
+  }
+
+  void _unlisten(AgentChatController controller) {
+    if (controller.isDisposed) return;
+    chatSendSignal(controller).removeListener(_onSendSignal);
+  }
+
+  void _onSendSignal() {
+    if (!mounted) return;
+    _jump();
+  }
+
+  @override
   void dispose() {
+    _unlisten(widget.controller);
     _scroll.dispose();
     super.dispose();
   }
@@ -291,6 +321,7 @@ class _MessageListState extends State<MessageList> {
             listIndex,
             restoredIds: restoredIds,
           ),
+          noReply: chatRestoredNoReplyIds(widget.controller).contains(entry.id),
         ),
       ),
       ActionEntry() =>

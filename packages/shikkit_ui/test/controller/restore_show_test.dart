@@ -498,13 +498,14 @@ void main() {
       final record = store.records['u1']!;
       final kinds = record.rows.map((row) => row['kind']);
       expect(kinds.toSet(), {'user', 'assistant', 'action'});
-      // The rejected confirmation left no action row at all, and the stopped
-      // turn keeps only its user row: no notice, no partial reply.
+      // The rejected confirmation left no action row at all; the stopped
+      // turn keeps its partial reply with how it ended.
       expect(kinds, [
         'user',
         'action',
         'assistant',
         'user',
+        'assistant',
         'user',
         'assistant',
       ]);
@@ -516,9 +517,14 @@ void main() {
       final assistantRows = record.rows
           .where((row) => row['kind'] == 'assistant')
           .toList();
-      expect(assistantRows.map((row) => row['text']), ['Done.', 'Okay.']);
-      // The stopped partial reply is nowhere in the rows.
-      expect(record.rows.any((row) => row['text'] == 'Partial'), isFalse);
+      expect(assistantRows.map((row) => row['text']), [
+        'Done.',
+        'Partial',
+        'Okay.',
+      ]);
+      expect(assistantRows[1]['ended'], 'stopped');
+      expect(assistantRows[0].containsKey('ended'), isFalse);
+      expect(assistantRows[2].containsKey('ended'), isFalse);
 
       // History carries the shaped tool results, not the raw ones: one for
       // the executed lookup, one for the declined submit call.

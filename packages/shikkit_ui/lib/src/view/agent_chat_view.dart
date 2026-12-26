@@ -10,6 +10,7 @@ import '../controller/quick_reply.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../l10n/shikkit_strings.dart';
 import '../presentation/action_presentation.dart';
+import '../text/reply_blocks.dart';
 import '../theme/agent_chat_theme.dart';
 import 'action_card.dart' show humanizeActionName;
 import 'composer.dart';
@@ -192,11 +193,27 @@ class _AgentChatViewState extends State<AgentChatView> {
       // Flutter 3.38.
       // ignore: deprecated_member_use
       SemanticsService.announce(
-        '${strings.semanticsReplyComplete} ${entry.text}',
+        '${strings.semanticsReplyComplete} ${_spokenReply(entry.text)}',
         direction,
         assertiveness: Assertiveness.polite,
       );
     }
+  }
+
+  String _spokenReply(String text) {
+    final blocks = readReply(text, arriving: false);
+    return blocks
+        .map((block) {
+          final marker = block.marker;
+          if (block.kind == ReplyBlockKind.listItem &&
+              marker != null &&
+              marker != '•') {
+            if (block.text.isEmpty) return marker;
+            return '$marker ${block.text}';
+          }
+          return block.text;
+        })
+        .join('\n');
   }
 
   void _stopWatchingReplies() {
