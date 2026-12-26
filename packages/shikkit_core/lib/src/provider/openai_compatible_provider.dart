@@ -135,6 +135,85 @@ Future<ActivityReportAnswer> postActivityReport(
   }
 }
 
+/// The kit's answer limit for one allowance list: 64 KB.
+const int _allowancesMaxBytes = 64 * 1024;
+
+/// Answers of [getAllowances].
+@internal
+sealed class AllowanceListAnswer {
+  /// Creates an answer.
+  const AllowanceListAnswer();
+}
+
+/// The relay answered [statusCode] with [body].
+@internal
+final class AllowanceListAnswered extends AllowanceListAnswer {
+  /// Creates an answer for a status code and body.
+  const AllowanceListAnswered(this.statusCode, this.body);
+
+  /// HTTP status of the relay's answer.
+  final int statusCode;
+
+  /// UTF-8 body of the answer.
+  final String body;
+}
+
+/// No sign-in: the token call threw, or gave an empty token.
+@internal
+final class AllowanceListNoToken extends AllowanceListAnswer {
+  /// Creates the answer.
+  const AllowanceListNoToken();
+}
+
+/// No answer in time, the caller aborted, or the transport failed.
+@internal
+final class AllowanceListNoAnswer extends AllowanceListAnswer {
+  /// Creates the answer.
+  const AllowanceListNoAnswer();
+}
+
+/// The body exceeded the 64 KB limit.
+@internal
+final class AllowanceListTooLarge extends AllowanceListAnswer {
+  /// Creates the answer.
+  const AllowanceListTooLarge();
+}
+
+/// Whether allowances can be read through [provider].
+///
+/// True only for the kit's own provider in proxy mode. A host's own provider,
+/// or one that wraps the kit's, reads no allowances.
+@internal
+bool providerTakesAllowances(AgentProvider provider) {
+  return provider is OpenAiCompatibleProvider &&
+      provider.config.mode == ProviderMode.proxy;
+}
+
+/// Reads `GET {base}/allowances` through [provider].
+///
+/// Uses the provider's address, HTTP client, extra headers and the
+/// `Authorization` from the token call. No body and no conversation header
+/// are sent. The token call, send and body read race [abort]; when [abort]
+/// wins the answer is [AllowanceListNoAnswer]. A late send or response is
+/// swallowed and its stream cancelled, and the body is counted against
+/// 64 KB while it arrives. Never throws.
+@internal
+Future<AllowanceListAnswer> getAllowances(
+  OpenAiCompatibleProvider provider, {
+  required bool refresh,
+  Future<void>? abort,
+}) {
+  try {
+    return provider._getAllowances(refresh: refresh, abort: abort);
+  } catch (_) {
+    return Future<AllowanceListAnswer>.value(const AllowanceListNoAnswer());
+  }
+}
+
+final Object _allowanceAborted = Object();
+final Object _allowanceTooLarge = Object();
+final Object _allowanceNoAnswer = Object();
+
 /// What crosses between a conversation and this provider for one request.
 ///
 /// Kept in a hidden [Expando] keyed on the [ModelRequest], so [ModelRequest]
@@ -679,6 +758,128 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
       headers['Authorization'] = 'Bearer $token';
     }
     return headers;
+  }
+
+  /// Sends one allowance list request; see [getAllowances].
+  Future<AllowanceListAnswer> _getAllowances({
+    required bool refresh,
+    Future<void>? abort,
+  }) async {
+    Future<Object?> race<T>(Future<T> future) {
+      final done = Completer<Object?>();
+      if (abort != null) {
+        unawaited(
+          abort.then(
+            (_) {
+              if (!done.isCompleted) done.complete(_allowanceAborted);
+            },
+            onError: (Object _, StackTrace _) {
+              if (!done.isCompleted) done.complete(_allowanceAborted);
+            },
+          ),
+        );
+      }
+      unawaited(
+        future.then(
+          (value) {
+            if (!done.isCompleted) done.complete(value);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!done.isCompleted) done.completeError(error, stackTrace);
+          },
+        ),
+      );
+      return done.future;
+    }
+
+    final String token;
+    try {
+      final tokenResult = await race<String?>(_bearerToken(refresh: refresh));
+      if (identical(tokenResult, _allowanceAborted)) {
+        return const AllowanceListNoAnswer();
+      }
+      final value = tokenResult as String?;
+      if (value == null || value.isEmpty) {
+        return const AllowanceListNoToken();
+      }
+      token = value;
+    } catch (_) {
+      return const AllowanceListNoToken();
+    }
+    final headers = <String, String>{...?config.headers};
+    headers['Authorization'] = 'Bearer $token';
+    final request = http.AbortableRequest(
+      'GET',
+      _underBase(config.baseUrl, 'allowances'),
+      abortTrigger: abort,
+    )..headers.addAll(headers);
+    final http.StreamedResponse response;
+    try {
+      final send = _client.send(request);
+      final sent = await race<http.StreamedResponse>(send);
+      if (identical(sent, _allowanceAborted)) {
+        unawaited(
+          send.then((lateResponse) {
+            lateResponse.stream.listen((_) {}, onError: (Object _) {}).cancel();
+          }, onError: (Object _) {}),
+        );
+        return const AllowanceListNoAnswer();
+      }
+      response = sent as http.StreamedResponse;
+    } catch (_) {
+      return const AllowanceListNoAnswer();
+    }
+    final builder = BytesBuilder(copy: false);
+    var total = 0;
+    final done = Completer<Object?>();
+    late StreamSubscription<List<int>> subscription;
+    subscription = response.stream.listen(
+      (chunk) {
+        if (done.isCompleted) return;
+        total += chunk.length;
+        if (total > _allowancesMaxBytes) {
+          done.complete(_allowanceTooLarge);
+          unawaited(subscription.cancel());
+          return;
+        }
+        builder.add(chunk);
+      },
+      onError: (Object error) {
+        if (!done.isCompleted) done.complete(_allowanceNoAnswer);
+      },
+      onDone: () {
+        if (done.isCompleted) return;
+        done.complete(utf8.decode(builder.takeBytes(), allowMalformed: true));
+      },
+      cancelOnError: true,
+    );
+    if (abort != null) {
+      unawaited(
+        abort.then(
+          (_) {
+            if (done.isCompleted) return;
+            done.complete(_allowanceAborted);
+            unawaited(subscription.cancel());
+          },
+          onError: (Object _, StackTrace _) {
+            if (done.isCompleted) return;
+            done.complete(_allowanceAborted);
+            unawaited(subscription.cancel());
+          },
+        ),
+      );
+    }
+    final body = await done.future;
+    if (identical(body, _allowanceAborted)) {
+      return const AllowanceListNoAnswer();
+    }
+    if (identical(body, _allowanceTooLarge)) {
+      return const AllowanceListTooLarge();
+    }
+    if (identical(body, _allowanceNoAnswer)) {
+      return const AllowanceListNoAnswer();
+    }
+    return AllowanceListAnswered(response.statusCode, body as String);
   }
 
   /// Sends one activity report; see [postActivityReport].

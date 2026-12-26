@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.8.0
+  shikkit_ui: ^0.9.0
 ```
 
 ## Create the controller
@@ -168,7 +168,7 @@ When the store does not answer at opening, or the read fails in any other way, t
 
 Call `controller.forgetConversation()` in your sign-out code. It clears the stored record and stops that controller saving; the chat on screen stays as it is, and later turns on that controller save nothing until `startNewChat()`. It works after `dispose()` and in every mode, including `off` when a store was given.
 
-With activity reports on, `forgetConversation()` also ends the reports of that chat: what still waits is dropped, and nothing of that chat is reported from then on, not from an action that ends later. Call it, or `startNewChat()`, before the next user signs in, so that nothing of one user's chat is reported under the next user's token. It works without a store and after `dispose()` too. Closing the chat screen alone does not end the reports.
+With activity reports on, `forgetConversation()` also ends the reports of that chat: what still waits is dropped, and nothing of that chat is reported from then on, not from an action that ends later. It also drops the relay's list of switched-off actions without starting a read, so a new chat at sign-out does not read the list of the user who is leaving. Call it, or `startNewChat()`, before the next user signs in, so that nothing of one user's chat is reported under the next user's token. It works without a store and after `dispose()` too. Closing the chat screen alone does not end the reports.
 
 Do not call `store.clear(key)` directly instead: an open chat saves again after its next turn and the record comes back. `forgetConversation()` is also what stops the saves. With no chat on screen, a controller at `off` can make the call.
 
@@ -228,6 +228,8 @@ Tapping a chip runs the action directly. It does not call the provider. Once the
 A quick reply whose action requires confirmation uses the same card as a model-initiated call.
 
 A chip whose action is currently unavailable — its `availableWhen` returns false, throws, or has not answered yet — is hidden. Availability is read when the bar appears and again after each run, so a chip never offers an action the conversation would refuse. Pass `unavailableQuickReplies: UnavailableQuickReply.disable` on `AgentChatView` or `AgentChatScreen` to show such chips disabled instead of hidden. While a tapped chip's condition is being checked, send, retry, and another tap are ignored, and the typed text stays in the field.
+
+With `relaySwitchesActions` on the conversation (see the `shikkit_core` README), the relay's list of switched-off actions hides a listed chip too, or shows it disabled under `UnavailableQuickReply.disable`. Chips never wait for the relay: they appear as soon as the app's own condition allows, and one goes away when the list arrives. The list is read when the bar appears, after a run, and after a new chat or restore, at most once per 5 minutes; a new chat, a restored chat and `forgetConversation()` drop it. A switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet. The app's own server stays the boundary for an action that must not run.
 
 ```dart
 AgentChatScreen(
@@ -335,6 +337,8 @@ The composer shows Stop while the phase is thinking, responding, or waiting for 
 A turn stopped by the usage limit is not retryable — a retry could only hit the same limit — so the banner shows no Retry button. The banner says the limit is reached (`limitReached`) and, when the relay said when it resets, adds the continue time in the device's local time (`limitReachedUntil`): the localized time under Material localizations (honoring the 24-hour setting), `HH:mm` without them, and the date too when the reset is on a later local day. A reset time already in the past counts as unknown.
 
 When an action succeeded in the turn and the follow-up reply then fails for a reason other than the limit, the banner says the action is done and the assistant cannot reply right now (`actionDoneNoReply` with the action's label) instead of showing the generic error. Retry continues from the action's result without running it again, and the action's card stays done. A declined or failed action alone keeps the generic error, and so does a failed quick reply. The new banner texts are announced with the status-change prefix.
+
+A quick reply refused because its action is unavailable — by the relay's list or by the app's own `availableWhen` — shows `actionUnavailable` ("This service isn't available right now.", or "هذه الخدمة غير متاحة الآن." in Arabic) in place of the general error, with no Retry button. This also applies with `relaySwitchesActions` off. `actionUnavailable` is a required field of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts; the banner message is cleared by the next accepted message or tap and by a new chat. While a tapped quick reply waits for its check (at most 3 seconds), its chip shows an 18 dp progress ring in the primary colour in place of its icon (a static three-quarter ring under reduced motion) with the screen-reader label `runningAction(label)`, and no chip is tappable.
 
 The user can send a new message after any error — a failed or refused quick reply, the step limit, a provider error, or a limit notice — and the transcript is not cleared: earlier messages, partial replies, and notices stay. Sending ends the offer to retry, and `retry()` removes only the failed turn's partial reply and error notice. A spent budget and a signed-out user still block sending.
 

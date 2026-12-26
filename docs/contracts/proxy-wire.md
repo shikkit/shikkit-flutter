@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.7.1 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.8.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -90,7 +90,7 @@ On `401` the app obtains a fresh token and retries the request once. The backend
 
 A relay MUST answer the preflight (`OPTIONS`) for the origins its operator configures. There is no `*` default, because a wildcard with a user token would let any website call the relay for a signed-in user. Responses to an allowed origin MUST expose `X-ShikKit-Request-Id` and `Retry-After` to browser code, otherwise a browser app cannot read the request id or the reset time.
 
-A relay answers a preflight from an allowed origin by allowing the request headers the browser lists in `Access-Control-Request-Headers`, so the extra headers a client may send work in browser apps. It does not use a fixed list. The method allowed stays `POST`. The origin allow-list and the user token remain the protection; a header name is allowed only when it is a valid header-name token. A relay uses at most the first 50 entries of that list and drops any entry longer than 100 characters, as it drops an invalid one; it never answers with an error for this.
+A relay answers a preflight from an allowed origin by allowing the request headers the browser lists in `Access-Control-Request-Headers`, so the extra headers a client may send work in browser apps. It does not use a fixed list. The method allowed is the one of the path: `GET` for switched-off actions, `POST` for the others. The origin allow-list and the user token remain the protection; a header name is allowed only when it is a valid header-name token. A relay uses at most the first 50 entries of that list and drops any entry longer than 100 characters, as it drops an invalid one; it never answers with an error for this.
 
 ## Limits behavior the backend MUST provide
 
@@ -130,6 +130,17 @@ An action runs on the device, so a relay never sees how it ended. A kit can repo
 7. The user is the one in the token. A relay takes no user from the body.
 8. A report is the word of the device, which can lose it or invent it. A relay MUST NOT use it for limits, billing or interaction counting.
 9. A report uses none of the user's allowance and no concurrency slot, and the per-user limit and the kill switch do not refuse it. The token rules (Auth retry) hold. A relay MAY limit how many reports it takes, and answers `429` above it.
+
+## Switched-off actions (optional capability)
+
+A relay can tell a kit which actions are switched off for the signed-in user. Both sides are optional.
+
+1. The kit sends `GET {base}/allowances` with the same `Authorization` as a chat request and the app's `ProviderConfig.headers`. No body. The rules above on path prefixes and on browser origins (CORS) hold for this path too.
+2. A relay that offers it answers `200` with `{"actions_off": ["name", ...]}` and `Cache-Control: no-store`. The list holds the names of all actions this user cannot run now, for whatever reason, and is empty when there are none. A kit ignores names it does not know and fields it does not know. An answer over 64 KB counts as no answer.
+3. A relay that does not offer it answers `404`. The kit then ends the reading for that conversation and drops the list, also after a `503 assistant_disabled`: that relay switches nothing off, so every action runs again.
+4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
+5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
+6. It is a soft control. The app's own server stays the boundary for an action that must not run.
 
 ## Compatibility guarantees
 

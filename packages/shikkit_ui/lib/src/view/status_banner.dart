@@ -228,6 +228,9 @@ class _StatusBannerState extends State<StatusBanner> {
       }
       return (strings.limitReached, true);
     }
+    if (chatRefusedAsUnavailable(controller)) {
+      return (strings.actionUnavailable, true);
+    }
     final doneAction = chatLastDoneAction(controller);
     if (doneAction != null) {
       return (

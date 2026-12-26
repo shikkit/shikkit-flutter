@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.13.0
+  shikkit_core: ^1.14.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -609,6 +609,27 @@ conversation.reportOutcome(
 ```
 
 Call it once, where the outcome is known. The name must have the form of an action name; any other name throws `ArgumentError` while reports are on. The values follow the same rules as those of `reportDetails`. The call returns at once and never waits for the relay, and what it reports goes out with the next run when the relay cannot be reached. While reports are off it does nothing.
+
+## Switched-off actions at the relay
+
+A relay can switch actions off for the signed-in user, for example while a service that an action calls is down. With `relaySwitchesActions: true` the kit reads the relay's list and treats a listed action as one whose `availableWhen` returned false: it is not offered to the model and is refused however it is started, including a quick reply and an app's own call. The setting is off by default.
+
+```dart
+final conversation = AgentConversation(
+  provider: provider,
+  tools: registry,
+  isAuthenticated: signedIn,
+  relaySwitchesActions: true,
+);
+```
+
+- **The list.** The kit sends `GET {base}/allowances` with the chat's own address, sign-in and `ProviderConfig.headers`. It needs `OpenAiCompatibleProvider` in proxy mode: with `ProviderConfig.direct` or a provider the app wrote itself, nothing is read and nothing changes.
+- **What it can do.** The list only switches off. It never makes available an action the app's own `availableWhen` refuses, and it never replaces a confirmation. The assistant is told that a refused action is currently unavailable, and the action is left out of the next model request once the list is known. A request to the model never waits for the list; a refresh control of a restored result follows the same rules as a quick reply.
+- **Fixed times.** One read has 3 seconds (the retry after a `401` is inside it). A usable answer is kept for 5 minutes. After an unusable answer, and after `503 assistant_disabled`, the kit asks again 30 seconds later at the earliest. None of the three is a setting.
+- **How soon a switch takes effect.** The list is read when it is first needed (when quick replies are shown, after a run, and before an action runs) and again when it is needed and older than 5 minutes. A switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet. An open, idle chat does not update by itself.
+- **When the relay cannot help.** Without a usable answer the last list stays in force, and with no list yet actions run. `503 assistant_disabled` switches every action off until the next usable answer, also if the relay stops being reachable in between. A `404` ends the reading for that conversation and drops the list, also after a `503 assistant_disabled`, so every action runs again.
+- **A changed user.** A new chat, a restored history and the call the chat UI makes at sign-out drop the list, and an answer that arrives later for the chat before is ignored.
+- **A soft control.** The app's own server stays the boundary for an action that must not run. A diagnostic of `AvailabilityFailed` for `allowances` is reported once per cause through `CostControls.onDiagnostic`; it holds no token, body or exception text.
 
 ## Conversation store
 

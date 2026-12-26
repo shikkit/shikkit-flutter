@@ -255,6 +255,7 @@ class _AgentChatViewState extends State<AgentChatView> {
               QuickReplyBar(
                 replies: widget.quickReplies,
                 enabled: !_runInProgress(controller.phase),
+                waiting: chatWaitingQuickReply(controller),
                 isActionAvailable: (actionName) =>
                     chatBarActionAvailable(controller, actionName),
                 unavailable: widget.unavailableQuickReplies,

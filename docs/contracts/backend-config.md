@@ -1,4 +1,4 @@
-<!-- contract: config@1.6.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.7.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
@@ -28,15 +28,18 @@ Defines what an operator configures and what a developer can replace. Names are 
 | `USAGE_STORE_PATH` | with `file` | | Persistent file location. |
 | `KILL_SWITCH` | no | `off` | `on` refuses every request. |
 | `KILL_SWITCH_FILE` | no | | When this path exists, every request is refused. |
+| `ACTIONS_OFF` | no | empty | Comma-separated action names switched off for every user. Trimmed, empty entries skipped, each 1 to 64 letters, digits or `_`. Read at start-up; change it by restarting. |
 | `ENVIRONMENT` | no | `production` | `development` enables `static` auth and verbose startup notes. |
 | `BASE_PATH` | no | empty | Path prefix a gateway or reverse proxy keeps, for example `/prefix/v1`. Chat is served at `{BASE_PATH}/chat/completions`. `/healthz` is served at the root and under the prefix. |
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
 | `PORT` | no | `8080` | Listen port. |
 | `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
 
+`ACTIONS_OFF` is served at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store` (`wire.relay` §13). A change needs a restart. It is a soft control: the app's own server stays the boundary for an action that must not run. A kit reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
+
 ### Startup validation
 
-The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer, except `TURN_GRACE_CALLS`, which must be a non-negative integer (`TURN_GRACE_SECONDS` is a positive integer); `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`). The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
+The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer, except `TURN_GRACE_CALLS`, which must be a non-negative integer (`TURN_GRACE_SECONDS` is a positive integer); `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`); an entry of `ACTIONS_OFF` is not 1 to 64 letters, digits or `_` (the message echoes at most 100 characters of the entry). The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
 
 ## Extension interfaces (Dart)
 

@@ -57,6 +57,7 @@ class ShikKitStrings {
     required this.earlierConversation,
     required String pastActionRow,
     required this.refreshLabel,
+    required this.actionUnavailable,
   }) : _runningAction = runningAction,
        _confirmationTitle = confirmationTitle,
        _limitReachedUntil = limitReachedUntil,
@@ -235,6 +236,10 @@ class ShikKitStrings {
   /// Label for the control that runs an earlier action again.
   final String refreshLabel;
 
+  /// Message shown when a quick reply or other run started by the interface
+  /// is refused because its action is unavailable.
+  final String actionUnavailable;
+
   /// Returns a copy with the given values replaced.
   ///
   /// [runningAction], [confirmationTitle], [limitReachedUntil],
@@ -287,6 +292,7 @@ class ShikKitStrings {
     String? earlierConversation,
     String? pastActionRow,
     String? refreshLabel,
+    String? actionUnavailable,
   }) {
     return ShikKitStrings(
       inputHint: inputHint ?? this.inputHint,
@@ -337,6 +343,7 @@ class ShikKitStrings {
       earlierConversation: earlierConversation ?? this.earlierConversation,
       pastActionRow: pastActionRow ?? _pastActionRow,
       refreshLabel: refreshLabel ?? this.refreshLabel,
+      actionUnavailable: actionUnavailable ?? this.actionUnavailable,
     );
   }
 
@@ -387,7 +394,8 @@ class ShikKitStrings {
         newChatLabel == other.newChatLabel &&
         earlierConversation == other.earlierConversation &&
         _pastActionRow == other._pastActionRow &&
-        refreshLabel == other.refreshLabel;
+        refreshLabel == other.refreshLabel &&
+        actionUnavailable == other.actionUnavailable;
   }
 
   @override
@@ -437,6 +445,7 @@ class ShikKitStrings {
     earlierConversation,
     _pastActionRow,
     refreshLabel,
+    actionUnavailable,
   ]);
 
   static String _fill(String pattern, String label) {

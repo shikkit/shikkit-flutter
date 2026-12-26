@@ -308,18 +308,20 @@
     stage('chips', 'quick-reply chips', () =>
       item('enabled · with icons', `<div class="ak-dock pad" style="padding:12px 12px 8px"><div class="ak-lane">${AK.chips({ icons: true })}</div></div>`, 400) +
       item('enabled · text only', `<div class="ak-dock pad" style="padding:12px 12px 8px"><div class="ak-lane">${AK.chips()}</div></div>`, 400) +
-      item('disabled during a run', `<div class="ak-dock pad" style="padding:12px 12px 8px"><div class="ak-lane">${AK.chips({ disabled: true, icons: true })}</div></div>`, 400), { fourUp: true }) +
+      item('disabled during a run', `<div class="ak-dock pad" style="padding:12px 12px 8px"><div class="ak-lane">${AK.chips({ disabled: true, icons: true })}</div></div>`, 400) +
+      item('waiting on a chip', `<div class="ak-dock pad" style="padding:12px 12px 8px"><div class="ak-lane">${AK.chips({ waiting: 1, icons: true })}</div></div>`, 400), { fourUp: true }) +
     cols(
       spec('Chip', [
         ['Size', '40 dp tall · radius 999 · h16 (with icon: start 12) · 4 dp invisible slop above/below = 48 hit'],
         ['Style', '1 dp outlineVariant · transparent fill · labelLarge · onSurface · icon 18 primary'],
-        ['States', 'hover onSurface 8% · pressed 12% · disabled: border 12%, label 38%'],
+        ['States', 'hover onSurface 8% · pressed 12% · disabled: border 12%, label 38% · waiting: disabled style, 18 dp primary spinner in the icon position (also without an icon), all chips disabled, static ¾ ring under reduced motion'],
         ['Max width', '260 dp, ellipsis + tooltip with the full label'],
         ['Scroll', 'start-aligned to the composer edge, 8 dp gap, no scrollbar, end fade 32 dp (mirrors in RTL)']
       ]),
       rules([
         '<b>Disabled is visible, not hidden:</b> the row keeps its height through every run, so the composer never moves.',
         '<b>Optional icons</b> come from the host; when present they are primary-tinted so the row gains a scheme accent without adding a filled surface.',
+        '<b>A waiting chip</b> keeps the disabled style and shows an 18 dp primary spinner in the icon position (also without an icon); under reduced motion it is a static ¾ ring, and every chip is disabled until the check answers.',
         '<b>Long labels</b> (German) ellipsize at 260 dp rather than wrapping — a two-line chip breaks the row rhythm.'
       ])
     ));

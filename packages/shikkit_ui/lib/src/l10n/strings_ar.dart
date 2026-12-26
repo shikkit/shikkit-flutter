@@ -48,4 +48,5 @@ const ShikKitStrings _shikKitStringsAr = ShikKitStrings(
   earlierConversation: 'محادثة سابقة',
   pastActionRow: '{label} · {time}',
   refreshLabel: 'تحديث',
+  actionUnavailable: 'هذه الخدمة غير متاحة الآن.',
 );

@@ -271,6 +271,9 @@
 .ak-chip:active { background: color-mix(in srgb, var(--ak-fg) 12%, transparent); }
 .ak-chip:disabled { cursor: default; background: transparent; border-color: color-mix(in srgb, var(--ak-fg) 12%, transparent); color: color-mix(in srgb, var(--ak-fg) 38%, transparent); }
 .ak-chip:disabled .ic { color: inherit; }
+.ak-chip[data-state="waiting"] { cursor: default; background: transparent; border-color: color-mix(in srgb, var(--ak-fg) 12%, transparent); color: color-mix(in srgb, var(--ak-fg) 38%, transparent); padding-inline-start: var(--ak-sp-3); }
+.ak-chip[data-state="waiting"] .ak-spin { flex: none; border-color: color-mix(in srgb, var(--md-primary) 22%, transparent); border-top-color: var(--md-primary); }
+.ak[data-motion="reduced"] .ak-chip[data-state="waiting"] .ak-spin { animation: none; border-inline-end-color: var(--md-primary); border-bottom-color: var(--md-primary); }
 
 /* ---- 10. empty state ------------------------------------------------------- */
 .ak-empty { container-type: inline-size; display: flex; flex-direction: column; align-items: center; gap: var(--ak-sp-6); padding: var(--ak-sp-8) 0 var(--ak-sp-4); text-align: center; animation: ak-enter var(--ak-d-emphasis) var(--ak-ease-decel) both; }
