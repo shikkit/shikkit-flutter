@@ -7,6 +7,7 @@ import 'package:shikkit_annotations/shikkit_annotations.dart';
 
 import '../activity/activity_reporter.dart';
 import '../activity/activity_reports.dart';
+import '../allowances/relay_allowances.dart';
 import '../budget/budget_guard.dart';
 import '../budget/usage.dart';
 import '../cost/cost_controls.dart';
@@ -235,6 +236,13 @@ class AgentConversation {
   /// reported and nothing throws. Off by default: while they are off no
   /// report and no conversation id is sent or stored, and runs behave as
   /// before.
+  ///
+  /// [relaySwitchesActions], when true, makes the kit read
+  /// `GET {base}/allowances` from the relay and treat a listed action as one
+  /// the app's own availability condition refuses. It is a soft control: the
+  /// app's own server stays the boundary for an action that must not run. It
+  /// needs the kit's own provider in proxy mode; otherwise nothing changes
+  /// and no request is made. Off by default.
   AgentConversation({
     required AgentProvider provider,
     required AgentToolRegistry tools,
@@ -247,16 +255,31 @@ class AgentConversation {
     this.costControls,
     this.currentState,
     this.activityReports,
+    this.relaySwitchesActions = false,
   }) : _provider = provider,
        _tools = tools,
        _isAuthenticated = isAuthenticated {
     _checkAppStateName();
     _reporter = _newReporter();
+    _relayAllowances = relaySwitchesActions && providerTakesAllowances(provider)
+        ? RelayAllowances(
+            provider: provider as OpenAiCompatibleProvider,
+            onDiagnostic: costControls?.onDiagnostic,
+          )
+        : null;
   }
 
   final AgentProvider _provider;
   final AgentToolRegistry _tools;
   final FutureOr<bool> Function() _isAuthenticated;
+
+  /// Whether the kit reads the relay's switched-off action list for this
+  /// conversation. A soft control: the app's own server stays the boundary.
+  final bool relaySwitchesActions;
+
+  /// Reader of the relay's switched-off list, or null when the setting is
+  /// off or the provider is not the kit's own in proxy mode.
+  late final RelayAllowances? _relayAllowances;
 
   /// Sends this conversation's reports. Null while reports are off, and also
   /// for a provider the app wrote itself or a direct connection: then nothing
@@ -652,6 +675,7 @@ class AgentConversation {
         ? conversationId
         : randomHexId(16);
     _reporter?.restart(_conversationId);
+    _relayAllowances?.drop();
   }
 
   /// The form of an outcome name, which is the form of an action name.
@@ -968,11 +992,13 @@ class AgentConversation {
     }
 
     // The approval may have taken time: for a tool that both needs a
-    // confirmation and declares a condition, check the condition again
-    // before the handler runs. A cancel that arrives while the check is
-    // pending ends the run as declined, exactly as the block above does; a
-    // refusal ends as invalid arguments without touching the history.
-    if (tool.needsConfirmation && tool.availableWhen != null) {
+    // confirmation and declares a condition, or while relay switches are
+    // read, check availability again before the handler runs. A cancel that
+    // arrives while the check is pending ends the run as declined, exactly
+    // as the block above does; a refusal ends as invalid arguments without
+    // touching the history.
+    if (tool.needsConfirmation &&
+        (tool.availableWhen != null || _relayAllowances != null)) {
       final allowed = await _approvedActionAvailable(
         tool,
         cancellation: cancellation,
@@ -2283,13 +2309,14 @@ class AgentConversation {
         );
         return;
       }
-      // The approval may have taken time: check the condition again before
+      // The approval may have taken time: check availability again before
       // the handler runs, exactly as an assistant-requested call is checked
-      // before execution. Only a tool that declares a condition is checked,
-      // so no asynchronous step is added otherwise. A cancellation that fires
-      // while the check is pending falls through to the cancellation branch
-      // below, which declines.
-      if (tool.availableWhen != null &&
+      // before execution. Only a tool that declares a condition, or a
+      // conversation reading relay switches, is checked, so no asynchronous
+      // step is added otherwise. A cancellation that fires while the check
+      // is pending falls through to the cancellation branch below, which
+      // declines.
+      if ((tool.availableWhen != null || _relayAllowances != null) &&
           !await _approvedActionAvailable(tool, cancellation: cancellation) &&
           !(streaming && (cancellation?.isCancelled ?? false))) {
         _noteReason(call.id, actionReasonUnavailable);
@@ -2881,13 +2908,14 @@ class AgentConversation {
     var declaresCondition = false;
     for (final tool in _tools.tools) {
       if (tool.availableWhen != null) declaresCondition = true;
-      if (await _conditionAllows(tool)) {
+      if (await _conditionAllows(tool, waitForAllowances: false)) {
         offered.add(tool);
       } else {
         withheld.add(tool);
       }
     }
-    final trackSavings = costControls != null || declaresCondition;
+    final trackSavings =
+        costControls != null || declaresCondition || _relayAllowances != null;
     return _OfferedTools(
       tools: List<AgentTool>.unmodifiable(offered),
       withheldActions: withheld.length,
@@ -2900,7 +2928,26 @@ class AgentConversation {
   ///
   /// A null condition is allowed. A throw fails closed and emits
   /// [AvailabilityFailed] through [emit], which swallows callback errors.
-  Future<bool> _conditionAllows(AgentTool tool) async {
+  /// While relay switches are read, a due read starts first and the app's
+  /// condition runs while it is in flight; only an allowed action waits for
+  /// the read and then asks the same state object this call started with.
+  /// [waitForAllowances] false never waits for that read.
+  Future<bool> _conditionAllows(
+    AgentTool tool, {
+    bool waitForAllowances = true,
+  }) async {
+    final reader = _relayAllowances;
+    if (reader == null) return _ownConditionAllows(tool);
+    final state = reader.state;
+    final pending = reader.readIfDue();
+    final ownAllowed = await _ownConditionAllows(tool);
+    if (!ownAllowed) return false;
+    if (waitForAllowances && pending != null) await pending;
+    return state.allows(tool.name);
+  }
+
+  /// The app's own [AgentTool.availableWhen] condition alone.
+  Future<bool> _ownConditionAllows(AgentTool tool) async {
     final condition = tool.availableWhen;
     if (condition == null) return true;
     try {
@@ -3027,6 +3074,7 @@ class AgentConversation {
 @internal
 void endConversationActivityReports(AgentConversation conversation) {
   conversation._reporter?.endReports();
+  conversation._relayAllowances?.drop();
 }
 
 /// Whether [conversation] must ask [AgentConversation.isActionAvailable]
@@ -3039,8 +3087,80 @@ void endConversationActivityReports(AgentConversation conversation) {
 @internal
 bool actionAvailabilityNeedsCheck(AgentConversation conversation, String name) {
   final tool = conversation._tools[name];
+  if (tool == null) return false;
+  if (tool.availableWhen != null) return true;
+  final reader = conversation._relayAllowances;
+  return reader != null && !reader.state.notOffered;
+}
+
+/// Whether the registered action [name] declares its own
+/// [AgentTool.availableWhen].
+///
+/// Internal, like [actionAvailabilityNeedsCheck]: the chat package keeps only
+/// actions with an own condition in its availability snapshot.
+@internal
+bool actionHasOwnCondition(AgentConversation conversation, String name) {
+  final tool = conversation._tools[name];
   return tool != null && tool.availableWhen != null;
 }
+
+/// Runs the app's own [AgentTool.availableWhen] for [name], with no relay
+/// check and no wait for the relay's list.
+///
+/// An unregistered name answers false. Internal, like
+/// [actionAvailabilityNeedsCheck].
+@internal
+Future<bool> actionOwnConditionAllows(
+  AgentConversation conversation,
+  String name,
+) {
+  final tool = conversation._tools[name];
+  if (tool == null) return Future<bool>.value(false);
+  return conversation._ownConditionAllows(tool);
+}
+
+/// Whether [conversation] reads the relay's switched-off action list.
+///
+/// Internal, like [actionAvailabilityNeedsCheck].
+@internal
+bool relaySwitchesAreRead(AgentConversation conversation) =>
+    conversation._relayAllowances != null;
+
+/// Whether the relay's cached list allows [name] now.
+///
+/// Reads the cache only and never waits for a read in flight. True when no
+/// reader exists. Internal, like [actionAvailabilityNeedsCheck].
+@internal
+bool actionAllowedByRelay(AgentConversation conversation, String name) {
+  final reader = conversation._relayAllowances;
+  return reader == null || reader.allows(name);
+}
+
+/// Starts a read of the relay's list if one is due, without waiting for it.
+///
+/// Does nothing when no reader exists or nothing is due. Internal, like
+/// [actionAvailabilityNeedsCheck].
+@internal
+void readDueRelayList(AgentConversation conversation) {
+  final pending = conversation._relayAllowances?.readIfDue();
+  if (pending != null) unawaited(pending);
+}
+
+/// Changes of the relay's switched-off list, or null when no reader exists.
+///
+/// Internal, like [actionAvailabilityNeedsCheck].
+@internal
+Stream<void>? relayListChanges(AgentConversation conversation) =>
+    conversation._relayAllowances?.changes;
+
+/// Whether [outcome] is the refusal of an action the kit treats as
+/// unavailable: invalid arguments and the fixed unavailable text.
+///
+/// Internal, like [actionAvailabilityNeedsCheck].
+@internal
+bool isActionUnavailableOutcome(ActionOutcome outcome) =>
+    outcome.status == ActionStatus.invalidArguments &&
+    outcome.error == _actionUnavailable;
 
 /// Whether [conversation] currently registers [name] as a read-only
 /// action ([Risk.read]).

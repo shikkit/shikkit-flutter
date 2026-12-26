@@ -14,10 +14,17 @@ export 'src/provider/openai_compatible_provider.dart'
         ActivityReportNoAnswer,
         ActivityReportNoToken,
         ActivityReportWithdrawn,
+        AllowanceListAnswer,
+        AllowanceListAnswered,
+        AllowanceListNoAnswer,
+        AllowanceListNoToken,
+        AllowanceListTooLarge,
         RequestExchange,
         attachRequestExchange,
+        getAllowances,
         postActivityReport,
         providerTakesActivityReports,
+        providerTakesAllowances,
         relayRequestIdOf;
 export 'src/provider/provider_config.dart';
 export 'src/provider/provider_failure.dart'
@@ -39,9 +46,16 @@ export 'src/events/confirmation_decision.dart';
 export 'src/events/turn_cancellation.dart';
 export 'src/loop/agent_conversation.dart'
     hide
+        actionAllowedByRelay,
         actionAvailabilityNeedsCheck,
+        actionHasOwnCondition,
         actionIsReadOnly,
+        actionOwnConditionAllows,
         endConversationActivityReports,
+        isActionUnavailableOutcome,
+        readDueRelayList,
+        relayListChanges,
+        relaySwitchesAreRead,
         whenConversationRunSettled;
 export 'src/persistence/conversation_store.dart';
 export 'src/persistence/stored_conversation.dart'

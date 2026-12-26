@@ -9,8 +9,8 @@ environment:
 resolution: workspace
 
 dependencies:
-  shikkit_core: ^1.13.0
-  shikkit_ui: ^0.8.0
+  shikkit_core: ^1.14.0
+  shikkit_ui: ^0.9.0
   flutter:
     sdk: flutter
 

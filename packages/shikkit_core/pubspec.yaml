@@ -1,6 +1,6 @@
 name: shikkit_core
 description: Provider-agnostic agent loop with tool validation, confirmation gate, and budget guard for in-app AI assistants.
-version: 1.13.0
+version: 1.14.0
 repository: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_core
 homepage: https://github.com/shikkit/shikkit-flutter/tree/main/packages/shikkit_core
 issue_tracker: https://github.com/shikkit/shikkit-flutter/issues
