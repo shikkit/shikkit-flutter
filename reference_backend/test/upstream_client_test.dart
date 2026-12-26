@@ -700,6 +700,7 @@ void main() {
   _estimateOfReplyWithoutUsage();
   _cancelledUnansweredCalls();
   _timeLimitedErrorAnswers();
+  _crlfLineEnds();
 }
 
 // CR-0039: why a provider call failed. The reason is fixed from the status
@@ -1331,6 +1332,256 @@ void _expectProviderKeyOnly(FakeUpstream upstream) {
     final haystack = '${request.headers} ${request.body}';
     expect(haystack.contains(_userToken), isFalse);
   }
+}
+
+// The provider may end stream lines with LF or CRLF, also mixed.
+void _crlfLineEnds() {
+  const textPayload = '{"choices":[{"delta":{"content":"Hi"}}]}';
+  const actionPayload =
+      r'{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+      r'"function":{"name":"add_item","arguments":"{\"a\":1}"}}]}}]}';
+  const usagePayload =
+      '{"id":"chatcmpl-fake","object":"chat.completion.chunk",'
+      '"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5}}';
+
+  String event(String payload, String end) => 'data: $payload$end$end';
+
+  Future<UpstreamUsage> stopAfterTextEvent(List<int> eventBytes) async {
+    final body = StreamController<List<int>>();
+    try {
+      late UpstreamUsage usage;
+      await _runWith(
+        MockClient.streaming(
+          (_, _) async => http.StreamedResponse(body.stream, 200),
+        ),
+        (client) async {
+          final capture = _Capture.start(client.relay(_body(stream: true)));
+          body.add(eventBytes);
+          await _until(() => capture.frames.isNotEmpty);
+          await capture.subscription.cancel();
+          usage = await capture.usage.timeout(const Duration(seconds: 2));
+        },
+      );
+      return usage;
+    } finally {
+      if (!body.isClosed) await body.close();
+    }
+  }
+
+  group('CRLF line ends', () {
+    test(
+      'CRLF events read like LF events and are forwarded unchanged',
+      () async {
+        const payloads = [textPayload, actionPayload, usagePayload, '[DONE]'];
+        final lfWire = utf8.encode(
+          [for (final payload in payloads) event(payload, '\n')].join(),
+        );
+        final lfEvents = [for (final payload in payloads) event(payload, '\n')];
+        final crlfEvents = [
+          for (final payload in payloads) event(payload, '\r\n'),
+        ];
+
+        final (lfFrames, lfUsage) = await _readChunks([lfWire]);
+        expect(lfFrames.join(), utf8.decode(lfWire));
+        expect(utf8.encode(lfFrames.join()), lfWire);
+        expect(lfFrames, lfEvents);
+
+        final body = StreamController<List<int>>();
+        late List<String> crlfFrames;
+        late UpstreamUsage crlfUsage;
+        try {
+          await _runWith(
+            MockClient.streaming(
+              (_, _) async => http.StreamedResponse(body.stream, 200),
+            ),
+            (client) async {
+              final capture = _Capture.start(client.relay(_body(stream: true)));
+              body.add(utf8.encode(crlfEvents.first));
+              await _until(() => capture.frames.isNotEmpty);
+              expect(capture.frames, [crlfEvents.first]);
+              for (final item in crlfEvents.skip(1)) {
+                body.add(utf8.encode(item));
+              }
+              await body.close();
+              await capture.done.timeout(const Duration(seconds: 2));
+              crlfUsage = await capture.usage.timeout(
+                const Duration(seconds: 2),
+              );
+              crlfFrames = capture.frames;
+            },
+          );
+        } finally {
+          if (!body.isClosed) await body.close();
+        }
+
+        expect(crlfFrames, crlfEvents);
+        expect(crlfFrames.join(), crlfEvents.join());
+        expect(_streamPayloads(crlfFrames), _streamPayloads(lfFrames));
+        expect(_streamPayloads(crlfFrames), [
+          jsonDecode(textPayload),
+          jsonDecode(actionPayload),
+          jsonDecode(usagePayload),
+          '[DONE]',
+        ]);
+        for (final usage in [lfUsage, crlfUsage]) {
+          expect(usage.promptTokens, 12);
+          expect(usage.completionTokens, 5);
+          expect(usage.estimated, isFalse);
+        }
+      },
+    );
+
+    test('a CRLF stream gives the same result at any chunking', () async {
+      final wire = utf8.encode(
+        [
+          event('{"choices":[{"delta":{"content":"مرحبا"}}]}', '\r\n'),
+          event('{"choices":[{"delta":{"content":" بالعالم"}}]}', '\r\n'),
+          event(usagePayload, '\r\n'),
+          event('[DONE]', '\r\n'),
+        ].join(),
+      );
+      final expected = utf8.decode(wire);
+      final (unsplitFrames, unsplitUsage) = await _readChunks([wire]);
+      expect(unsplitFrames.join(), expected);
+      expect(unsplitFrames, hasLength(4));
+
+      Future<void> expectSame(List<List<int>> chunks, String label) async {
+        final (frames, usage) = await _readChunks(chunks);
+        expect(frames.join(), expected, reason: label);
+        expect(frames.length, unsplitFrames.length, reason: label);
+        expect(usage.promptTokens, unsplitUsage.promptTokens, reason: label);
+        expect(
+          usage.completionTokens,
+          unsplitUsage.completionTokens,
+          reason: label,
+        );
+        expect(usage.estimated, unsplitUsage.estimated, reason: label);
+        expect(usage.estimated, isFalse, reason: label);
+      }
+
+      for (final size in [1, 2, 3, 7]) {
+        final chunks = <List<int>>[
+          for (var i = 0; i < wire.length; i += size)
+            wire.sublist(i, i + size > wire.length ? wire.length : i + size),
+        ];
+        await expectSame(chunks, 'chunk size $size');
+      }
+      for (var cut = 1; cut < wire.length; cut++) {
+        await expectSame([
+          wire.sublist(0, cut),
+          wire.sublist(cut),
+        ], 'split at $cut');
+      }
+    });
+
+    test('a stopped CRLF reply has the same estimate as one with LF', () async {
+      final lf = await stopAfterTextEvent(
+        utf8.encode(event(textPayload, '\n')),
+      );
+      final crlf = await stopAfterTextEvent(
+        utf8.encode(event(textPayload, '\r\n')),
+      );
+
+      expect(lf.stopped, isTrue);
+      expect(crlf.stopped, isTrue);
+      expect(lf.estimated, isTrue);
+      expect(crlf.estimated, isTrue);
+      expect(crlf.completionTokens, lf.completionTokens);
+      expect(crlf.completionTokens, 1);
+      expect(crlf.promptTokens, lf.promptTokens);
+    });
+
+    test('a mixed LF and CRLF stream forwards each event unchanged', () async {
+      final events = [
+        'data: {"choices":[{"delta":{"content":"one"}}]}\r\n\n',
+        'data: {"choices":[{"delta":{"content":"two"}}]}\n\r\n',
+        event(usagePayload, '\r\n'),
+        event('[DONE]', '\n'),
+      ];
+      final wire = utf8.encode(events.join());
+      final (frames, usage) = await _readChunks([wire]);
+
+      expect(frames, events);
+      expect(frames.join(), utf8.decode(wire));
+      expect(usage.promptTokens, 12);
+      expect(usage.completionTokens, 5);
+      expect(usage.estimated, isFalse);
+    });
+
+    test('a CRLF provider error hides the error and later events', () async {
+      final textCrlf = event(textPayload, '\r\n');
+      final errorCrlf = _errorWire.replaceAll('\n', '\r\n');
+      final wire = utf8.encode(
+        [
+          textCrlf,
+          errorCrlf,
+          event('{"choices":[{"delta":{"content":"later"}}]}', '\r\n'),
+          event('[DONE]', '\r\n'),
+        ].join(),
+      );
+      final (frames, usage) = await _readChunks([wire]);
+
+      _expectRelayError(frames, usage, relayed: true);
+      expect(frames, hasLength(2));
+      expect(frames.first, textCrlf);
+      expect(frames.join().contains('later'), isFalse);
+    });
+
+    test('a split CRLF provider error is hidden at every byte', () async {
+      final textCrlf = event(textPayload, '\r\n');
+      final errorCrlf = _errorWire.replaceAll('\n', '\r\n');
+      final wire = utf8.encode(
+        [
+          textCrlf,
+          errorCrlf,
+          event('{"choices":[{"delta":{"content":"later"}}]}', '\r\n'),
+          event('[DONE]', '\r\n'),
+        ].join(),
+      );
+      for (var cut = 1; cut < wire.length; cut++) {
+        final (frames, usage) = await _readChunks([
+          wire.sublist(0, cut),
+          wire.sublist(cut),
+        ]);
+
+        _expectRelayError(frames, usage, relayed: true);
+        expect(frames, hasLength(2), reason: 'split at $cut');
+        expect(frames.first, textCrlf, reason: 'split at $cut');
+        expect(frames.join().contains('later'), isFalse);
+      }
+    });
+  });
+}
+
+Future<(List<String>, UpstreamUsage)> _readChunks(
+  List<List<int>> chunks,
+) async {
+  late List<String> frames;
+  late UpstreamUsage usage;
+  await _runWith(
+    MockClient.streaming(
+      (_, _) async => http.StreamedResponse(Stream.fromIterable(chunks), 200),
+    ),
+    (client) async {
+      final capture = _Capture.start(client.relay(_body(stream: true)));
+      await capture.done.timeout(const Duration(seconds: 2));
+      usage = await capture.usage.timeout(const Duration(seconds: 2));
+      frames = capture.frames;
+    },
+  );
+  return (frames, usage);
+}
+
+List<Object?> _streamPayloads(List<String> frames) {
+  final result = <Object?>[];
+  for (final frame in frames) {
+    for (final line in frame.split(RegExp(r'\r\n|\r|\n'))) {
+      if (!line.startsWith('data:')) continue;
+      final value = line.substring(5).trim();
+      result.add(value == '[DONE]' ? value : jsonDecode(value));
+    }
+  }
+  return result;
 }
 
 // CR-0040: a stopped or broken reply without usage is estimated from the

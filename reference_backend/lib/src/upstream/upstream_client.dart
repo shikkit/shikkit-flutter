@@ -617,17 +617,26 @@ Future<FailureReason> _quotaOrBusy(
 
 void _drainEvents(List<int> pending, void Function(String frame) emit) {
   while (true) {
-    final split = _separator(pending);
-    if (split < 0) return;
-    final frame = utf8.decode(pending.sublist(0, split + 2));
-    pending.removeRange(0, split + 2);
+    final end = _separator(pending);
+    if (end < 0) return;
+    final frame = utf8.decode(pending.sublist(0, end));
+    pending.removeRange(0, end);
     emit(frame);
   }
 }
 
+/// The exclusive end of the first complete event in [data], or -1.
+///
+/// A blank line ends an event. Lines end with LF or CRLF (a lone CR is not
+/// supported), so an event ends at the first LF followed by LF or by CR LF.
+/// A buffer ending in LF or LF CR waits for more bytes.
 int _separator(List<int> data) {
   for (var i = 0; i < data.length - 1; i++) {
-    if (data[i] == 10 && data[i + 1] == 10) return i;
+    if (data[i] != 10) continue;
+    if (data[i + 1] == 10) return i + 2;
+    if (data[i + 1] == 13 && i + 2 < data.length && data[i + 2] == 10) {
+      return i + 3;
+    }
   }
   return -1;
 }

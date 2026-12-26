@@ -703,7 +703,11 @@ final class RecordRig {
   /// POSTs [body] to the chat path over a raw socket while declaring
   /// [declared] bytes, and returns what the relay wrote back. An HTTP
   /// client refuses to send such a request.
-  Future<RawAnswer> postDeclared(String body, {required int declared}) async {
+  Future<RawAnswer> postDeclared(
+    String body, {
+    required int declared,
+    Map<String, String> headers = const {},
+  }) async {
     final socket = await Socket.connect(
       InternetAddress.loopbackIPv4,
       server.port,
@@ -720,11 +724,15 @@ final class RecordRig {
         if (!closed.isCompleted) closed.complete();
       },
     );
+    final extraHeaders = [
+      for (final entry in headers.entries) '${entry.key}: ${entry.value}\r\n',
+    ].join();
     socket.write(
       'POST $chatPath HTTP/1.1\r\n'
       'host: relay.test\r\n'
       'content-type: application/json\r\n'
       'authorization: Bearer $goodToken\r\n'
+      '$extraHeaders'
       'content-length: $declared\r\n'
       '\r\n'
       '$body',
@@ -2410,6 +2418,46 @@ void _ruleRefusals() {
       expectKeys(record, refusedBeforeBodyKeys);
       expect(rig.spy.admitCalls, 0);
     });
+
+    test(
+      'a declared body over the limit keeps a valid conversation id',
+      () async {
+        final rig = await RecordRig.open(maxRequestBytes: 1024);
+        final answer = await rig.postDeclared(
+          chatBody(),
+          declared: 999999,
+          headers: const {'x-shikkit-conversation-id': 'c1'},
+        );
+        expect(answer.status, 413);
+        expect(errorCode(answer.body), 'request_too_large');
+        final record = await rig.recordFor(answer.requestId!);
+        expect(record, endedAs('refused', reason: 'request_too_large'));
+        expect(record['conversationId'], 'c1');
+        expectKeys(record, {...refusedBeforeBodyKeys, 'conversationId'});
+        expect(rig.spy.admitCalls, 0);
+        expect(record['userId'], isNull);
+      },
+    );
+
+    test(
+      'a declared body over the limit drops an invalid conversation id',
+      () async {
+        final rig = await RecordRig.open(maxRequestBytes: 1024);
+        final answer = await rig.postDeclared(
+          chatBody(),
+          declared: 999999,
+          headers: const {'x-shikkit-conversation-id': 'bad id!'},
+        );
+        expect(answer.status, 413);
+        expect(errorCode(answer.body), 'request_too_large');
+        final record = await rig.recordFor(answer.requestId!);
+        expect(record, endedAs('refused', reason: 'request_too_large'));
+        expect(record, isNot(contains('conversationId')));
+        expectKeys(record, refusedBeforeBodyKeys);
+        expect(rig.spy.admitCalls, 0);
+        expect(record['userId'], isNull);
+      },
+    );
 
     test('a body over the limit as it is read', () async {
       final rig = await RecordRig.open(maxRequestBytes: 32);

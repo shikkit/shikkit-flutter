@@ -159,6 +159,13 @@ Handler createHandler({
       outcome.bodyUnread = true;
 
       final bodyLimit = isEvents ? eventsLimit : config.maxRequestBytes;
+      // The id is kept only when well formed, goes on the request line and
+      // is forwarded nowhere: the upstream client builds its own headers.
+      if (!isEvents) {
+        outcome.conversationId = checkedConversationId(
+          request.headers['x-shikkit-conversation-id'],
+        );
+      }
       final declaredSize = declaredBodySize(request.headers);
       if (declaredSize != null && declaredSize > bodyLimit) {
         return outcome.answered(requestTooLarge());
@@ -177,12 +184,6 @@ Handler createHandler({
           bodyLimit: bodyLimit,
         );
       }
-
-      // The id is kept only when well formed, goes on the request line and
-      // is forwarded nowhere: the upstream client builds its own headers.
-      outcome.conversationId = checkedConversationId(
-        request.headers['x-shikkit-conversation-id'],
-      );
 
       if (killSwitch.isActive()) {
         return outcome.answered(assistantDisabled());
