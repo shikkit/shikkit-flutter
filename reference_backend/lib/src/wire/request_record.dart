@@ -207,6 +207,9 @@ final class ReplyFacts {
   /// usable one beside counts the relay took.
   int? _cachedTokens;
 
+  /// UTF-8 size of the text the model wrote so far. No text is kept.
+  int _writtenBytes = 0;
+
   /// How the reply ended: `complete`, `cut`, `actions` or `filtered`. Null
   /// when the provider gave no finish reason, or one that is not known: it
   /// is never guessed from what the reply contains.
@@ -230,6 +233,11 @@ final class ReplyFacts {
   List<Map<String, Object?>> get actions => [
     for (final call in _calls.values) {'id': call.id, 'name': ?call.name},
   ];
+
+  /// The UTF-8 bytes of the model's text and of the names and arguments of
+  /// the actions it asked for, seen so far. Counted from the already
+  /// decoded strings; the text itself is never kept.
+  int get writtenBytes => _writtenBytes;
 
   /// Observes one decoded stream event. Only its first choice is read.
   void observeStream(Map<Object?, Object?> object) {
@@ -289,13 +297,26 @@ final class ReplyFacts {
   /// first text or tool-call object seen is the first output.
   void _observeReply(Map<Object?, Object?> reply) {
     final content = reply['content'];
-    if (content is String && content.isNotEmpty) _noteFirst();
+    if (content is String) {
+      _observeWritten(content);
+      if (content.isNotEmpty) _noteFirst();
+    }
+    for (final field in const ['refusal', 'reasoning', 'reasoning_content']) {
+      final value = reply[field];
+      if (value is String) _observeWritten(value);
+    }
     final calls = reply['tool_calls'];
     if (calls is List) {
       for (final piece in calls) {
         if (piece is! Map) continue;
         _noteFirst();
         final function = piece['function'];
+        if (function is Map) {
+          final name = function['name'];
+          final arguments = function['arguments'];
+          if (name is String) _observeWritten(name);
+          if (arguments is String) _observeWritten(arguments);
+        }
         _piece(
           piece['index'],
           piece['id'],
@@ -305,6 +326,24 @@ final class ReplyFacts {
     }
     // The old shape of a call, with no id: output, but nothing to list.
     if (reply['function_call'] is Map) _noteFirst();
+  }
+
+  /// Adds the UTF-8 size of [text] to [_writtenBytes] from its UTF-16 code
+  /// units, allocating nothing. Each half of a surrogate pair counts 2, so
+  /// a pair split over two pieces still counts 4 bytes.
+  void _observeWritten(String text) {
+    for (var i = 0; i < text.length; i++) {
+      final unit = text.codeUnitAt(i);
+      if (unit < 0x80) {
+        _writtenBytes += 1;
+      } else if (unit < 0x800) {
+        _writtenBytes += 2;
+      } else if (unit >= 0xD800 && unit <= 0xDFFF) {
+        _writtenBytes += 2;
+      } else {
+        _writtenBytes += 3;
+      }
+    }
   }
 
   /// Notes the first output, once.

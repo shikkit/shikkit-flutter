@@ -697,6 +697,9 @@ void main() {
 
   _failureReasons();
   _streamEndings();
+  _estimateOfReplyWithoutUsage();
+  _cancelledUnansweredCalls();
+  _timeLimitedErrorAnswers();
 }
 
 // CR-0039: why a provider call failed. The reason is fixed from the status
@@ -1330,9 +1333,576 @@ void _expectProviderKeyOnly(FakeUpstream upstream) {
   }
 }
 
+// CR-0040: a stopped or broken reply without usage is estimated from the
+// UTF-8 bytes the model wrote, not from the frames it came in.
+void _estimateOfReplyWithoutUsage() {
+  UpstreamFrame content(String text) => UpstreamFrame({
+    'choices': [
+      {
+        'delta': {'content': text},
+      },
+    ],
+  });
+
+  Map<String, Object?> callFrameData({
+    String? id,
+    String? name,
+    String? arguments,
+  }) => {
+    'choices': [
+      {
+        'delta': {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': ?id,
+              'function': {'name': ?name, 'arguments': ?arguments},
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  void expectEstimate(
+    UpstreamUsage usage,
+    FakeUpstream upstream,
+    int completionTokens,
+  ) {
+    expect(usage.completionTokens, completionTokens);
+    expect(usage.estimated, isTrue);
+    expect(usage.promptTokens, upstream.requests.single.body.length ~/ 4);
+  }
+
+  group('the estimate of a reply without usage', () {
+    test('40 pieces of 5 characters, stopped after the 40th: 50', () async {
+      await _run((upstream, client) async {
+        upstream.setScript([
+          HoldUpstream(frames: [for (var i = 0; i < 40; i++) content('abcde')]),
+        ]);
+        final relay = client.relay(_body(stream: true));
+        final capture = _Capture.start(relay);
+        await _until(() => capture.frames.length == 40);
+        await capture.subscription.cancel();
+        final usage = await capture.usage.timeout(const Duration(seconds: 2));
+
+        expectEstimate(usage, upstream, 50);
+      });
+    });
+
+    test('the same 200 characters in one piece: 50', () async {
+      await _run((upstream, client) async {
+        final usage = await _cancelAfter(
+          upstream,
+          client,
+          HoldUpstream(frames: [content(List.filled(40, 'abcde').join())]),
+        );
+
+        expectEstimate(usage, upstream, 50);
+      });
+    });
+
+    test('Arabic letters count two bytes each: 20 letters -> 10', () async {
+      await _run((upstream, client) async {
+        final arabic = List.filled(20, 'م').join();
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([content(arabic)]),
+        );
+
+        expectEstimate(usage, upstream, 10);
+      });
+    });
+
+    test('a surrogate pair split over two pieces counts 4 bytes', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([
+            _raw('data: {"choices":[{"delta":{"content":"\\ud83d"}}]}\n\n'),
+            _raw('data: {"choices":[{"delta":{"content":"\\ude00"}}]}\n\n'),
+          ]),
+        );
+
+        expectEstimate(usage, upstream, 1);
+      });
+    });
+
+    test(
+      'a half-sent action counts name and arguments as when whole',
+      () async {
+        await _run((upstream, client) async {
+          final (_, whole) = await _read(
+            upstream,
+            client,
+            _sse([
+              UpstreamFrame(
+                callFrameData(
+                  id: 'call_1',
+                  name: 'add_item',
+                  arguments: '{"a":1}',
+                ),
+              ),
+            ]),
+          );
+          expect(whole.estimated, isTrue);
+          expect(whole.completionTokens, 4);
+          expect(whole.promptTokens, upstream.requests.single.body.length ~/ 4);
+        });
+        await _run((upstream, client) async {
+          final (_, split) = await _read(
+            upstream,
+            client,
+            _sse([
+              UpstreamFrame(callFrameData(id: 'call_1', name: 'add_')),
+              UpstreamFrame(callFrameData(name: 'item')),
+              UpstreamFrame(callFrameData(arguments: '{"a":')),
+              UpstreamFrame(callFrameData(arguments: '1}')),
+            ]),
+          );
+          expect(split.estimated, isTrue);
+          expect(split.completionTokens, 4);
+          expect(split.promptTokens, upstream.requests.single.body.length ~/ 4);
+        });
+      },
+    );
+
+    test('a half-sent action with no usable id is counted too', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([
+            UpstreamFrame(callFrameData(id: '', name: 'add_')),
+            UpstreamFrame(callFrameData(name: 'item')),
+            UpstreamFrame(callFrameData(arguments: '{"a":')),
+            UpstreamFrame(callFrameData(arguments: '1}')),
+          ]),
+        );
+
+        expectEstimate(usage, upstream, 4);
+      });
+    });
+
+    test('refusal, reasoning and reasoning_content are counted', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([
+            const UpstreamFrame({
+              'choices': [
+                {
+                  'delta': {
+                    'refusal': 'abcd',
+                    'reasoning': 'efgh',
+                    'reasoning_content': 'ijkl',
+                  },
+                },
+              ],
+            }),
+          ]),
+        );
+
+        expectEstimate(usage, upstream, 3);
+      });
+    });
+
+    test('wrong types and pieces with no text add nothing', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([
+            const UpstreamFrame({
+              'choices': [
+                {
+                  'delta': {'role': 'assistant'},
+                },
+              ],
+            }),
+            const UpstreamFrame({
+              'choices': [
+                {
+                  'delta': {
+                    'content': 5,
+                    'refusal': 5,
+                    'reasoning': 5,
+                    'reasoning_content': 5,
+                  },
+                },
+              ],
+            }),
+            const UpstreamFrame({
+              'choices': [
+                {
+                  'delta': {
+                    'tool_calls': [
+                      {
+                        'index': 0,
+                        'id': 'call_1',
+                        'function': {'name': 5, 'arguments': 5},
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            const UpstreamFrame({
+              'choices': [
+                {
+                  'delta': {
+                    'function_call': {'name': 'add_item', 'arguments': '{}'},
+                  },
+                },
+              ],
+            }),
+            _raw(': ping\n\n'),
+          ]),
+        );
+
+        expectEstimate(usage, upstream, 0);
+      });
+    });
+
+    test(
+      'rounding happens once on the total: 3 pieces of 1 byte -> 1',
+      () async {
+        await _run((upstream, client) async {
+          final (_, usage) = await _read(
+            upstream,
+            client,
+            _sse([content('a'), content('b'), content('c')]),
+          );
+
+          expectEstimate(usage, upstream, 1);
+        });
+      },
+    );
+
+    test('a broken stream without usage uses the same rule', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          DropUpstream(frames: [content('hello')]),
+        );
+
+        expectEstimate(usage, upstream, 2);
+      });
+    });
+
+    test('a silent stream without usage uses the same rule', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          HoldUpstream(frames: [content('hello')]),
+        );
+
+        expectEstimate(usage, upstream, 2);
+      }, idleTimeout: const Duration(milliseconds: 200));
+    });
+
+    test('provider error text after content is not counted', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          _sse([content('Hi'), _errorEvent]),
+        );
+
+        expectEstimate(usage, upstream, 1);
+      });
+    });
+
+    test(
+      'when the usage chunk arrived, the provider numbers are used',
+      () async {
+        await _run((upstream, client) async {
+          final (_, usage) = await _read(
+            upstream,
+            client,
+            UpstreamBehavior.sse(
+              frames: [content('hello world')],
+              promptTokens: 12,
+              completionTokens: 34,
+            ),
+          );
+
+          expect(usage.promptTokens, 12);
+          expect(usage.completionTokens, 34);
+          expect(usage.estimated, isFalse);
+        });
+      },
+    );
+  });
+}
+
+// CR-0040: a provider call the time limit gives up on is cancelled, and a
+// late answer is not left with its body unread.
+void _cancelledUnansweredCalls() {
+  group('an unanswered streamed call is cancelled', () {
+    test(
+      'a send that never completes: aborted at the limit, provider_timeout',
+      () async {
+        Future<void>? abortTrigger;
+        await _runWith(
+          MockClient.streaming((request, _) {
+            abortTrigger = (request as http.Abortable).abortTrigger;
+            return Completer<http.StreamedResponse>().future;
+          }),
+          timeout: const Duration(milliseconds: 200),
+          (client) async {
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerTimeout,
+            );
+            await abortTrigger!.timeout(const Duration(seconds: 1));
+          },
+        );
+      },
+    );
+
+    test(
+      'a late answer after the limit: its body is listened to and cancelled',
+      () async {
+        final body = StreamController<List<int>>();
+        final listened = Completer<void>();
+        final cancelled = Completer<void>();
+        body.onListen = () {
+          if (!listened.isCompleted) listened.complete();
+        };
+        body.onCancel = () {
+          if (!cancelled.isCompleted) cancelled.complete();
+        };
+        addTearDown(() {
+          unawaited(body.close());
+        });
+        final zoneErrors = <Object>[];
+        Object? failure;
+        await runZonedGuarded(() async {
+          try {
+            await _runWith(
+              MockClient.streaming((_, _) async {
+                await Future<void>.delayed(const Duration(milliseconds: 400));
+                return http.StreamedResponse(body.stream, 200);
+              }),
+              timeout: const Duration(milliseconds: 200),
+              (client) async {
+                expect(
+                  await _reasonOf(client, stream: true),
+                  FailureReason.providerTimeout,
+                );
+                await listened.future.timeout(const Duration(seconds: 2));
+                await cancelled.future.timeout(const Duration(seconds: 2));
+              },
+            );
+          } catch (error) {
+            failure = error;
+          }
+        }, (Object error, StackTrace stack) => zoneErrors.add(error));
+        expect(failure, isNull, reason: '$failure');
+        expect(zoneErrors, isEmpty);
+      },
+    );
+  });
+}
+
+// CR-0040: an error answer whose body never ends is bounded by the time
+// limit, keeps the reason of its status, and its call is cancelled.
+void _timeLimitedErrorAnswers() {
+  group('a time-limited error answer', () {
+    test(
+      'status 500 with a body that never ends: provider_down, call aborted',
+      () async {
+        final body = StreamController<List<int>>();
+        final listened = Completer<void>();
+        final cancelled = Completer<void>();
+        body.onListen = () {
+          if (!listened.isCompleted) listened.complete();
+        };
+        body.onCancel = () {
+          if (!cancelled.isCompleted) cancelled.complete();
+        };
+        addTearDown(() {
+          unawaited(body.close());
+        });
+        Future<void>? abortTrigger;
+        await _runWith(
+          MockClient.streaming((request, _) async {
+            abortTrigger = (request as http.Abortable).abortTrigger;
+            return http.StreamedResponse(body.stream, 500);
+          }),
+          timeout: const Duration(milliseconds: 200),
+          (client) async {
+            final stopwatch = Stopwatch()..start();
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerDown,
+            );
+            expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+            await abortTrigger!.timeout(const Duration(seconds: 1));
+            await listened.future.timeout(const Duration(seconds: 1));
+            await cancelled.future.timeout(const Duration(seconds: 1));
+          },
+        );
+      },
+    );
+
+    test(
+      'status 500 with a body ticking every 50 ms: provider_down, call aborted',
+      () async {
+        late StreamController<List<int>> body;
+        Timer? ticker;
+        final cancelled = Completer<void>();
+        body = StreamController<List<int>>(
+          onListen: () {
+            ticker = Timer.periodic(const Duration(milliseconds: 50), (_) {
+              if (!body.isClosed) body.add(utf8.encode('x'));
+            });
+          },
+          onCancel: () {
+            ticker?.cancel();
+            if (!cancelled.isCompleted) cancelled.complete();
+          },
+        );
+        addTearDown(() {
+          ticker?.cancel();
+          unawaited(body.close());
+        });
+        Future<void>? abortTrigger;
+        await _runWith(
+          MockClient.streaming((request, _) async {
+            abortTrigger = (request as http.Abortable).abortTrigger;
+            return http.StreamedResponse(body.stream, 500);
+          }),
+          timeout: const Duration(milliseconds: 200),
+          (client) async {
+            final stopwatch = Stopwatch()..start();
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerDown,
+            );
+            expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+            await abortTrigger!.timeout(const Duration(seconds: 1));
+            await cancelled.future.timeout(const Duration(seconds: 1));
+          },
+        );
+      },
+    );
+
+    test(
+      'status 429 with a body that never ends: provider_busy, call aborted',
+      () async {
+        final body = StreamController<List<int>>();
+        addTearDown(() {
+          unawaited(body.close());
+        });
+        Future<void>? abortTrigger;
+        await _runWith(
+          MockClient.streaming((request, _) async {
+            abortTrigger = (request as http.Abortable).abortTrigger;
+            return http.StreamedResponse(body.stream, 429);
+          }),
+          timeout: const Duration(milliseconds: 200),
+          (client) async {
+            final stopwatch = Stopwatch()..start();
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerBusy,
+            );
+            expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+            await abortTrigger!.timeout(const Duration(seconds: 1));
+          },
+        );
+      },
+    );
+
+    test(
+      'status 429 with chunks trickling faster than the limit: ends at one limit',
+      () async {
+        late StreamController<List<int>> body;
+        Timer? ticker;
+        body = StreamController<List<int>>(
+          onListen: () {
+            ticker = Timer.periodic(const Duration(milliseconds: 280), (_) {
+              if (!body.isClosed) body.add(utf8.encode('{'));
+            });
+          },
+          onCancel: () {
+            ticker?.cancel();
+          },
+        );
+        addTearDown(() {
+          ticker?.cancel();
+          unawaited(body.close());
+        });
+        Future<void>? abortTrigger;
+        await _runWith(
+          MockClient.streaming((request, _) async {
+            abortTrigger = (request as http.Abortable).abortTrigger;
+            return http.StreamedResponse(body.stream, 429);
+          }),
+          timeout: const Duration(milliseconds: 300),
+          (client) async {
+            final stopwatch = Stopwatch()..start();
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerBusy,
+            );
+            expect(
+              stopwatch.elapsed,
+              lessThan(const Duration(milliseconds: 450)),
+            );
+            await abortTrigger!.timeout(const Duration(seconds: 1));
+          },
+        );
+      },
+    );
+  });
+}
+
 int _estimate(String requestBody, List<String> frames) {
-  final relayed = frames.where((frame) => !_isUnavailableFrame(frame)).join();
-  return requestBody.length ~/ 4 + relayed.length ~/ 4;
+  final written = StringBuffer();
+  for (final frame in frames) {
+    if (_isUnavailableFrame(frame)) continue;
+    final payload = _payload(frame);
+    if (!payload.startsWith('{')) continue;
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map) continue;
+    final choices = decoded['choices'];
+    if (choices is! List || choices.isEmpty) continue;
+    final choice = choices.first;
+    if (choice is! Map) continue;
+    final delta = choice['delta'];
+    if (delta is! Map) continue;
+    for (final field in const [
+      'content',
+      'refusal',
+      'reasoning',
+      'reasoning_content',
+    ]) {
+      final value = delta[field];
+      if (value is String) written.write(value);
+    }
+    final calls = delta['tool_calls'];
+    if (calls is List) {
+      for (final call in calls) {
+        if (call is! Map) continue;
+        final function = call['function'];
+        if (function is! Map) continue;
+        final name = function['name'];
+        final arguments = function['arguments'];
+        if (name is String) written.write(name);
+        if (arguments is String) written.write(arguments);
+      }
+    }
+  }
+  final bytes = utf8.encode(written.toString()).length;
+  return requestBody.length ~/ 4 + (bytes + 3) ~/ 4;
 }
 
 bool _isUnavailableFrame(String frame) {

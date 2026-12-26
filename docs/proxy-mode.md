@@ -233,7 +233,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.9.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.10.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -337,7 +337,8 @@ A relay answers a preflight from an allowed origin by allowing the request heade
 | Window and reset | Fixed windows; `reset_at` is the end of the current window. |
 | Overshoot | One in-flight request may finish past the limit, plus the turn-grace requests of a turn already admitted (see Turn grace); the next user message is refused. The maximum overshoot MUST be documented by the implementation. |
 | Turn grace | When a request whose last message has role `user` is admitted under the per-user limit, the same user's following requests whose last message is a tool result are admitted even if the per-user limit is reached, up to 4 of them within 120 seconds of that admission. A new admitted user message starts a new allowance. Grace never passes authentication, the kill switch, the size limits, the concurrency limit or a tenant-level limit (`tenant_limit_reached`). A relay documents its values; 0 calls turns grace off. Every accepted request whose last message is a tool result uses one place, also while the user is still under the limit, and also a background request of that shape (the kit's history summary). |
-| Aborted streams | Usage MUST still be counted (estimate if the provider's usage never arrived). |
+| Aborted streams | Usage is still counted. When the provider's usage never arrived, the completion tokens are estimated from what the model wrote: the UTF-8 bytes of its text and of the names and arguments of the actions it asked for, divided by 4 and rounded up. The JSON and the stream format around them are never counted. |
+| A provider call the relay gives up on | When a time limit of the relay ends a provider call, the relay cancels that call and frees the user's slot. This holds before the first byte, during a reply, and while the relay reads an error answer. |
 | Kill switch | While active, every request is refused with `assistant_disabled`. A relay that admits only listed users answers a user outside the list with the same code. |
 
 ## Client transport security
@@ -350,8 +351,8 @@ An action runs on the device, so a relay never sees how it ended. A kit can repo
 
 1. The kit sends `POST {base}/events` with `Content-Type: application/json` and the same `Authorization` as a chat request. A relay that offers reports answers `202` with no body when it took them. The rules above on path prefixes and on browser origins (CORS) hold for this path too.
 2. A relay that does not offer reports answers `404`. The kit then sends no more reports in that conversation, and the chat is not affected.
-3. The body is `{"client": {...}, "events": [...]}` with 1 to 50 events and at most 64 KB. `client` is optional and says where the events come from: `kit` (name and version, for example `flutter/1.13.0`), `app_version`, `platform` (`android`, `ios`, `web`, `macos`, `windows` or `linux`) and `language` (a language tag), each 1 to 64 printable ASCII characters. It holds no device id, device model or system version. A larger body is refused with `413`, and a body of another shape with `400`. A relay ignores event types and fields it does not know, and a field whose value breaks a rule below, and still takes the rest.
-4. Every event has `id` (random), `type`, `conversation_id` (`conversation.events`; the form of the header above) and `age_ms`: how many milliseconds before the sending it happened, so a wrong device clock does no harm. A relay that stores events counts an `id` once. An event of a run also has `turn_id`. A `tool_call_id` can repeat in one conversation, so an action is known by its `turn_id` and `tool_call_id` together. An id is 1 to 200 printable ASCII characters; an event without a valid `id`, `type`, `conversation_id` or `age_ms` is ignored.
+3. The body is `{"client": {...}, "events": [...]}` with 1 to 50 events and at most 64 KB. `client` is optional and says where the events come from: `kit` (name and version, for example `flutter/1.13.0`), `app_version`, `platform` (`android`, `ios`, `web`, `macos`, `windows` or `linux`) and `language` (a language tag), each 1 to 64 printable ASCII characters (0x20 to 0x7E). It holds no device id, device model or system version. A larger body is refused with `413`, and a body of another shape with `400`. A relay ignores event types and fields it does not know, and a field whose value breaks a rule below, and still takes the rest.
+4. Every event has `id` (random), `type`, `conversation_id` (`conversation.events`; the form of the header above) and `age_ms`: how many milliseconds before the sending it happened, so a wrong device clock does no harm. A relay that stores events counts an `id` once. An event of a run also has `turn_id`. A `tool_call_id` can repeat in one conversation, so an action is known by its `turn_id` and `tool_call_id` together. An id is 1 to 200 printable ASCII characters (0x20 to 0x7E); an event without a valid `id`, `type`, `conversation_id` or `age_ms` is ignored.
 5. The types are:
    - `action`, when an action ended: `tool_call_id`, `action` (its name), `origin` (`assistant` or `quick_reply`), `status` (`succeeded`, `failed`, `declined` or `invalid_arguments`), and when they apply `returned` (`succeeded`, `failed` or `unknown`: the outcome the action declared for the result it returned), `stopped` (`true` when a stop by the user kept the action from running, with a confirmation open or not, so it is not taken for a refusal), `run_ms`, `confirm_ms` (how long the user took to answer), and for `invalid_arguments` a `reason` (`unknown_action`, `unavailable` or `bad_arguments`). It may have `details` and content (rule 6).
    - `turn`, when a run ended: `stop_reason` (in snake case, for example `max_steps`; a quick reply whose action failed, or was refused before it ran, ends with `action_failed`, because no model was called and `provider_error` would show an outage that did not happen; one that was declined, stopped or signed out keeps its own reason), and when they apply `failure` (`limit_reached`, `unauthenticated` or `unavailable`) and `request_ids` (the relay's request ids of the model calls of the run, a failed one included).
@@ -404,7 +405,7 @@ A relay that records its requests writes one record for every chat request, answ
 `outcome` is one of:
 
 - `completed`: the reply was sent to its end, whatever `ending` says.
-- `stopped`: the client closed the connection before the end. The user pressed stop, the app was closed or the connection was lost; the relay cannot tell which. It is not a failure. Tokens used until then count.
+- `stopped`: the client closed the connection before the end. The user pressed stop, the app was closed or the connection was lost; the relay cannot tell which. It is not a failure. Tokens used until then count. A stop is recorded as `stopped` only when the relay can notice it; when the provider sends nothing, the record says how the relay's own work ended.
 - `refused`: the relay did not call the provider because of a rule. `reason` is the error code of the answer.
 - `failed`: something broke. `reason` is one of these nine:
 
@@ -426,7 +427,7 @@ A `name` is recorded only when the request offered that action in `tools`. Any o
 
 The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude.
 
-A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats.
+A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats: such a request is `completed` below status 400 and `refused` from 400 up, whatever the cause.
 
 ## Compatibility guarantees
 

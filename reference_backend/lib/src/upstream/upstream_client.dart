@@ -22,7 +22,9 @@ final class UpstreamUsage {
   /// Prompt tokens, or request characters ÷ 4 when [estimated].
   final int promptTokens;
 
-  /// Completion tokens, or relayed characters ÷ 4 when [estimated].
+  /// Completion tokens, or when [estimated] the UTF-8 bytes of the model's
+  /// text and of the names and arguments of its actions, divided by 4 and
+  /// rounded up.
   final int completionTokens;
 
   /// True when these counts were not taken from a provider usage object.
@@ -109,7 +111,9 @@ final class UpstreamClient {
   /// Upstream origin. Requests go to `{baseUrl}/chat/completions`.
   final Uri baseUrl;
 
-  /// How long [complete] may wait for the provider.
+  /// How long the relay waits for a non-streamed reply, for the answer to a
+  /// streamed request, and for an error answer. A call it gives up on is
+  /// cancelled.
   final Duration timeout;
 
   /// Maximum gap between stream bytes.
@@ -245,7 +249,8 @@ final class UpstreamClient {
   }) async {
     final abort = Completer<void>();
     final encoded = jsonEncode(body);
-    final emitted = <String>[];
+    final reply = facts ?? ReplyFacts();
+    var forwarded = false;
     var sawUsage = false;
     var sawDone = false;
     var sawData = false;
@@ -303,7 +308,7 @@ final class UpstreamClient {
         promptTokens: promptTokens,
         completionTokens: completionTokens,
         estimated: estimated,
-        relayed: _relayed(stop, emitted, sawData),
+        relayed: _relayed(stop, forwarded, sawData),
         failed: failed,
         failure: failure,
         stopped: stop == _Stop.cancelled && failure == null && !sawDone,
@@ -319,7 +324,7 @@ final class UpstreamClient {
       usage.complete(
         usageOf(
           encoded.length ~/ 4,
-          emitted.join().length ~/ 4,
+          (reply.writtenBytes + 3) ~/ 4,
           estimated: true,
         ),
       );
@@ -328,6 +333,7 @@ final class UpstreamClient {
     // Ends a relay that threw: the caller is answered and the usage is
     // completed. A stream the provider accepted ends as a reply that broke.
     void endCall() {
+      if (!abort.isCompleted) abort.complete();
       if (!established.isCompleted) established.complete(false);
       if (accepted) endStream();
       finish();
@@ -335,18 +341,42 @@ final class UpstreamClient {
     }
 
     try {
-      final response = await _http
-          .send(_request(body, abort.future))
-          .timeout(timeout);
+      final answer = _http.send(_request(body, abort.future));
+      final response = await answer.timeout(
+        timeout,
+        onTimeout: () {
+          // A late answer still needs its body read and closed, so its
+          // connection is not left open.
+          unawaited(
+            answer.then((late) {
+              final subscription = late.stream.listen(
+                null,
+                onError: (Object _) {},
+              );
+              unawaited(subscription.cancel());
+            }, onError: (Object _) {}),
+          );
+          throw TimeoutException('upstream request timed out', timeout);
+        },
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        // Fixed before the body is touched, so a drain that fails cannot
+        // Fixed before the body is touched, so a read that fails cannot
         // change it.
         failure = response.statusCode == 429
-            ? await _quotaOrBusy(response.stream, timeout)
+            ? await _quotaOrBusy(
+                response.stream,
+                timeout,
+              ).timeout(timeout, onTimeout: () => FailureReason.providerBusy)
             : _reasonForStatus(response.statusCode);
         if (response.statusCode != 429) {
-          await response.stream.drain<void>();
+          final body = response.stream.listen(null, cancelOnError: true);
+          try {
+            await body.asFuture<void>().timeout(timeout);
+          } finally {
+            unawaited(body.cancel());
+          }
         }
+        if (!abort.isCompleted) abort.complete();
         if (!established.isCompleted) established.complete(false);
         finish();
         if (!frames.isClosed) await frames.close();
@@ -405,7 +435,7 @@ final class UpstreamClient {
                   stopReading();
                   return;
                 }
-                facts?.observeStream(object);
+                reply.observeStream(object);
                 final usage = object['usage'];
                 if (usage is! Map) continue;
                 final promptTokens = usage['prompt_tokens'];
@@ -416,13 +446,13 @@ final class UpstreamClient {
                   sawUsage = true;
                   // The counts are taken, so the cached part beside them
                   // can be read.
-                  facts?.observeUsage(usage, promptTokens: promptTokens);
+                  reply.observeUsage(usage, promptTokens: promptTokens);
                 }
               }
               if (payloads.any((payload) => payload.isNotEmpty)) {
                 sawData = true;
               }
-              emitted.add(frame);
+              forwarded = true;
               if (!frames.isClosed) frames.add(frame);
             });
           } catch (_) {
@@ -602,8 +632,8 @@ int _separator(List<int> data) {
   return -1;
 }
 
-bool _relayed(_Stop stop, List<String> emitted, bool sawData) {
-  if (stop == _Stop.cancelled) return emitted.isNotEmpty;
+bool _relayed(_Stop stop, bool forwarded, bool sawData) {
+  if (stop == _Stop.cancelled) return forwarded;
   return sawData;
 }
 
