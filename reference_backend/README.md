@@ -95,7 +95,54 @@ A wildcard in the host of an entry, such as `https://*.example.com`, stops the r
 
 ## Request ids and logs
 
-Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`. The line contains the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request that was accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed (each key is absent on every other request) — and never the token, the provider key, or message text. A report that was taken also writes one `"record":"activity"` line per event (see Activity reports). Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
+Every response, success or failure, carries `X-ShikKit-Request-Id`: 24 lower-case hex characters chosen at random per request. The process writes one JSON line per request to stdout with the same `requestId`, and never the token, the provider key, the excluded request headers, or message, reply, argument, result or provider error text. A report that was taken also writes one `"record":"activity"` line per event (see Activity reports). Correlate any complaint with the log by that id. Embedders that call `startServer` pass their own `logger`.
+
+The request line holds these fields. A field that does not apply or is not known is left out or null.
+
+| Field | Meaning |
+|---|---|
+| `requestId` | The same id as the `X-ShikKit-Request-Id` response header |
+| `time` | When the request arrived, in UTC |
+| `userId` | The user of the token; null when there is none |
+| `conversationId` | The `X-ShikKit-Conversation-Id` of a chat request, when well formed |
+| `request` | `message`, `continuation` or `summary`, or `other` for a request that is not a chat request |
+| `model` | The model the relay asked the provider for |
+| `promptTokens`, `cachedTokens`, `completionTokens` | As the provider counted them; `cachedTokens` is the part of `promptTokens` read from its cache |
+| `estimated` | `true` when the relay had to estimate the tokens |
+| `status` | The HTTP status of the answer |
+| `outcome`, `reason` | How the request ended and why |
+| `ending` | How the reply ended: `complete`, `cut` (token limit), `actions` (the model asked for actions) or `filtered` (the provider blocked it) |
+| `actions` | The actions the model asked for: `id`, and `name` only when the request offered that action in `tools` |
+| `firstMs`, `latencyMs` | From arrival to the first text or action, and to the end of the answer |
+
+The four outcomes:
+
+- `completed`: the reply was sent to its end, whatever `ending` says.
+- `stopped`: the client closed the connection before the end. The user pressed stop, the app was closed or the connection was lost; the relay cannot tell which. It is not a failure, and tokens used until then count. The relay notices a closed client only when it next has something to send, so it cannot notice one while it waits for a reply that is not streamed, or while a streamed reply is silent: such a record says how the relay's own work ended, for example `completed` or `provider_timeout`.
+- `refused`: the relay did not call the provider because of a rule. `reason` is the error code the app got.
+- `failed`: something broke. `reason` is one of these nine:
+
+| `reason` | Meaning | What the operator does |
+|---|---|---|
+| `provider_key` | The provider refused the key | Check or rotate `PROVIDER_API_KEY` |
+| `provider_quota` | The provider account has no credit left | Add credit or raise the provider plan |
+| `provider_busy` | The provider refused because of too many requests | Check the provider's rate limits or retry later |
+| `provider_rejected` | The provider refused the request itself, for example an unknown model | Check `MODEL` and the request rules |
+| `provider_down` | The provider could not be reached or answered with an error of its own | Check the provider's status and the network from the relay |
+| `provider_timeout` | The provider did not answer in time, or went silent in a reply | Check provider latency and `UPSTREAM_TIMEOUT_SECONDS` / `STREAM_IDLE_TIMEOUT_SECONDS` |
+| `reply_broken` | The reply broke off, carried an error, or could not be read | Check the provider's stream and the relay's upstream connection |
+| `auth_unavailable` | The token could not be checked | Check the verifier configuration (`JWKS_URL`, `JWT_HS256_SECRET`, or the custom verifier) |
+| `relay_error` | The relay itself failed, for example its usage store | Check the relay's process and store logs |
+
+The record holds no text of a message, a reply, an argument, a result or a provider error. A `name` is recorded only when the request offered that action in `tools`; any other name is the model's text, so only the call's `id` is kept. To tell `provider_quota` from `provider_busy`, the relay may read the provider's error code on a 429 answer, bounded; it never records the provider's text.
+
+An example line:
+
+```json
+{"requestId":"9f2c4a1b7d3e8a60b5c1d2e3","time":"2026-12-26T10:15:02.114Z","userId":"user-1","request":"message","model":"server-model","status":200,"outcome":"completed","promptTokens":812,"cachedTokens":640,"completionTokens":41,"estimated":false,"ending":"actions","actions":[{"id":"call_1","name":"add_item"}],"firstMs":420,"latencyMs":1180,"conversationId":"c1"}
+```
+
+Join a request line with the activity lines of its conversation by `conversationId` and `conversation_id`, and with the `request_ids` of a `turn` event. Read `outcome` and `reason` where you read `kind`: `kind` is no longer written.
 
 ## Activity reports
 
@@ -117,7 +164,7 @@ The log has one line per event taken, told apart from a request line by `"record
 - Only fields that passed their check are written. A field of an event that is unknown, or whose value breaks its rule, is left out and the rest of the event is kept. An event of a type the relay does not know, or without a valid `id`, `type`, `conversation_id` or `age_ms`, is ignored. A report of the right shape whose events were all ignored is still `202`.
 - `client` is left out when the block is missing, is not an object, or has no valid field.
 - `arguments`, `result` and `content_cut` are never written, whatever the app sent. The relay keeps no content of a report at all.
-- The request line of a report is as any other: `status: 202`, `kind: "ok"`, the token usage fields null.
+- The request line of a report is as any other: `status: 202`, `request: "other"`, `outcome: "completed"`, the token usage fields null.
 
 To read the log:
 
