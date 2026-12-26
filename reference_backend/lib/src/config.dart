@@ -29,9 +29,11 @@ final class BackendConfig {
     required this.port,
     required this.basePath,
     required Set<String> corsAllowedOrigins,
+    required Set<String> actionsOff,
     required List<String> validationErrors,
   }) : _validationErrors = List.unmodifiable(validationErrors),
-       corsAllowedOrigins = Set.unmodifiable(corsAllowedOrigins);
+       corsAllowedOrigins = Set.unmodifiable(corsAllowedOrigins),
+       actionsOff = Set.unmodifiable(actionsOff);
 
   /// Reads [env] without throwing. Call [validate] for startup failures.
   factory BackendConfig.fromEnvironment(Map<String, String> env) {
@@ -143,6 +145,7 @@ final class BackendConfig {
       port: _positive(env, 'PORT', 8080, errors),
       basePath: _basePath(env, errors),
       corsAllowedOrigins: _corsAllowedOrigins(env, errors),
+      actionsOff: _actionsOff(env, errors),
       validationErrors: errors,
     );
   }
@@ -231,6 +234,10 @@ final class BackendConfig {
   /// `scheme://host[:port]`. Empty when no browser origin is allowed.
   final Set<String> corsAllowedOrigins;
 
+  /// Ordered action names from `ACTIONS_OFF`, published at `/allowances`.
+  /// Empty when no action is switched off.
+  final Set<String> actionsOff;
+
   final List<String> _validationErrors;
 
   /// Startup problems. Each message names the setting and no secret value.
@@ -284,6 +291,30 @@ String _basePath(Map<String, String> env, List<String> errors) {
     return '';
   }
   return value;
+}
+
+/// Action names from `ACTIONS_OFF` in configured order.
+final RegExp _actionName = RegExp(r'^[a-zA-Z0-9_]{1,64}$');
+
+Set<String> _actionsOff(Map<String, String> env, List<String> errors) {
+  final raw = env['ACTIONS_OFF'];
+  if (raw == null || raw.trim().isEmpty) return const {};
+  final names = <String>{};
+  for (final entry in raw.split(',')) {
+    final trimmed = entry.trim();
+    if (trimmed.isEmpty) continue;
+    if (!_actionName.hasMatch(trimmed)) {
+      var echo = trimmed;
+      if (echo.length > 100) echo = echo.substring(0, 100);
+      errors.add(
+        'ACTIONS_OFF has an invalid entry: '
+        'use action names 1 to 64 letters, digits or "_". Entry: $echo',
+      );
+      continue;
+    }
+    names.add(trimmed);
+  }
+  return names;
 }
 
 Set<String> _corsAllowedOrigins(Map<String, String> env, List<String> errors) {

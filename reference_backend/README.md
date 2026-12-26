@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.6.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.7.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -30,6 +30,7 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `USAGE_STORE_PATH` | with `file` | | Persistent file location. |
 | `KILL_SWITCH` | no | `off` | `on` refuses every request. |
 | `KILL_SWITCH_FILE` | no | | When this path exists, every request is refused. |
+| `ACTIONS_OFF` | no | empty | Comma-separated action names switched off for every user. Trimmed, empty entries skipped, each 1 to 64 letters, digits or `_`. Read at start-up; change it by restarting. |
 | `ENVIRONMENT` | no | `production` | `development` enables `static` auth and verbose startup notes. |
 | `BASE_PATH` | no | empty | Path prefix a gateway or reverse proxy keeps, for example `/prefix/v1`. Chat is served at `{BASE_PATH}/chat/completions`. `/healthz` is served at the root and under the prefix. |
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
@@ -37,6 +38,8 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
 
 For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency.
+
+`ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
 
 Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
@@ -82,7 +85,7 @@ A file usage store needs a path the process can write. Mount a directory owned b
 
 ## Behind a gateway
 
-Set `BASE_PATH` when a gateway or reverse proxy forwards only a subtree to the relay, for example `/prefix/v1`. Chat is then served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, and the health check at both `/healthz` (kept at the root for container and orchestrator probes that hit the process directly) and `/prefix/v1/healthz`. With no prefix set, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is simply a prefix the operator chose; the client does not know about version segments and appends `/chat/completions` to whatever `baseUrl` it is configured with. The scheme of `baseUrl` is a client rule: a proxy configuration, built with `ProviderConfig.proxy` or `ProviderConfig(...)` without an API key, accepts `http` or `https` only and refuses any other scheme at construction.
+Set `BASE_PATH` when a gateway or reverse proxy forwards only a subtree to the relay, for example `/prefix/v1`. Chat is then served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, the list of switched-off actions at `/prefix/v1/allowances`, and the health check at both `/healthz` (kept at the root for container and orchestrator probes that hit the process directly) and `/prefix/v1/healthz`. With no prefix set, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is simply a prefix the operator chose; the client does not know about version segments and appends `/chat/completions` to whatever `baseUrl` it is configured with. The scheme of `baseUrl` is a client rule: a proxy configuration, built with `ProviderConfig.proxy` or `ProviderConfig(...)` without an API key, accepts `http` or `https` only and refuses any other scheme at construction.
 
 ## Browser apps
 
@@ -122,6 +125,15 @@ To read the log:
 - An action is known by `turn_id` and `tool_call_id` together; a `tool_call_id` alone can repeat in one chat.
 - Count an event once by its `id`, because the kit can send it twice.
 - A report is the word of the device, which can lose it or invent it. Use it to count and to look for problems, never for a limit, a bill or a decision the user sees.
+
+## Switched-off actions
+
+`ACTIONS_OFF` names the actions the relay tells kits are switched off for every user, for example `ACTIONS_OFF=name_a,name_b`. It is read at start-up, so a change needs a restart.
+
+- **What is answered.** `GET {BASE_PATH}/allowances` is served under the same path rules as chat. A signed-in user who is on the allow list gets `200` with `Content-Type: application/json`, `Cache-Control: no-store`, and `{"actions_off": [...]}` in the order configured, with repeats removed. No valid token is `401 unauthenticated`; the kill switch, a user outside `ALLOWLIST` or a failed verifier is `503` (`assistant_disabled` or `auth_unavailable`). Any other method is `405` with an empty body.
+- **What it costs.** Nothing: the usage store, the concurrency cap and turn grace are not asked, and the request is not refused over the limit.
+- **How soon it takes effect.** It is a soft control: the app's own server stays the boundary for an action that must not run. A kit reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
+- **Bad entries.** An entry that is not 1 to 64 letters, digits or `_` stops the process at start-up, naming `ACTIONS_OFF` and echoing at most 100 characters of the entry.
 
 ## Requests without a token
 

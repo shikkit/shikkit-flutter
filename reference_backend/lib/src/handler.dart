@@ -51,6 +51,7 @@ Handler createHandler({
   );
   final chatPath = '${config.basePath}/chat/completions';
   final eventsPath = '${config.basePath}/events';
+  final allowancesPath = '${config.basePath}/allowances';
   final healthPath = '${config.basePath}/healthz';
   // A report is capped at the contract's size, and lower when the operator
   // set a smaller body cap.
@@ -99,7 +100,8 @@ Handler createHandler({
       }
       final isChat = path == chatPath || path == '$chatPath/';
       final isEvents = path == eventsPath || path == '$eventsPath/';
-      if (!isChat && !isEvents) {
+      final isAllowances = path == allowancesPath || path == '$allowancesPath/';
+      if (!isChat && !isEvents && !isAllowances) {
         outcome
           ..status = 404
           ..kind = 'not_found';
@@ -116,6 +118,63 @@ Handler createHandler({
           ..status = 405
           ..kind = 'not_found';
         return Response(405);
+      }
+      if (isAllowances) {
+        if (request.method != 'GET') {
+          outcome
+            ..status = 405
+            ..kind = 'not_found';
+          return Response(405);
+        }
+        if (killSwitch.isActive()) {
+          outcome
+            ..status = 503
+            ..kind = 'disabled';
+          return assistantDisabled();
+        }
+        final token = _bearer(request);
+        if (token == null) {
+          outcome
+            ..status = 401
+            ..kind = 'unauthenticated';
+          return unauthenticated();
+        }
+        final VerifiedUser? user;
+        try {
+          user = await verifier.verify(token);
+        } catch (_) {
+          outcome
+            ..status = 503
+            ..kind = 'auth_unavailable'
+            ..userId = null;
+          return authUnavailable();
+        }
+        if (user == null) {
+          outcome
+            ..status = 401
+            ..kind = 'unauthenticated';
+          return unauthenticated();
+        }
+        outcome.userId = user.id;
+        if (!allowlist.admits(user.id)) {
+          outcome
+            ..status = 503
+            ..kind = 'disabled';
+          return assistantDisabled();
+        }
+        outcome
+          ..status = 200
+          ..kind = 'ok';
+        return Response(
+          200,
+          body: jsonEncode({
+            'actions_off': [...config.actionsOff],
+          }),
+          headers: const {
+            'content-type': 'application/json',
+            'cache-control': 'no-store',
+          },
+        );
       }
       if (request.method != 'POST') {
         outcome
@@ -631,7 +690,10 @@ Response _withWireHeaders(
     headers['access-control-expose-headers'] =
         'X-ShikKit-Request-Id, Retry-After';
     if (request.method == 'OPTIONS' && response.statusCode == 204) {
-      headers['access-control-allow-methods'] = 'POST';
+      final path = request.requestedUri.path;
+      final allowancesPath = '${config.basePath}/allowances';
+      final isAllowances = path == allowancesPath || path == '$allowancesPath/';
+      headers['access-control-allow-methods'] = isAllowances ? 'GET' : 'POST';
       headers['access-control-allow-headers'] = _allowedRequestHeaders(
         request.headers['access-control-request-headers'],
       );
