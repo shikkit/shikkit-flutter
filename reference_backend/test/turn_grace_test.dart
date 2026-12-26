@@ -8,6 +8,7 @@ import 'package:shelf/shelf.dart' show Handler, Request, Response;
 import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
+import 'support/request_end.dart';
 
 /// Turn grace (CR-0024): after a user message is accepted under the limit,
 /// up to four follow-up requests within 120 seconds are accepted although
@@ -30,7 +31,7 @@ void main() {
       // Over the limit now; the follow-up below is the defect case.
       final response = await rig.post(_tool());
       expect(response.statusCode, 200);
-      expect(rig.outcomes.last['kind'], 'ok');
+      expect(rig.outcomes.last, endedAs('completed'));
     });
 
     test('four follow-ups are accepted and the fifth is refused', () async {
@@ -141,7 +142,10 @@ void main() {
         }
 
         await _expectLimitRefused(rig.post(_user()));
-        expect(rig.outcomes.last['kind'], 'limit');
+        expect(
+          rig.outcomes.last,
+          endedAs('refused', reason: 'usage_limit_reached'),
+        );
         // It gave no new calls: the next follow-up is refused too.
         _expectError(await rig.post(_tool()), 429, 'usage_limit_reached');
         expect(rig.upstream.requests, hasLength(5));
@@ -254,7 +258,10 @@ void main() {
 
         // The user's only slot is taken, so the follow-up is refused.
         _expectError(await rig.post(_tool()), 429, 'too_many_requests');
-        expect(rig.outcomes.last['kind'], 'concurrent');
+        expect(
+          rig.outcomes.last,
+          endedAs('refused', reason: 'too_many_requests'),
+        );
         expect((await first).statusCode, 200);
 
         // Over the limit, slot free again: the refused call was not used up.
@@ -377,7 +384,10 @@ void main() {
 
         final response = await rig.post('{');
         _expectError(response, 400, 'invalid_request');
-        expect(rig.outcomes.last['kind'], 'invalid_request');
+        expect(
+          rig.outcomes.last,
+          endedAs('refused', reason: 'invalid_request'),
+        );
         expect(rig.store.limits, hasLength(admits));
       },
     );
@@ -505,7 +515,7 @@ void main() {
 
         final outcome = rig.outcomes.last;
         expect(outcome['status'], 200);
-        expect(outcome['kind'], 'ok');
+        expect(outcome, endedAs('completed'));
         expect(outcome['promptTokens'], 6);
         expect(outcome['completionTokens'], 2);
         expect(outcome['grace'], isTrue);

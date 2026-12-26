@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.8.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.9.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -141,6 +141,55 @@ A relay can tell a kit which actions are switched off for the signed-in user. Bo
 4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
 5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
 6. It is a soft control. The app's own server stays the boundary for an action that must not run.
+
+## The record of a request
+
+A relay that records its requests writes one record for every chat request, answered or refused. A field that does not apply or is not known is left out or null; it is never guessed.
+
+| Field | Meaning |
+|---|---|
+| `requestId` | The same id as the `X-ShikKit-Request-Id` response header |
+| `time` | When the request arrived, in UTC (ISO 8601) |
+| `userId` | The user of the token |
+| `conversationId` | The `X-ShikKit-Conversation-Id` the kit sent, when valid |
+| `request` | `message`, `continuation` or `summary`, or `other` for a request that is not a chat request |
+| `model` | The model the relay asked the provider for |
+| `promptTokens`, `cachedTokens`, `completionTokens` | As the provider counted them. `cachedTokens` is the part of `promptTokens` read from its cache |
+| `estimated` | `true` when the relay had to estimate the tokens |
+| `status` | The HTTP status of the answer |
+| `outcome`, `reason` | How it ended and why |
+| `ending` | How the reply ended: `complete`, `cut` (token limit), `actions` (the model asked for actions) or `filtered` (the provider blocked it) |
+| `actions` | The actions the model asked for: `id` (the tool-call id) and `name` |
+| `latencyMs`, `firstMs` | From the arrival to the end of the answer, and to the first text or action of the reply |
+
+`request` comes from the last message. A user message is `message`. A tool result is `continuation`, or `summary` when it belongs to the reserved call `earlier_conversation`. It says what the request was for and changes no limit or count.
+
+`outcome` is one of:
+
+- `completed`: the reply was sent to its end, whatever `ending` says.
+- `stopped`: the client closed the connection before the end. The user pressed stop, the app was closed or the connection was lost; the relay cannot tell which. It is not a failure. Tokens used until then count.
+- `refused`: the relay did not call the provider because of a rule. `reason` is the error code of the answer.
+- `failed`: something broke. `reason` is one of these nine:
+
+| `reason` | Meaning |
+|---|---|
+| `provider_key` | The provider refused the key |
+| `provider_quota` | The account with the provider has no credit left |
+| `provider_busy` | The provider refused because of too many requests |
+| `provider_rejected` | The provider refused the request itself, for example an unknown model |
+| `provider_down` | The provider could not be reached or answered with an error of its own |
+| `provider_timeout` | The provider did not answer in time, or went silent in a reply |
+| `reply_broken` | The reply broke off, carried an error, or could not be read |
+| `auth_unavailable` | The token could not be checked |
+| `relay_error` | The relay itself failed, for example its usage store |
+
+The reasons are for the operator. The app still gets `upstream_unavailable`, and the user a general message. To tell `provider_quota` from `provider_busy` a relay may read the provider's error code; it never records the provider's text.
+
+A `name` is recorded only when the request offered that action in `tools`. Any other name is text the model made up, so the entry has its `id` only.
+
+The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude.
+
+A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats.
 
 ## Compatibility guarantees
 

@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/jwt_fixtures.dart';
+import 'support/request_end.dart';
 
 /// Pilot gating: buyer id from a non-`sub` claim (`JWT_SUBJECT_CLAIMS`) and
 /// the `ALLOWLIST` refusing non-pilot buyers with `503 assistant_disabled`
@@ -118,9 +119,9 @@ void main() {
         _expectError(refused, 503, 'assistant_disabled');
         expect(session.upstream.requests, hasLength(1));
         expect(
-          jsonDecode(session.logs.last)['kind'],
-          'disabled',
-          reason: 'refusal logs the disabled kind without the token',
+          jsonDecode(session.logs.last),
+          endedAs('refused', reason: 'assistant_disabled'),
+          reason: 'refusal logs its code without the token',
         );
         // The outcome log carries the buyer id (the limits key) but never
         // the message body or the bearer token.

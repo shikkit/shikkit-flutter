@@ -119,30 +119,46 @@ void main() {
     final outcome = await nextOutcomeLine();
     expect(outcome['requestId'], response.headers['x-shikkit-request-id']);
     expect(outcome['status'], 401);
-    expect(outcome['kind'], 'unauthenticated');
+    expect(outcome['outcome'], 'refused');
+    expect(outcome['reason'], 'unauthenticated');
   });
 
-  test('each stdout record has the RequestOutcome keys only', () async {
-    const keys = {
+  test('each stdout record has exactly the keys of its request', () async {
+    // The health check completed: the keys that are always there, and
+    // `request: other` because it is not a chat request. The chat request
+    // was refused before its body was read: the always-there keys and the
+    // reason of the refusal, nothing else.
+    const always = {
       'requestId',
+      'time',
       'userId',
       'status',
-      'kind',
+      'outcome',
       'promptTokens',
       'completionTokens',
       'estimated',
       'latencyMs',
     };
+    var records = 0;
     for (final line in stdoutLines) {
       if (!line.startsWith('{')) continue;
       final decoded = jsonDecode(line);
       if (decoded is! Map) continue;
+      records++;
+      final refused = decoded['status'] == 401;
       expect(
-        Map<String, Object?>.from(decoded).keys.toSet(),
-        keys,
+        decoded['outcome'],
+        refused ? 'refused' : 'completed',
         reason: line,
       );
+      expect(
+        Map<String, Object?>.from(decoded).keys.toSet(),
+        refused ? {...always, 'reason'} : {...always, 'request'},
+        reason: line,
+      );
+      if (!refused) expect(decoded['request'], 'other', reason: line);
     }
+    expect(records, 2);
   });
 
   test('neither stdout nor stderr ever contains the provider key', () async {

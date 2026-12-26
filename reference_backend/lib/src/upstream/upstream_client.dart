@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show IOException;
 
 import 'package:http/http.dart' as http;
+
+import '../wire/request_record.dart';
 
 /// Token counts from an upstream response, or from the estimate rule.
 final class UpstreamUsage {
@@ -12,6 +15,8 @@ final class UpstreamUsage {
     required this.estimated,
     this.relayed = false,
     this.failed = false,
+    this.failure,
+    this.stopped = false,
   });
 
   /// Prompt tokens, or request characters ÷ 4 when [estimated].
@@ -29,6 +34,18 @@ final class UpstreamUsage {
 
   /// The relay ended the stream with its own error frame.
   final bool failed;
+
+  /// Why the provider did not serve the request: the call was not accepted,
+  /// or the reply broke or went silent before it had any usage. Null when
+  /// the provider is not at fault, also after a caller cancel.
+  ///
+  /// [failed] can be false with a failure set: the caller cancelled right
+  /// after the provider failed, so the relay's error frame was not sent.
+  final FailureReason? failure;
+
+  /// True when the caller cancelled a stream that had not reached its end
+  /// marker and that the provider had not failed.
+  final bool stopped;
 }
 
 /// Non-streaming upstream result.
@@ -60,10 +77,15 @@ final class UpstreamRelay {
 
 /// Provider call failed, timed out, or returned an error status.
 ///
-/// The message never includes the upstream body.
+/// [reason] names the kind of failure for the request log line. It is fixed
+/// from the provider's status, never from its text, and the message never
+/// includes the upstream body.
 final class UpstreamUnavailable implements Exception {
   /// A failure with no upstream text.
-  const UpstreamUnavailable();
+  const UpstreamUnavailable(this.reason);
+
+  /// Why the call failed, as the request log line names it.
+  final FailureReason reason;
 
   @override
   String toString() => 'UpstreamUnavailable';
@@ -98,29 +120,76 @@ final class UpstreamClient {
 
   /// Sends [body] and returns the JSON completion.
   ///
-  /// [callerHeaders] are ignored so the user's Authorization is never forwarded.
+  /// [callerHeaders] are ignored so the user's Authorization is never
+  /// forwarded.
+  ///
+  /// Throws [UpstreamUnavailable] with the reason the request log line
+  /// names: the provider's key, quota or busyness, a request it refused, a
+  /// provider that is down or did not answer in time, or an accepted reply
+  /// that is not a usable completion.
+  ///
+  /// [facts], when given, is told what the reply said about itself, once
+  /// the body passed the usage checks: the cached part of the prompt tokens
+  /// it reports, and its text, calls and finish reason.
   Future<UpstreamCompletion> complete(
     Map<String, Object?> body, {
     Map<String, String>? callerHeaders,
+    ReplyFacts? facts,
   }) async {
     final abort = Completer<void>();
+    // Set by the timer. The aborted request then surfaces as a client
+    // error, like a connection that failed.
+    var timedOut = false;
+    // True once the provider accepted the call. After that, a body that
+    // cannot be read is a reply that broke.
+    var accepted = false;
     final timer = Timer(timeout, () {
-      if (!abort.isCompleted) abort.complete();
+      if (!abort.isCompleted) {
+        timedOut = true;
+        abort.complete();
+      }
     });
     try {
       final response = await _http.send(_request(body, abort.future));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.stream.drain<void>();
-        throw const UpstreamUnavailable();
+        // Fixed before the body is touched: a body that cannot be read
+        // cannot change the reason.
+        final reason = response.statusCode == 429
+            ? await _quotaOrBusy(response.stream, timeout)
+            : _reasonForStatus(response.statusCode);
+        if (response.statusCode != 429) {
+          try {
+            await response.stream.drain<void>();
+          } catch (_) {
+            // A body that cannot be drained: the reason is already fixed.
+          }
+        }
+        throw UpstreamUnavailable(reason);
       }
+      accepted = true;
       final text = await response.stream.bytesToString().timeout(timeout);
-      return UpstreamCompletion(body: text, usage: _usageFromBody(text));
+      return UpstreamCompletion(
+        body: text,
+        usage: _usageFromBody(text, facts: facts),
+      );
     } on UpstreamUnavailable {
       rethrow;
     } on TimeoutException {
-      throw const UpstreamUnavailable();
+      throw const UpstreamUnavailable(FailureReason.providerTimeout);
     } on http.ClientException {
-      throw const UpstreamUnavailable();
+      throw UpstreamUnavailable(
+        _transportReason(timedOut: timedOut, accepted: accepted),
+      );
+    } on IOException {
+      throw UpstreamUnavailable(
+        _transportReason(timedOut: timedOut, accepted: accepted),
+      );
+    } on FormatException {
+      // Before an answer this is the relay's own: a request it could not
+      // build, such as a key that is not a legal header value.
+      if (!accepted) rethrow;
+      // The body is not UTF-8 or not JSON.
+      throw const UpstreamUnavailable(FailureReason.replyBroken);
     } finally {
       timer.cancel();
     }
@@ -141,14 +210,24 @@ final class UpstreamClient {
   /// frame and no `[DONE]`. With usage and no `[DONE]`: with one
   /// `data: [DONE]` frame instead, and no error frame. Nothing is added
   /// after a caller cancel.
+  ///
+  /// The usage the relay stops with also says how it ended:
+  /// [UpstreamUsage.failure] when the provider is at fault, and
+  /// [UpstreamUsage.stopped] for a caller cancel before the end marker.
+  ///
+  /// [facts], when given, is told what each event said about the reply,
+  /// after the provider-error check: from the objects already decoded, so
+  /// no event is decoded twice and no frame waits for it. The usage chunk
+  /// adds the cached part of the prompt tokens, once its counts are taken.
   UpstreamRelay relay(
     Map<String, Object?> body, {
     Map<String, String>? callerHeaders,
+    ReplyFacts? facts,
   }) {
     final frames = StreamController<String>();
     final usage = Completer<UpstreamUsage>();
     final established = Completer<bool>();
-    unawaited(_relay(body, frames, usage, established));
+    unawaited(_relay(body, frames, usage, established, facts: facts));
     return UpstreamRelay(frames.stream, usage.future, established.future);
   }
 
@@ -161,8 +240,9 @@ final class UpstreamClient {
     Map<String, Object?> body,
     StreamController<String> frames,
     Completer<UpstreamUsage> usage,
-    Completer<bool> established,
-  ) async {
+    Completer<bool> established, {
+    ReplyFacts? facts,
+  }) async {
     final abort = Completer<void>();
     final encoded = jsonEncode(body);
     final emitted = <String>[];
@@ -174,8 +254,22 @@ final class UpstreamClient {
     int? prompt;
     int? completion;
     var stop = _Stop.clean;
+    // Why the provider did not serve the request. Set when the cause
+    // happens and never overwritten, so a later caller cancel cannot hide
+    // a provider that already failed. `stop` alone cannot say it: a cancel
+    // replaces it.
+    FailureReason? failure;
     // Whether the provider accepted the stream. A rejected call adds nothing.
     var accepted = false;
+
+    // The provider's reply broke on the wire: a chunk that cannot be read,
+    // or the connection. A reply that already has its usage or its end
+    // marker ends as a finished one, so then the provider is not at fault.
+    void broke() {
+      if (stop != _Stop.clean) return;
+      stop = _Stop.failed;
+      if (!sawUsage && !sawDone) failure ??= FailureReason.replyBroken;
+    }
 
     // One rule ends every accepted stream. The relay's own frames go to the
     // caller only: they are neither relayed output nor counted in the
@@ -188,6 +282,7 @@ final class UpstreamClient {
         // no usage and no end marker could not finish, with data or without.
         frames.add(_unavailableFrame());
         failed = true;
+        failure ??= FailureReason.replyBroken;
         return;
       }
       if (!sawDone) {
@@ -197,29 +292,46 @@ final class UpstreamClient {
       }
     }
 
+    // The usage of this stream. A cancel after the end marker is how every
+    // client ends a stream, so only a cancel before it is a stop.
+    UpstreamUsage usageOf(
+      int promptTokens,
+      int completionTokens, {
+      required bool estimated,
+    }) {
+      return UpstreamUsage(
+        promptTokens: promptTokens,
+        completionTokens: completionTokens,
+        estimated: estimated,
+        relayed: _relayed(stop, emitted, sawData),
+        failed: failed,
+        failure: failure,
+        stopped: stop == _Stop.cancelled && failure == null && !sawDone,
+      );
+    }
+
     void finish() {
       if (usage.isCompleted) return;
       if (sawUsage && prompt != null && completion != null) {
-        usage.complete(
-          UpstreamUsage(
-            promptTokens: prompt!,
-            completionTokens: completion!,
-            estimated: false,
-            relayed: _relayed(stop, emitted, sawData),
-            failed: failed,
-          ),
-        );
+        usage.complete(usageOf(prompt!, completion!, estimated: false));
         return;
       }
       usage.complete(
-        UpstreamUsage(
-          promptTokens: encoded.length ~/ 4,
-          completionTokens: emitted.join().length ~/ 4,
+        usageOf(
+          encoded.length ~/ 4,
+          emitted.join().length ~/ 4,
           estimated: true,
-          relayed: _relayed(stop, emitted, sawData),
-          failed: failed,
         ),
       );
+    }
+
+    // Ends a relay that threw: the caller is answered and the usage is
+    // completed. A stream the provider accepted ends as a reply that broke.
+    void endCall() {
+      if (!established.isCompleted) established.complete(false);
+      if (accepted) endStream();
+      finish();
+      if (!frames.isClosed) unawaited(frames.close());
     }
 
     try {
@@ -227,7 +339,14 @@ final class UpstreamClient {
           .send(_request(body, abort.future))
           .timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.stream.drain<void>();
+        // Fixed before the body is touched, so a drain that fails cannot
+        // change it.
+        failure = response.statusCode == 429
+            ? await _quotaOrBusy(response.stream, timeout)
+            : _reasonForStatus(response.statusCode);
+        if (response.statusCode != 429) {
+          await response.stream.drain<void>();
+        }
         if (!established.isCompleted) established.complete(false);
         finish();
         if (!frames.isClosed) await frames.close();
@@ -244,6 +363,11 @@ final class UpstreamClient {
         idle?.cancel();
         idle = Timer(idleTimeout, () {
           if (stop == _Stop.clean) stop = _Stop.idle;
+          // Silence ends a reply that has its usage or its end marker as a
+          // finished one. Any other is a provider that stopped answering.
+          if (!sawUsage && !sawDone) {
+            failure ??= FailureReason.providerTimeout;
+          }
           if (!abort.isCompleted) abort.complete();
         });
       }
@@ -277,9 +401,11 @@ final class UpstreamClient {
                 if (object == null) continue;
                 if (object['error'] != null) {
                   providerFailed = true;
+                  failure ??= FailureReason.replyBroken;
                   stopReading();
                   return;
                 }
+                facts?.observeStream(object);
                 final usage = object['usage'];
                 if (usage is! Map) continue;
                 final promptTokens = usage['prompt_tokens'];
@@ -288,6 +414,9 @@ final class UpstreamClient {
                   prompt = promptTokens;
                   completion = completionTokens;
                   sawUsage = true;
+                  // The counts are taken, so the cached part beside them
+                  // can be read.
+                  facts?.observeUsage(usage, promptTokens: promptTokens);
                 }
               }
               if (payloads.any((payload) => payload.isNotEmpty)) {
@@ -297,13 +426,15 @@ final class UpstreamClient {
               if (!frames.isClosed) frames.add(frame);
             });
           } catch (_) {
-            if (stop == _Stop.clean) stop = _Stop.failed;
+            broke();
             stopReading();
           }
         },
         onError: (Object error, StackTrace stack) {
           idle?.cancel();
-          if (stop == _Stop.clean) stop = _Stop.failed;
+          // After the idle timer it is that timer's abort that ends the
+          // stream, and the timer has already said who is at fault.
+          broke();
           if (!done.isCompleted) done.complete();
         },
         onDone: () {
@@ -327,20 +458,19 @@ final class UpstreamClient {
       finish();
       if (!frames.isClosed) await frames.close();
     } on TimeoutException {
-      if (!established.isCompleted) established.complete(false);
-      if (accepted) endStream();
-      finish();
-      if (!frames.isClosed) await frames.close();
+      // The provider did not answer in time.
+      if (!accepted) failure ??= FailureReason.providerTimeout;
+      endCall();
     } on http.ClientException {
-      if (!established.isCompleted) established.complete(false);
-      if (accepted) endStream();
-      finish();
-      if (!frames.isClosed) await frames.close();
+      if (!accepted) failure ??= FailureReason.providerDown;
+      endCall();
+    } on IOException {
+      if (!accepted) failure ??= FailureReason.providerDown;
+      endCall();
     } catch (_) {
-      if (!established.isCompleted) established.complete(false);
-      if (accepted) endStream();
-      finish();
-      if (!frames.isClosed) await frames.close();
+      // Neither the connection nor the provider: the relay itself.
+      if (!accepted) failure ??= FailureReason.relayError;
+      endCall();
     }
   }
 
@@ -370,21 +500,89 @@ Uri _completionsUri(Uri baseUrl) {
   return baseUrl.replace(path: path);
 }
 
-UpstreamUsage _usageFromBody(String body) {
+/// The usage of a 2xx completion body. Throws [UpstreamUnavailable] with
+/// [FailureReason.replyBroken] when the body is not a usable completion.
+///
+/// [facts], when given, is told the cached count the body reports beside
+/// its usage, and what it said about the reply, only once it passed those
+/// checks.
+UpstreamUsage _usageFromBody(String body, {ReplyFacts? facts}) {
   final decoded = jsonDecode(body);
-  if (decoded is! Map) throw const UpstreamUnavailable();
-  if (decoded['error'] != null) throw const UpstreamUnavailable();
+  // A 2xx body that is not a completion is an accepted reply that broke.
+  const broken = UpstreamUnavailable(FailureReason.replyBroken);
+  if (decoded is! Map) throw broken;
+  if (decoded['error'] != null) throw broken;
   final usage = decoded['usage'];
-  if (usage is! Map) throw const UpstreamUnavailable();
+  if (usage is! Map) throw broken;
   final prompt = usage['prompt_tokens'];
   final completion = usage['completion_tokens'];
-  if (prompt is! int || completion is! int) throw const UpstreamUnavailable();
+  if (prompt is! int || completion is! int) throw broken;
+  if (facts != null) {
+    facts
+      ..observeUsage(usage, promptTokens: prompt)
+      ..observeBody(decoded);
+  }
   return UpstreamUsage(
     promptTokens: prompt,
     completionTokens: completion,
     estimated: false,
     relayed: true,
   );
+}
+
+/// Why a call that got no error status failed on the way: out of time, a
+/// reply that broke after the provider accepted, or a provider that could not
+/// be reached.
+FailureReason _transportReason({
+  required bool timedOut,
+  required bool accepted,
+}) {
+  if (timedOut) return FailureReason.providerTimeout;
+  return accepted ? FailureReason.replyBroken : FailureReason.providerDown;
+}
+
+/// Why the provider refused a call, from its status alone.
+FailureReason _reasonForStatus(int status) => switch (status) {
+  401 || 403 => FailureReason.providerKey,
+  402 => FailureReason.providerQuota,
+  429 => FailureReason.providerBusy,
+  >= 400 && < 500 => FailureReason.providerRejected,
+  _ => FailureReason.providerDown,
+};
+
+/// Largest 429 error body that is read.
+const int _maxQuotaBodyBytes = 64 * 1024;
+
+/// Why the provider answered 429: [FailureReason.providerQuota] when the
+/// error body is JSON whose `error.code` is `insufficient_quota`, and
+/// [FailureReason.providerBusy] otherwise.
+///
+/// Only that code is read. The body is read to at most
+/// [_maxQuotaBodyBytes] bytes and for at most [timeout]; unreadable, not
+/// JSON, larger or too slow all mean busy.
+Future<FailureReason> _quotaOrBusy(
+  Stream<List<int>> stream,
+  Duration timeout,
+) async {
+  final watch = Stopwatch()..start();
+  try {
+    final bytes = <int>[];
+    await for (final chunk in stream.timeout(timeout)) {
+      if (watch.elapsed > timeout) return FailureReason.providerBusy;
+      bytes.addAll(chunk);
+      if (bytes.length > _maxQuotaBodyBytes) return FailureReason.providerBusy;
+    }
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is Map) {
+      final error = decoded['error'];
+      if (error is Map && error['code'] == 'insufficient_quota') {
+        return FailureReason.providerQuota;
+      }
+    }
+  } catch (_) {
+    // Unreadable, not UTF-8, not JSON, or too slow.
+  }
+  return FailureReason.providerBusy;
 }
 
 void _drainEvents(List<int> pending, void Function(String frame) emit) {

@@ -96,6 +96,18 @@ Response authUnavailable() {
   );
 }
 
+/// Key of the error code in a failure answer's [Response.context].
+///
+/// Context never reaches the wire. The handler reads the code from it to log
+/// what the app was answered, so no code is written twice.
+const _codeKey = 'shikkit_reference_backend.error_code';
+
+/// The `error.code` of an answer built in this library, or null for any
+/// other [response].
+String? errorCodeOf(Response response) {
+  return response.context[_codeKey] as String?;
+}
+
 /// OpenAI error body. Callers cannot pass a key, token, or upstream text.
 Response _failure({
   required int status,
@@ -118,5 +130,6 @@ Response _failure({
       'content-type': 'application/json',
       if (retryAfterSeconds != null) 'retry-after': '$retryAfterSeconds',
     },
+    context: {_codeKey: code},
   );
 }

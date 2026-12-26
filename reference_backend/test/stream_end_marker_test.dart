@@ -2,6 +2,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// CR-0006: a provider that sends the content of a stream, a finish reason
 /// and its usage chunk, then closes the connection without `data: [DONE]`.
@@ -57,7 +58,7 @@ void main() {
 
       final outcome = session.outcomeFor(response);
       expect(outcome['status'], 200);
-      expect(outcome['kind'], 'ok');
+      expect(outcome, endedAs('completed'));
       expect(outcome['estimated'], isFalse);
       expect(outcome['promptTokens'], 7);
       expect(outcome['completionTokens'], 3);

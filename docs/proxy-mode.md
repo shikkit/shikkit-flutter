@@ -140,7 +140,7 @@ A wildcard in the host of an entry, such as `https://*.example.com`, stops the b
 
 ### Request ids and logs
 
-Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line holds the `RequestOutcome` fields only — `requestId`, `userId`, `status`, `kind`, `promptTokens`, `completionTokens`, `estimated`, `latencyMs` — plus `grace: true` only on a request accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed, and never the token, the provider key, or message text. A report that was taken adds one `"record":"activity"` line per event (see [Activity reports](#activity-reports)).
+Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line records `time` (arrival, UTC), `userId`, `request` (`message`, `continuation`, `summary`, or `other` off the chat path), `model`, `promptTokens`, `cachedTokens`, `completionTokens`, `estimated`, `status`, `outcome`, `reason`, `ending`, `actions`, `firstMs` and `latencyMs`; `grace: true` appears only on a request accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed. It never holds the token, the provider key, the excluded headers, or message, reply, argument, result or provider error text. A report that was taken adds one `"record":"activity"` line per event (see [Activity reports](#activity-reports)). The fields and values are in the appendix under [The record of a request](#the-record-of-a-request).
 
 ### Activity reports
 
@@ -233,7 +233,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.8.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.9.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -378,6 +378,55 @@ A relay can tell a kit which actions are switched off for the signed-in user. Bo
 4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
 5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
 6. It is a soft control. The app's own server stays the boundary for an action that must not run.
+
+## The record of a request
+
+A relay that records its requests writes one record for every chat request, answered or refused. A field that does not apply or is not known is left out or null; it is never guessed.
+
+| Field | Meaning |
+|---|---|
+| `requestId` | The same id as the `X-ShikKit-Request-Id` response header |
+| `time` | When the request arrived, in UTC (ISO 8601) |
+| `userId` | The user of the token |
+| `conversationId` | The `X-ShikKit-Conversation-Id` the kit sent, when valid |
+| `request` | `message`, `continuation` or `summary`, or `other` for a request that is not a chat request |
+| `model` | The model the relay asked the provider for |
+| `promptTokens`, `cachedTokens`, `completionTokens` | As the provider counted them. `cachedTokens` is the part of `promptTokens` read from its cache |
+| `estimated` | `true` when the relay had to estimate the tokens |
+| `status` | The HTTP status of the answer |
+| `outcome`, `reason` | How it ended and why |
+| `ending` | How the reply ended: `complete`, `cut` (token limit), `actions` (the model asked for actions) or `filtered` (the provider blocked it) |
+| `actions` | The actions the model asked for: `id` (the tool-call id) and `name` |
+| `latencyMs`, `firstMs` | From the arrival to the end of the answer, and to the first text or action of the reply |
+
+`request` comes from the last message. A user message is `message`. A tool result is `continuation`, or `summary` when it belongs to the reserved call `earlier_conversation`. It says what the request was for and changes no limit or count.
+
+`outcome` is one of:
+
+- `completed`: the reply was sent to its end, whatever `ending` says.
+- `stopped`: the client closed the connection before the end. The user pressed stop, the app was closed or the connection was lost; the relay cannot tell which. It is not a failure. Tokens used until then count.
+- `refused`: the relay did not call the provider because of a rule. `reason` is the error code of the answer.
+- `failed`: something broke. `reason` is one of these nine:
+
+| `reason` | Meaning |
+|---|---|
+| `provider_key` | The provider refused the key |
+| `provider_quota` | The account with the provider has no credit left |
+| `provider_busy` | The provider refused because of too many requests |
+| `provider_rejected` | The provider refused the request itself, for example an unknown model |
+| `provider_down` | The provider could not be reached or answered with an error of its own |
+| `provider_timeout` | The provider did not answer in time, or went silent in a reply |
+| `reply_broken` | The reply broke off, carried an error, or could not be read |
+| `auth_unavailable` | The token could not be checked |
+| `relay_error` | The relay itself failed, for example its usage store |
+
+The reasons are for the operator. The app still gets `upstream_unavailable`, and the user a general message. To tell `provider_quota` from `provider_busy` a relay may read the provider's error code; it never records the provider's text.
+
+A `name` is recorded only when the request offered that action in `tools`. Any other name is text the model made up, so the entry has its `id` only.
+
+The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude.
+
+A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats.
 
 ## Compatibility guarantees
 

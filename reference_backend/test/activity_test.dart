@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// `POST {base}/events`: the relay takes activity reports, logs checked
 /// fields only, and lets nothing of a report change the user's allowance.
@@ -42,7 +43,7 @@ void main() {
       expect(response.body, isEmpty);
       final line = session.outcomeFor(response);
       expect(line['status'], 202);
-      expect(line['kind'], 'ok');
+      expect(line, endedAs('completed'));
       expect(line['userId'], 'user-a');
       expect(line['promptTokens'], isNull);
       expect(line['completionTokens'], isNull);
@@ -235,7 +236,7 @@ void main() {
 
       expect(response.statusCode, 202);
       expect(_activityLines(session), hasLength(1));
-      expect(session.outcomeFor(response)['kind'], 'ok');
+      expect(session.outcomeFor(response), endedAs('completed'));
       expect(session.killSwitch.active, isTrue, reason: 'it stays active');
     });
   });
@@ -255,7 +256,6 @@ void main() {
       Future<http.Response> response, {
       required int status,
       required String code,
-      required String kind,
     }) async {
       final answer = await response;
       expect(answer.statusCode, status, reason: answer.body);
@@ -264,7 +264,8 @@ void main() {
               as Map<String, Object?>;
       expect(error['code'], code);
       expect(_activityLines(session), isEmpty);
-      expect(session.outcomeFor(answer)['kind'], kind);
+      // The record says the request was refused with the answer's code.
+      expect(session.outcomeFor(answer), endedAs('refused', reason: code));
     }
 
     test('with no token it is 401', () {
@@ -272,7 +273,6 @@ void main() {
         session.post(_events, body: _report([_event('turn')])),
         status: 401,
         code: 'unauthenticated',
-        kind: 'unauthenticated',
       );
     });
 
@@ -285,7 +285,6 @@ void main() {
         ),
         status: 401,
         code: 'unauthenticated',
-        kind: 'unauthenticated',
       );
     });
 
@@ -306,7 +305,10 @@ void main() {
           'assistant_disabled',
         );
         expect(_activityLines(gated), isEmpty);
-        expect(gated.outcomeFor(response)['kind'], 'disabled');
+        expect(
+          gated.outcomeFor(response),
+          endedAs('refused', reason: 'assistant_disabled'),
+        );
         expect(gated.verifierCalls.calls, 1, reason: 'the token is checked');
         expect(gated.spy.admitCalls, 0);
       } finally {
@@ -330,7 +332,10 @@ void main() {
         );
         expect(response.body, isNot(contains('verifier-detail')));
         expect(_activityLines(broken), isEmpty);
-        expect(broken.outcomeFor(response)['kind'], 'auth_unavailable');
+        expect(
+          broken.outcomeFor(response),
+          endedAs('refused', reason: 'auth_unavailable'),
+        );
         expect(broken.outcomeFor(response)['userId'], isNull);
         expect(broken.spy.admitCalls, 0);
       } finally {
@@ -350,7 +355,10 @@ void main() {
       expect(exchange.answeredAtBytes, 0, reason: 'answered before any body');
       expect(session.verifierCalls.calls, 0);
       expect(_activityLines(session), isEmpty);
-      expect(_lastRequestLine(session)['kind'], 'too_large');
+      expect(
+        _lastRequestLine(session),
+        endedAs('refused', reason: 'request_too_large'),
+      );
     });
 
     test(
@@ -387,7 +395,10 @@ void main() {
       expect(exchange.status, 413);
       expect(exchange.error['code'], 'request_too_large');
       expect(_activityLines(session), isEmpty);
-      expect(_lastRequestLine(session)['kind'], 'too_large');
+      expect(
+        _lastRequestLine(session),
+        endedAs('refused', reason: 'request_too_large'),
+      );
       expect(_lastRequestLine(session)['userId'], 'user-a');
       expect(_lastRequestLine(session)['status'], 413);
       expect(exchange.serverClosed, isTrue);
@@ -420,7 +431,10 @@ void main() {
 
       expect(response.statusCode, 400);
       expect(_activityLines(session), isEmpty);
-      expect(session.outcomeFor(response)['kind'], 'invalid_request');
+      expect(
+        session.outcomeFor(response),
+        endedAs('refused', reason: 'invalid_request'),
+      );
     });
 
     test('a body that is not JSON is 400', () async {
@@ -437,7 +451,10 @@ void main() {
         'invalid_request',
       );
       expect(_activityLines(session), isEmpty);
-      expect(session.outcomeFor(response)['kind'], 'invalid_request');
+      expect(
+        session.outcomeFor(response),
+        endedAs('refused', reason: 'invalid_request'),
+      );
       expect(session.logs.join(), isNot(contains('this is not json')));
     });
 
@@ -1160,8 +1177,8 @@ void main() {
           );
           expect(response.statusCode, 404, reason: path);
           expect(
-            session.outcomeFor(response)['kind'],
-            'not_found',
+            session.outcomeFor(response),
+            endedAs('refused'),
             reason: path,
           );
         }
@@ -1247,8 +1264,8 @@ void main() {
         final put = await _put(session, _events);
         expect(get.statusCode, 405);
         expect(put.statusCode, 405);
-        expect(session.outcomeFor(get)['kind'], 'not_found');
-        expect(session.outcomeFor(put)['kind'], 'not_found');
+        expect(session.outcomeFor(get), endedAs('refused'));
+        expect(session.outcomeFor(put), endedAs('refused'));
         expect(_activityLines(session), isEmpty);
         expect(session.verifierCalls.calls, 0);
       } finally {

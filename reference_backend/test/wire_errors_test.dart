@@ -139,7 +139,24 @@ void main() {
       expect(haystack.contains(upstreamText), isFalse);
       expect(haystack.contains(callerToken), isFalse);
     });
+
+    test('${failure.code} can be read off the response it was built for', () {
+      final response = failure.build();
+
+      expect(errorCodeOf(response), failure.code);
+      // Only the code: the context is not a second place for anything else.
+      expect(response.context.values.single, failure.code);
+      expect(
+        errorCodeOf(response.change(headers: const {'x-other': 'y'})),
+        failure.code,
+      );
+    });
   }
+
+  test('an answer built elsewhere carries no error code', () {
+    expect(errorCodeOf(Response(404)), isNull);
+    expect(errorCodeOf(Response.ok('{}')), isNull);
+  });
 }
 
 final class _FailureCase {

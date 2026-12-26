@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
+import 'support/request_end.dart';
 
 const _apiKey = 'sk-e2e-SECRET-5678';
 const _userToken = 'e2e-user-token-DO-NOT-FORWARD';
@@ -230,7 +231,7 @@ void _activityReportTests() {
         }
         expect(requests, hasLength(1));
         expect(requests.single['status'], 202);
-        expect(requests.single['kind'], 'ok');
+        expect(requests.single, endedAs('completed'));
         expect(requests.single['userId'], 'user-1');
         expect(upstream.requests, isEmpty, reason: 'no model was called');
         for (final line in logs) {

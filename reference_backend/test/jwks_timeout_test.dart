@@ -9,6 +9,7 @@ import 'support/fake_upstream.dart';
 import 'support/jwt_fixtures.dart';
 import 'support/relay_session.dart';
 import 'support/silent_key_server.dart';
+import 'support/request_end.dart';
 
 /// A key server that takes too long to answer. The relay stops waiting,
 /// answers `503 auth_unavailable`, and tries again on the next request. A
@@ -34,7 +35,10 @@ void main() {
     _expectAuthUnavailable(response);
     expect(keys.requestCount, 1);
     expect(session.upstream.requests, isEmpty);
-    expect(session.outcomeFor(response)['kind'], 'auth_unavailable');
+    expect(
+      session.outcomeFor(response),
+      endedAs('failed', reason: 'auth_unavailable'),
+    );
   });
 
   test('a key server that stalls inside its body gives the same', () async {

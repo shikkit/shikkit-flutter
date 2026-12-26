@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/jwt_fixtures.dart';
+import 'support/request_end.dart';
 
 /// CR-0001 wiring tests: with `AUTH_MODE=jwks`, `startServer(config)` (no
 /// injected verifier) must honour `JWT_SUBJECT_CLAIMS`. The bug was missing
@@ -94,7 +95,7 @@ void main() {
 
           _expectError(response, 401, 'unauthenticated');
           final outcome = jsonDecode(session.logs.last) as Map<String, Object?>;
-          expect(outcome['kind'], 'unauthenticated');
+          expect(outcome, endedAs('refused', reason: 'unauthenticated'));
           expect(outcome['userId'], isNull);
           expect(session.upstream.requests, isEmpty);
         } finally {
