@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.6.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.7.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -68,6 +68,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `USAGE_STORE_PATH` | with `file` | | Persistent file location. |
 | `KILL_SWITCH` | no | `off` | `on` refuses every request. |
 | `KILL_SWITCH_FILE` | no | | When this path exists, every request is refused. |
+| `ACTIONS_OFF` | no | empty | Comma-separated action names switched off for every user. Trimmed, empty entries skipped, each 1 to 64 letters, digits or `_`. Read at start-up; change it by restarting. |
 | `ENVIRONMENT` | no | `production` | `development` enables `static` auth and verbose startup notes. |
 | `BASE_PATH` | no | empty | Path prefix a gateway or reverse proxy keeps, for example `/prefix/v1`. Chat is served at `{BASE_PATH}/chat/completions`. `/healthz` is served at the root and under the prefix. |
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
@@ -75,6 +76,8 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
 
 For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency.
+
+`ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
 
 Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
@@ -127,11 +130,11 @@ Do not write the provider key into the image. A file usage store needs a directo
 
 ### Behind a gateway
 
-Set `BASE_PATH` when a gateway forwards only a subtree to the backend, for example `/prefix/v1`. Chat is served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, and the health check at both `/healthz` and `/prefix/v1/healthz`. Forward `/events` on the same terms as `/chat/completions`: an app with activity reports on posts to it with the same user token. With no prefix, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is just a prefix the operator chose: the client appends `/chat/completions` to its configured `baseUrl` and knows nothing about version segments.
+Set `BASE_PATH` when a gateway forwards only a subtree to the backend, for example `/prefix/v1`. Chat is served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, the list of switched-off actions at `/prefix/v1/allowances`, and the health check at both `/healthz` and `/prefix/v1/healthz`. Forward `/events` on the same terms as `/chat/completions`: an app with activity reports on posts to it with the same user token. With no prefix, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is just a prefix the operator chose: the client appends `/chat/completions` to its configured `baseUrl` and knows nothing about version segments.
 
 ### Browser apps
 
-`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the backend. A preflight from an allowed origin is answered `204` with that origin reflected exactly — never `*`, which with a user token would let any website call the backend for a signed-in user — and with `Access-Control-Allow-Headers` allowing the valid header names the browser asked for, so a browser app can send extra request headers. At most 50 names are considered; when none is left the answer is `Authorization, Content-Type`. The method stays `POST`, and the answer carries `Vary: Origin, Access-Control-Request-Headers`. Real responses from an allowed origin expose `X-ShikKit-Request-Id` and `Retry-After` to browser code. The preflight of `/events` is answered the same way. A gateway or CDN in front of the backend that answers preflights with its own fixed list of allowed headers must allow `X-ShikKit-Conversation-Id` on the chat path, besides `Authorization` and `Content-Type`: an app with activity reports on sends that header with every chat request, and the browser blocks the request when it is not allowed. Every other origin gets no `access-control-*` header, and nothing is configured by default.
+`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the backend. A preflight from an allowed origin is answered `204` with that origin reflected exactly — never `*`, which with a user token would let any website call the backend for a signed-in user — and with `Access-Control-Allow-Headers` allowing the valid header names the browser asked for, so a browser app can send extra request headers. At most 50 names are considered; when none is left the answer is `Authorization, Content-Type`. The method allowed is the one of the path: `GET` for switched-off actions, `POST` for the others, and the answer carries `Vary: Origin, Access-Control-Request-Headers`. Real responses from an allowed origin expose `X-ShikKit-Request-Id` and `Retry-After` to browser code. The preflight of `/events` is answered the same way. A gateway or CDN in front of the backend that answers preflights with its own fixed list of allowed headers must allow `X-ShikKit-Conversation-Id` on the chat path, besides `Authorization` and `Content-Type`: an app with activity reports on sends that header with every chat request, and the browser blocks the request when it is not allowed. Every other origin gets no `access-control-*` header, and nothing is configured by default.
 
 A wildcard in the host of an entry, such as `https://*.example.com`, stops the backend at start-up. Write an IPv6 origin with its address in brackets, as a browser sends it, for example `http://[::1]:3000`.
 
@@ -230,7 +233,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.7.1 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.8.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -324,7 +327,7 @@ On `401` the app obtains a fresh token and retries the request once. The backend
 
 A relay MUST answer the preflight (`OPTIONS`) for the origins its operator configures. There is no `*` default, because a wildcard with a user token would let any website call the relay for a signed-in user. Responses to an allowed origin MUST expose `X-ShikKit-Request-Id` and `Retry-After` to browser code, otherwise a browser app cannot read the request id or the reset time.
 
-A relay answers a preflight from an allowed origin by allowing the request headers the browser lists in `Access-Control-Request-Headers`, so the extra headers a client may send work in browser apps. It does not use a fixed list. The method allowed stays `POST`. The origin allow-list and the user token remain the protection; a header name is allowed only when it is a valid header-name token. A relay uses at most the first 50 entries of that list and drops any entry longer than 100 characters, as it drops an invalid one; it never answers with an error for this.
+A relay answers a preflight from an allowed origin by allowing the request headers the browser lists in `Access-Control-Request-Headers`, so the extra headers a client may send work in browser apps. It does not use a fixed list. The method allowed is the one of the path: `GET` for switched-off actions, `POST` for the others. The origin allow-list and the user token remain the protection; a header name is allowed only when it is a valid header-name token. A relay uses at most the first 50 entries of that list and drops any entry longer than 100 characters, as it drops an invalid one; it never answers with an error for this.
 
 ## Limits behavior the backend MUST provide
 
@@ -364,6 +367,17 @@ An action runs on the device, so a relay never sees how it ended. A kit can repo
 7. The user is the one in the token. A relay takes no user from the body.
 8. A report is the word of the device, which can lose it or invent it. A relay MUST NOT use it for limits, billing or interaction counting.
 9. A report uses none of the user's allowance and no concurrency slot, and the per-user limit and the kill switch do not refuse it. The token rules (Auth retry) hold. A relay MAY limit how many reports it takes, and answers `429` above it.
+
+## Switched-off actions (optional capability)
+
+A relay can tell a kit which actions are switched off for the signed-in user. Both sides are optional.
+
+1. The kit sends `GET {base}/allowances` with the same `Authorization` as a chat request and the app's `ProviderConfig.headers`. No body. The rules above on path prefixes and on browser origins (CORS) hold for this path too.
+2. A relay that offers it answers `200` with `{"actions_off": ["name", ...]}` and `Cache-Control: no-store`. The list holds the names of all actions this user cannot run now, for whatever reason, and is empty when there are none. A kit ignores names it does not know and fields it does not know. An answer over 64 KB counts as no answer.
+3. A relay that does not offer it answers `404`. The kit then ends the reading for that conversation and drops the list, also after a `503 assistant_disabled`: that relay switches nothing off, so every action runs again.
+4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
+5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
+6. It is a soft control. The app's own server stays the boundary for an action that must not run.
 
 ## Compatibility guarantees
 
