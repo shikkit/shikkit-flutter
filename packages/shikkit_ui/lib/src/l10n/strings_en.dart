@@ -50,4 +50,5 @@ const ShikKitStrings _shikKitStringsEn = ShikKitStrings(
   earlierConversation: 'Earlier conversation',
   pastActionRow: '{label} · {time}',
   refreshLabel: 'Refresh',
+  actionUnavailable: "This service isn't available right now.",
 );

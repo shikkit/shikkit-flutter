@@ -147,8 +147,8 @@ void main() {
   });
 
   test('every English and Arabic member is non-empty', () {
-    expect(_resolved(ShikKitStrings.en), hasLength(41));
-    expect(_resolved(ShikKitStrings.ar), hasLength(41));
+    expect(_resolved(ShikKitStrings.en), hasLength(42));
+    expect(_resolved(ShikKitStrings.ar), hasLength(42));
 
     for (final strings in [ShikKitStrings.en, ShikKitStrings.ar]) {
       for (final member in _resolved(strings)) {
@@ -317,6 +317,7 @@ List<({String name, String value})> _resolved(ShikKitStrings strings) {
       name: 'semanticsStatusChanged',
       value: strings.semanticsStatusChanged('Thinking'),
     ),
+    (name: 'actionUnavailable', value: strings.actionUnavailable),
   ];
 }
 

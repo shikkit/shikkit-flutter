@@ -148,7 +148,14 @@
   AK.chips = function (o) {
     o = o || {};
     const icons = ['check', 'clock', 'card', 'calendar'];
-    return `<div class="ak-chips" role="group" data-od-id="quick-replies" ${o.disabled ? 'aria-disabled="true"' : ''}>${['qr1', 'qr2', 'qr3', 'qr4'].map((k, i) => `<button class="ak-chip ${o.icons ? 'has-icon' : ''}" data-ak="chip" ${o.disabled ? 'disabled' : ''}>${o.icons ? ic(icons[i]) : ''}<span>${esc(t(k))}</span></button>`).join('')}</div>`;
+    const waiting = o.waiting;
+    const disabled = o.disabled || waiting != null;
+    return `<div class="ak-chips" role="group" data-od-id="quick-replies" ${disabled ? 'aria-disabled="true"' : ''}>${['qr1', 'qr2', 'qr3', 'qr4'].map((k, i) => {
+      const isWaiting = waiting === i;
+      const cls = ['ak-chip', o.icons || isWaiting ? 'has-icon' : ''].filter(Boolean).join(' ');
+      const glyph = isWaiting ? '<i class="ak-spin" aria-hidden="true"></i>' : (o.icons ? ic(icons[i]) : '');
+      return `<button class="${cls}" data-ak="chip" ${isWaiting ? 'data-state="waiting" aria-busy="true"' : ''} ${disabled ? 'disabled' : ''}>${glyph}<span>${esc(t(k))}</span></button>`;
+    }).join('')}</div>`;
   };
 
   AK.composer = function (o) {

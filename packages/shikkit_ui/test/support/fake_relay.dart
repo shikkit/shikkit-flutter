@@ -26,6 +26,25 @@ class FakeRelay {
   /// Answers a report in place of the usual `202`. May wait.
   Future<http.Response> Function()? onReport;
 
+  /// Answers `GET {base}/allowances` in place of the default list. May wait.
+  Future<http.Response> Function()? onAllowances;
+
+  /// The list the default `/allowances` answer carries.
+  List<String> actionsOff = const [];
+
+  /// Every `/allowances` request received, in order.
+  final List<http.Request> allowanceRequests = [];
+
+  /// Number of `/allowances` requests received.
+  int get allowanceReads => allowanceRequests.length;
+
+  /// Every chat request received, in order.
+  final List<http.Request> chatRequests = [];
+
+  /// A `404` answer for `/allowances`, for a relay without the list.
+  Future<http.Response> Function() get notFoundAllowances =>
+      () async => http.Response('', 404);
+
   /// The sign-in call of every chat request and report. A test may replace
   /// it to wait or to throw.
   Future<String> Function() signIn = () async => 'user-token';
@@ -70,6 +89,17 @@ class FakeRelay {
       final answer = onReport;
       return answer == null ? http.Response('', 202) : await answer();
     }
+    if (request.url.path.endsWith('/allowances')) {
+      allowanceRequests.add(request);
+      final answer = onAllowances;
+      if (answer != null) return answer();
+      return http.Response(
+        jsonEncode({'actions_off': actionsOff}),
+        200,
+        headers: const {'content-type': 'application/json'},
+      );
+    }
+    chatRequests.add(request);
     final index = _chats++;
     final scripted = index < _chat.length ? _chat[index] : relayText('Done.');
     if (scripted is FutureOr<http.Response> Function()) return scripted();
@@ -146,11 +176,15 @@ AgentConversation relayConversation(
   FakeRelay relay, {
   List<AgentTool>? tools,
   bool signedIn = true,
+  bool relaySwitchesActions = false,
+  CostControls? costControls,
 }) {
   return AgentConversation(
     provider: relay.provider,
     tools: AgentToolRegistry()..addAll(tools ?? [lookupStatusTool()]),
     isAuthenticated: () => signedIn,
     activityReports: const ActivityReports(),
+    relaySwitchesActions: relaySwitchesActions,
+    costControls: costControls,
   );
 }

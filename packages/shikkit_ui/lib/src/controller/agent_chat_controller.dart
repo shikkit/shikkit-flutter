@@ -49,6 +49,13 @@ class AgentChatController extends ChangeNotifier {
     _outcomeSubscription = _conversation.actionOutcomes.listen(
       _onActionOutcome,
     );
+    // ignore: invalid_use_of_internal_member
+    final relayChanges = relayListChanges(_conversation);
+    if (relayChanges != null) {
+      _relayListSubscription = relayChanges.listen((_) {
+        if (!_disposed) _notify();
+      });
+    }
     if (_storing) {
       _historyClaims[_conversation] = _identity;
       _restoreEpoch = chatRestoreEpoch(persistence!);
@@ -189,6 +196,13 @@ class AgentChatController extends ChangeNotifier {
   /// before the first one is known to be allowed.
   var _checkingSignIn = false;
   StreamSubscription<ActionOutcome>? _outcomeSubscription;
+  StreamSubscription<void>? _relayListSubscription;
+
+  /// The tapped quick reply while its availability check is pending.
+  QuickReply? _waitingQuickReply;
+
+  /// Whether the last UI-started quick-reply run was refused as unavailable.
+  var _refusedAsUnavailable = false;
 
   /// Availability snapshot of quick-reply actions: absent means pending,
   /// which reads as unavailable.
@@ -339,6 +353,7 @@ class AgentChatController extends ChangeNotifier {
     }
     if (!couldAccept || !canSend) return;
     _retryable = false;
+    _refusedAsUnavailable = false;
     _lastDoneAction = null;
     _add(UserMessageEntry(id: _nextId(), text: text));
     _setPhase(ChatPhase.thinking);
@@ -379,6 +394,7 @@ class AgentChatController extends ChangeNotifier {
     final wasInFlight = _token != null;
     final stopBefore = _lastStop;
     final notificationsBefore = _notifications;
+    final wasWaiting = _waitingQuickReply != null || _pendingTapCheck;
     if (wasInFlight) {
       _lastStop = const ChatStopDetails(reason: TurnStopReason.cancelled);
     }
@@ -387,6 +403,7 @@ class AgentChatController extends ChangeNotifier {
     // A tapped reply's check may still answer later. It must not keep Send
     // and Retry off.
     _pendingTapCheck = false;
+    _waitingQuickReply = null;
     if (_disposed) return;
     _markStopped(notice: true);
     if (_phase == ChatPhase.budgetExceeded || _phase == ChatPhase.signedOut) {
@@ -394,6 +411,7 @@ class AgentChatController extends ChangeNotifier {
         stopBefore: stopBefore,
         notificationsBefore: notificationsBefore,
       );
+      if (wasWaiting && _notifications == notificationsBefore) _notify();
       return;
     }
     _setPhase(ChatPhase.idle);
@@ -401,6 +419,7 @@ class AgentChatController extends ChangeNotifier {
       stopBefore: stopBefore,
       notificationsBefore: notificationsBefore,
     );
+    if (wasWaiting && _notifications == notificationsBefore) _notify();
   }
 
   /// Continues the last turn after a provider error.
@@ -504,6 +523,7 @@ class AgentChatController extends ChangeNotifier {
       return;
     }
 
+    _refusedAsUnavailable = false;
     final token = _beginTurn();
     _quickReply = token;
     if (_restoreLoading || _newChatDrain != null) {
@@ -549,6 +569,12 @@ class AgentChatController extends ChangeNotifier {
           _pendingTapCheck =
               identical(_newestRun, token) &&
               _needsActionCheck(reply.actionName) == true;
+          if (_pendingTapCheck) {
+            _waitingQuickReply = reply;
+            _notify();
+          } else {
+            _waitingQuickReply = null;
+          }
           return events;
         },
         token: token,
@@ -566,7 +592,12 @@ class AgentChatController extends ChangeNotifier {
     } finally {
       if (identical(_quickReply, token)) _quickReply = null;
       // A newer run owns the tap check now.
-      if (identical(_newestRun, token)) _pendingTapCheck = false;
+      if (identical(_newestRun, token)) {
+        final wasWaiting = _waitingQuickReply != null;
+        _pendingTapCheck = false;
+        _waitingQuickReply = null;
+        if (wasWaiting && !_disposed) _notify();
+      }
     }
     if (_disposed) return;
     // A newer run owns the phase now.
@@ -642,8 +673,12 @@ class AgentChatController extends ChangeNotifier {
     // nothing open.
     final runActive =
         _runSettled != null || (_token != null && _waitingRun == null);
+    final relayChanges = _relayListSubscription;
+    _relayListSubscription = null;
+    if (relayChanges != null) unawaited(relayChanges.cancel());
     _rejectPendingConfirmations();
     _disposed = true;
+    _waitingQuickReply = null;
     _markStopped(notice: false);
     _token?.cancel();
     if (runActive) {
@@ -695,6 +730,8 @@ class AgentChatController extends ChangeNotifier {
     _encodedResults.clear();
     _waitingRun = null;
     _pendingTapCheck = false;
+    _waitingQuickReply = null;
+    _refusedAsUnavailable = false;
     _historyClaims[_conversation] = _identity;
     _retryable = false;
     _lastDoneAction = null;
@@ -936,6 +973,7 @@ class AgentChatController extends ChangeNotifier {
           conversationId: resumed ? record.conversationId : null,
         );
         _historyHolders[_conversation] = _identity;
+        if (_barActions.isNotEmpty) _readRelayListIfDue();
         return record;
       } on StateError {
         // Another run began in the settling window; wait for that one.
@@ -1295,6 +1333,7 @@ class AgentChatController extends ChangeNotifier {
       _releaseHeldOutcomes();
       if (!_disposed && opened) {
         _rereadBarActions();
+        _readRelayListIfDue();
         if (!stale) {
           // The turn ended: store the finished transcript without delaying
           // the chat on the save. A run a newer chat cancelled saves
@@ -1364,6 +1403,7 @@ class AgentChatController extends ChangeNotifier {
     }
     // The first event means a tapped reply's condition has answered.
     _pendingTapCheck = false;
+    _waitingQuickReply = null;
     switch (event) {
       case ThinkingStarted():
         _setPhase(ChatPhase.thinking);
@@ -1464,6 +1504,8 @@ class AgentChatController extends ChangeNotifier {
     if (identical(_quickReply, token) &&
         (outcome.status == ActionStatus.failed ||
             outcome.status == ActionStatus.invalidArguments)) {
+      // ignore: invalid_use_of_internal_member
+      _refusedAsUnavailable = isActionUnavailableOutcome(outcome);
       if (outcome.status == ActionStatus.invalidArguments) {
         _reportDiagnostic(
           outcome.error ?? 'Invalid arguments.',
@@ -1653,14 +1695,22 @@ class AgentChatController extends ChangeNotifier {
   /// briefly offered. The previous value stays until this read answers; an
   /// answer from an older read is dropped by its generation. Listeners hear
   /// only a value change, never after dispose, and never synchronously from
-  /// a registration.
+  /// a registration. While a relay reader exists the snapshot holds only
+  /// actions with an own condition; the cached list is combined separately.
   void _readActionAvailability(String name) {
+    final withReader = _relayReads();
+    if (withReader && !_actionHasOwnCondition(name)) {
+      _actionAvailability.remove(name);
+      return;
+    }
     final generation = (_actionReads[name] ?? 0) + 1;
     _actionReads[name] = generation;
     () async {
       var available = false;
       try {
-        available = await _conversation.isActionAvailable(name);
+        available = withReader
+            ? await _actionOwnConditionAllows(name)
+            : await _conversation.isActionAvailable(name);
       } catch (error, stackTrace) {
         if (_disposed) return;
         _reportDiagnostic(error, stackTrace);
@@ -1671,6 +1721,61 @@ class AgentChatController extends ChangeNotifier {
       _actionAvailability[name] = available;
       if (before != available) _notify();
     }();
+  }
+
+  /// Whether a relay reader is configured for this conversation.
+  bool _relayReads() {
+    try {
+      // ignore: invalid_use_of_internal_member
+      return relaySwitchesAreRead(_conversation);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      return false;
+    }
+  }
+
+  /// Whether [name]'s tool declares its own availability condition.
+  bool _actionHasOwnCondition(String name) {
+    try {
+      // ignore: invalid_use_of_internal_member
+      return actionHasOwnCondition(_conversation, name);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      return false;
+    }
+  }
+
+  /// Runs [name]'s own availability condition, without the relay.
+  Future<bool> _actionOwnConditionAllows(String name) async {
+    try {
+      // ignore: invalid_use_of_internal_member
+      return await actionOwnConditionAllows(_conversation, name);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      return false;
+    }
+  }
+
+  /// Whether the relay's cached list allows [name].
+  bool _relayAllows(String name) {
+    try {
+      // ignore: invalid_use_of_internal_member
+      return actionAllowedByRelay(_conversation, name);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+      return false;
+    }
+  }
+
+  /// Starts a due list read when one exists, without waiting for it.
+  void _readRelayListIfDue() {
+    if (_disposed) return;
+    try {
+      // ignore: invalid_use_of_internal_member
+      readDueRelayList(_conversation);
+    } catch (error, stackTrace) {
+      _reportDiagnostic(error, stackTrace);
+    }
   }
 
   /// Re-reads every action name a showing bar registered.
@@ -1751,6 +1856,7 @@ void registerChatBarActions(
     if (!shown.contains(name)) controller._actionAvailability.remove(name);
     controller._readActionAvailability(name);
   }
+  controller._readRelayListIfDue();
 }
 
 /// Drops the bar [viewToken] registered on [controller].
@@ -1771,7 +1877,29 @@ bool chatBarActionAvailable(AgentChatController controller, String actionName) {
   final needsCheck = controller._needsActionCheck(actionName);
   if (needsCheck == null) return false;
   if (!needsCheck) return true;
+  if (controller._relayReads()) {
+    final ownAllowed = controller._actionHasOwnCondition(actionName)
+        ? (controller._actionAvailability[actionName] ?? false)
+        : true;
+    return ownAllowed && controller._relayAllows(actionName);
+  }
   return controller._actionAvailability[actionName] ?? false;
+}
+
+/// The tapped quick reply whose availability check is pending, or null.
+///
+/// Hidden from the package export: [AgentChatView] passes it to
+/// [QuickReplyBar].
+QuickReply? chatWaitingQuickReply(AgentChatController controller) {
+  return controller._waitingQuickReply;
+}
+
+/// Whether the last UI-started quick-reply run was refused as unavailable.
+///
+/// Hidden from the package export: the status banner reads it to show
+/// [ShikKitStrings.actionUnavailable] instead of the general error.
+bool chatRefusedAsUnavailable(AgentChatController controller) {
+  return controller._refusedAsUnavailable;
 }
 
 /// The action the error banner names when the reply after it failed, or null.

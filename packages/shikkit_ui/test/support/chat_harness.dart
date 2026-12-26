@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -332,6 +333,7 @@ Future<ChatFixture> pumpChat(
   AgentChatTheme? chatTheme,
   Map<String, ActionPresentation> actions = const {},
   List<QuickReply> quickReplies = const [],
+  UnavailableQuickReply unavailableQuickReplies = UnavailableQuickReply.hide,
 }) async {
   final chat = fixture ?? ChatFixture();
   final viewController =
@@ -341,6 +343,11 @@ Future<ChatFixture> pumpChat(
     MaterialApp(
       locale: locale,
       supportedLocales: <Locale>[locale],
+      localizationsDelegates: const [
+        _PermissiveWidgetsDelegate(),
+        _PermissiveMaterialDelegate(),
+        _PermissiveCupertinoDelegate(),
+      ],
       theme: theme,
       debugShowCheckedModeBanner: false,
       home: Builder(
@@ -357,6 +364,7 @@ Future<ChatFixture> pumpChat(
                 actions: actions,
                 quickReplies: quickReplies,
                 theme: chatTheme,
+                unavailableQuickReplies: unavailableQuickReplies,
               ),
             ),
           );
@@ -365,4 +373,49 @@ Future<ChatFixture> pumpChat(
     ),
   );
   return chat;
+}
+
+class _PermissiveWidgetsDelegate
+    extends LocalizationsDelegate<WidgetsLocalizations> {
+  const _PermissiveWidgetsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<WidgetsLocalizations> load(Locale locale) =>
+      DefaultWidgetsLocalizations.load(locale);
+
+  @override
+  bool shouldReload(_PermissiveWidgetsDelegate old) => false;
+}
+
+class _PermissiveMaterialDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _PermissiveMaterialDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      DefaultMaterialLocalizations.load(locale);
+
+  @override
+  bool shouldReload(_PermissiveMaterialDelegate old) => false;
+}
+
+class _PermissiveCupertinoDelegate
+    extends LocalizationsDelegate<CupertinoLocalizations> {
+  const _PermissiveCupertinoDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<CupertinoLocalizations> load(Locale locale) =>
+      DefaultCupertinoLocalizations.load(locale);
+
+  @override
+  bool shouldReload(_PermissiveCupertinoDelegate old) => false;
 }
