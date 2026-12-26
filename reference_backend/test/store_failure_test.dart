@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 import 'support/failing_file_store.dart';
 import 'support/fake_upstream.dart';
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// CR-0010: the relay over a real socket when its usage store fails.
 ///
@@ -52,7 +53,7 @@ void main() {
     expect(session.logs, hasLength(1));
     final outcome = session.outcomeFor(first);
     expect(outcome['status'], 503);
-    expect(outcome['kind'], 'upstream_error');
+    expect(outcome, endedAs('failed', reason: 'relay_error'));
     expect(session.upstream.requests, isEmpty);
 
     // The admission was not kept: with writing working again, the same
@@ -95,7 +96,7 @@ void main() {
         expect(first.statusCode, 200, reason: first.body);
         expect(_content(first.body), 'ok');
         final outcome = session.outcomeFor(first);
-        expect(outcome['kind'], 'ok');
+        expect(outcome, endedAs('completed'));
         expect(outcome['promptTokens'], 5);
         expect(outcome['completionTokens'], 3);
 
@@ -138,7 +139,10 @@ void main() {
 
       expect(first.statusCode, 400, reason: first.body);
       expect(_errorCode(first.body), 'invalid_request');
-      expect(session.outcomeFor(first)['kind'], 'invalid_request');
+      expect(
+        session.outcomeFor(first),
+        endedAs('refused', reason: 'invalid_request'),
+      );
 
       final second = await session.post(
         '/chat/completions',
@@ -180,7 +184,7 @@ void main() {
         // The failure at the end does not relabel the request.
         final outcome = session.outcomeFor(first);
         expect(outcome['status'], 200);
-        expect(outcome['kind'], 'ok');
+        expect(outcome, endedAs('completed'));
         expect(outcome['promptTokens'], 7);
         expect(outcome['completionTokens'], 3);
 

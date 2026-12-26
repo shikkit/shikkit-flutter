@@ -1,11 +1,11 @@
-// UpstreamClient does not exist yet. The analyzer treats that unresolved
-// type as nullable, which is not a separate defect in these tests.
-// ignore_for_file: unchecked_use_of_nullable_value
-
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shikkit_reference_backend/src/upstream/upstream_client.dart';
+import 'package:shikkit_reference_backend/src/wire/request_record.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
@@ -694,7 +694,495 @@ void main() {
       });
     },
   );
+
+  _failureReasons();
+  _streamEndings();
 }
+
+// CR-0039: why a provider call failed. The reason is fixed from the status
+// before the error body is touched, and no provider text is in it.
+void _failureReasons() {
+  const secret = '{"error":{"message":"SECRET_UPSTREAM_BODY"}}';
+
+  group('why the provider refused the call', () {
+    const byStatus = <(int, FailureReason)>[
+      (401, FailureReason.providerKey),
+      (403, FailureReason.providerKey),
+      (402, FailureReason.providerQuota),
+      (400, FailureReason.providerRejected),
+      (404, FailureReason.providerRejected),
+      (422, FailureReason.providerRejected),
+      (500, FailureReason.providerDown),
+      (503, FailureReason.providerDown),
+      (418, FailureReason.providerRejected),
+      // A redirect the client does not follow: any other non-2xx status.
+      (301, FailureReason.providerDown),
+    ];
+    for (final (status, reason) in byStatus) {
+      for (final streamed in [false, true]) {
+        final how = streamed ? 'streamed' : 'not streamed';
+        test('$status, $how: ${reason.wireName}, body hidden', () async {
+          await _run((upstream, client) async {
+            upstream.setScript([UpstreamBehavior.error(status, body: secret)]);
+
+            expect(await _reasonOf(client, stream: streamed), reason);
+          });
+        });
+      }
+    }
+
+    final busyBodies = <String, String>{
+      'another error code':
+          '{"error":{"code":"rate_limit_exceeded","message":"SECRET_UPSTREAM_BODY"}}',
+      'no error code': '{"error":{"message":"SECRET_UPSTREAM_BODY"}}',
+      'not JSON': 'try again later',
+      'over 64 KB':
+          '{"error":{"code":"insufficient_quota","message":"${'x' * 70000}"}}',
+    };
+    for (final entry in busyBodies.entries) {
+      for (final streamed in [false, true]) {
+        final how = streamed ? 'streamed' : 'not streamed';
+        test('429, $how, ${entry.key}: provider_busy', () async {
+          await _run((upstream, client) async {
+            upstream.setScript([
+              UpstreamBehavior.error(429, body: entry.value),
+            ]);
+
+            expect(
+              await _reasonOf(client, stream: streamed),
+              FailureReason.providerBusy,
+            );
+          });
+        });
+      }
+    }
+
+    // The code is read inside the bound: a body just under it still counts.
+    final underBound =
+        '{"error":{"code":"insufficient_quota","message":"${'x' * 60000}"}}';
+    for (final streamed in [false, true]) {
+      final how = streamed ? 'streamed' : 'not streamed';
+      test('429, $how, insufficient_quota: provider_quota', () async {
+        await _run((upstream, client) async {
+          upstream.setScript([
+            UpstreamBehavior.error(
+              429,
+              body:
+                  '{"error":{"code":"insufficient_quota",'
+                  '"message":"SECRET_UPSTREAM_BODY"}}',
+            ),
+          ]);
+
+          expect(
+            await _reasonOf(client, stream: streamed),
+            FailureReason.providerQuota,
+          );
+        });
+      });
+
+      test(
+        '429, $how, the code inside the 64 KB bound: provider_quota',
+        () async {
+          await _run((upstream, client) async {
+            upstream.setScript([UpstreamBehavior.error(429, body: underBound)]);
+
+            expect(
+              await _reasonOf(client, stream: streamed),
+              FailureReason.providerQuota,
+            );
+          });
+        },
+      );
+
+      test(
+        '429, $how, a body that never ends: provider_busy, in time',
+        () async {
+          final body = StreamController<List<int>>();
+          body.add(utf8.encode('{"error":{"code":"insufficient_quota"'));
+          addTearDown(body.close);
+          await _runWith(
+            MockClient.streaming(
+              (_, _) async => http.StreamedResponse(body.stream, 429),
+            ),
+            timeout: const Duration(milliseconds: 300),
+            (client) async {
+              final stopwatch = Stopwatch()..start();
+              expect(
+                await _reasonOf(client, stream: streamed),
+                FailureReason.providerBusy,
+              );
+              expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+            },
+          );
+        },
+      );
+    }
+  });
+
+  group('why the provider could not be reached or did not answer', () {
+    test('no answer in time, not streamed: provider_timeout', () async {
+      await _run((upstream, client) async {
+        upstream.setScript([UpstreamBehavior.stall()]);
+
+        expect(await _reasonOf(client), FailureReason.providerTimeout);
+      }, timeout: const Duration(milliseconds: 200));
+    });
+
+    test('no answer in time, streamed: provider_timeout', () async {
+      await _run((upstream, client) async {
+        upstream.setScript([UpstreamBehavior.stall()]);
+
+        expect(
+          await _reasonOf(client, stream: true),
+          FailureReason.providerTimeout,
+        );
+      }, timeout: const Duration(milliseconds: 200));
+    });
+
+    test(
+      'a request that never completes, streamed: provider_timeout',
+      () async {
+        await _runWith(
+          MockClient.streaming(
+            (_, _) => Completer<http.StreamedResponse>().future,
+          ),
+          timeout: const Duration(milliseconds: 200),
+          (client) async {
+            expect(
+              await _reasonOf(client, stream: true),
+              FailureReason.providerTimeout,
+            );
+          },
+        );
+      },
+    );
+
+    test('a connection error is provider_down', () async {
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      final client = UpstreamClient(
+        apiKey: _apiKey,
+        baseUrl: Uri.parse('http://127.0.0.1:$port'),
+        timeout: const Duration(seconds: 2),
+        idleTimeout: const Duration(seconds: 2),
+      );
+      addTearDown(client.close);
+
+      expect(await _reasonOf(client), FailureReason.providerDown);
+      expect(await _reasonOf(client, stream: true), FailureReason.providerDown);
+    });
+
+    test('a dropped connection before an answer is provider_down', () async {
+      await _runWith(
+        MockClient.streaming(
+          (_, _) async => throw http.ClientException('connection reset'),
+        ),
+        (client) async {
+          expect(await _reasonOf(client), FailureReason.providerDown);
+          expect(
+            await _reasonOf(client, stream: true),
+            FailureReason.providerDown,
+          );
+        },
+      );
+    });
+  });
+
+  group('a failure that is not the provider\'s', () {
+    // An API key with a line break makes the HTTP client refuse the header,
+    // so the call fails before anything is sent.
+    MockClient brokenRelay() => MockClient.streaming(
+      (_, _) async => throw const FormatException('invalid header value'),
+    );
+
+    test('not streamed: is left to the caller', () async {
+      await _runWith(brokenRelay(), (client) async {
+        await expectLater(
+          client.complete(_body()),
+          throwsA(isA<FormatException>()),
+        );
+      });
+    });
+
+    test('streamed: relay_error', () async {
+      await _runWith(brokenRelay(), (client) async {
+        expect(await _reasonOf(client, stream: true), FailureReason.relayError);
+      });
+    });
+
+    test('a socket error inside an accepted reply is reply_broken', () async {
+      await _runWith(
+        MockClient.streaming(
+          (_, _) async => http.StreamedResponse(
+            Stream<List<int>>.error(const SocketException('reset')),
+            200,
+          ),
+        ),
+        (client) async {
+          expect(await _reasonOf(client), FailureReason.replyBroken);
+        },
+      );
+    });
+  });
+
+  group('an error body that cannot be drained', () {
+    const cases = <(int, FailureReason)>[
+      (401, FailureReason.providerKey),
+      (429, FailureReason.providerBusy),
+      (500, FailureReason.providerDown),
+    ];
+    for (final (status, reason) in cases) {
+      for (final streamed in [false, true]) {
+        final how = streamed ? 'streamed' : 'not streamed';
+        test('$status, $how: keeps ${reason.wireName}', () async {
+          await _runWith(
+            MockClient.streaming(
+              (_, _) async => http.StreamedResponse(
+                Stream<List<int>>.error(
+                  http.ClientException('connection lost mid-body'),
+                ),
+                status,
+              ),
+            ),
+            (client) async {
+              expect(await _reasonOf(client, stream: streamed), reason);
+            },
+          );
+        });
+      }
+    }
+  });
+
+  group('a 2xx body that is not a usable reply', () {
+    final bodies = <String, String>{
+      'invalid JSON': 'not json',
+      'an error object': '{"error":{"message":"SECRET_PROVIDER_TEXT"}}',
+      'no usage': '{"id":"chatcmpl-fake","choices":[]}',
+    };
+    for (final entry in bodies.entries) {
+      test('${entry.key}: reply_broken', () async {
+        await _runWith(
+          MockClient((_) async => http.Response(entry.value, 200)),
+          (client) async {
+            expect(await _reasonOf(client), FailureReason.replyBroken);
+          },
+        );
+      });
+    }
+
+    test('invalid UTF-8: reply_broken', () async {
+      await _runWith(
+        MockClient.streaming(
+          (_, _) async =>
+              http.StreamedResponse(Stream.value([0x7b, 0xff, 0x7d]), 200),
+        ),
+        (client) async {
+          expect(await _reasonOf(client), FailureReason.replyBroken);
+        },
+      );
+    });
+  });
+}
+
+// CR-0039: how a relayed stream ended, as the relay's usage reports it.
+void _streamEndings() {
+  group('how a relayed stream ended', () {
+    final broken = <String, UpstreamBehavior>{
+      'a provider error': _sse([_text, _errorEvent]),
+      'a drop after text': const DropUpstream(frames: [_text]),
+      'a drop before any frame': const DropUpstream(frames: []),
+      'a clean close before any frame': _sse([]),
+    };
+    for (final entry in broken.entries) {
+      test('${entry.key}: reply_broken', () async {
+        await _run((upstream, client) async {
+          final (_, usage) = await _read(upstream, client, entry.value);
+
+          expect(usage.failure, FailureReason.replyBroken);
+          expect(usage.stopped, isFalse);
+        });
+      });
+    }
+
+    test('silence past the idle limit: provider_timeout', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          const HoldUpstream(frames: []),
+        );
+
+        expect(usage.failure, FailureReason.providerTimeout);
+        expect(usage.failed, isTrue);
+      }, idleTimeout: const Duration(milliseconds: 150));
+    });
+
+    test('silence after the usage chunk: no failure', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          HoldUpstream(frames: [_usageChunk]),
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isFalse);
+        expect(usage.failed, isFalse);
+      }, idleTimeout: const Duration(milliseconds: 150));
+    });
+
+    test('a finished stream: no failure, not stopped', () async {
+      await _run((upstream, client) async {
+        final (_, usage) = await _read(
+          upstream,
+          client,
+          UpstreamBehavior.sse(
+            frames: _finishedStream,
+            promptTokens: 7,
+            completionTokens: 3,
+          ),
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isFalse);
+      });
+    });
+
+    test('a caller cancel after text: stopped', () async {
+      await _run((upstream, client) async {
+        final usage = await _cancelAfter(
+          upstream,
+          client,
+          HoldUpstream(frames: [_text]),
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isTrue);
+      });
+    });
+
+    test('a caller cancel after the end marker: not stopped', () async {
+      await _run((upstream, client) async {
+        final usage = await _cancelAfter(
+          upstream,
+          client,
+          HoldUpstream(frames: [_raw('data: [DONE]\n\n')]),
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isFalse);
+      });
+    });
+
+    test('a caller cancel after the usage chunk: stopped', () async {
+      await _run((upstream, client) async {
+        final usage = await _cancelAfter(
+          upstream,
+          client,
+          HoldUpstream(frames: [_usageChunk]),
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isTrue);
+        expect(usage.promptTokens, 12);
+      });
+    });
+
+    test('a caller cancel before any frame: stopped', () async {
+      await _run((upstream, client) async {
+        final usage = await _cancelAfter(
+          upstream,
+          client,
+          const HoldUpstream(frames: []),
+          afterEstablished: true,
+        );
+
+        expect(usage.failure, isNull);
+        expect(usage.stopped, isTrue);
+        expect(usage.relayed, isFalse);
+      });
+    });
+  });
+}
+
+/// Calls the provider once, [stream]ed or not, against a call it does not
+/// accept, and returns the reason it reports. Fails when the call is
+/// accepted, when provider text is in the error, or when nothing is relayed.
+Future<FailureReason> _reasonOf(
+  UpstreamClient client, {
+  bool stream = false,
+}) async {
+  if (!stream) {
+    Object? error;
+    try {
+      await client.complete(_body()).timeout(const Duration(seconds: 2));
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error, isA<UpstreamUnavailable>(), reason: 'got: $error');
+    final failure = error as UpstreamUnavailable;
+    expect('$failure', 'UpstreamUnavailable');
+    expect(failure.reason, isNotNull);
+    return failure.reason;
+  }
+  final relay = client.relay(_body(stream: true));
+  final capture = _Capture.start(relay);
+  expect(await relay.established.timeout(const Duration(seconds: 2)), isFalse);
+  final usage = await capture.usage.timeout(const Duration(seconds: 2));
+  await capture.done.timeout(const Duration(seconds: 2));
+  expect(capture.frames, isEmpty);
+  expect(usage.relayed, isFalse);
+  expect(usage.failed, isFalse);
+  expect(usage.failure, isNotNull);
+  return usage.failure!;
+}
+
+/// Runs [body] with a client whose HTTP client is [http], so answers the
+/// fake provider cannot write can be given.
+Future<void> _runWith(
+  http.Client http,
+  Future<void> Function(UpstreamClient client) body, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final client = UpstreamClient(
+    apiKey: _apiKey,
+    baseUrl: Uri.parse('http://upstream.test'),
+    timeout: timeout,
+    idleTimeout: const Duration(seconds: 2),
+    httpClient: http,
+  );
+  try {
+    await body(client);
+  } finally {
+    await client.close();
+  }
+}
+
+/// Relays [behavior], cancels the caller as soon as [framesSeen] frames
+/// arrived (none, unless given), and returns the usage.
+Future<UpstreamUsage> _cancelAfter(
+  FakeUpstream upstream,
+  UpstreamClient client,
+  UpstreamBehavior behavior, {
+  bool afterEstablished = false,
+}) async {
+  upstream.setScript([behavior]);
+  final relay = client.relay(_body(stream: true));
+  final capture = _Capture.start(relay);
+  if (afterEstablished) {
+    expect(await relay.established.timeout(const Duration(seconds: 2)), isTrue);
+  } else {
+    await _until(() => capture.frames.isNotEmpty);
+  }
+  await capture.subscription.cancel();
+  return capture.usage.timeout(const Duration(seconds: 2));
+}
+
+/// A stream the fake provider serves exactly as [frames]: no usage chunk
+/// and no end marker of its own.
+UpstreamBehavior _sse(List<UpstreamFrame> frames) =>
+    UpstreamBehavior.sse(frames: frames, done: false);
 
 /// One content frame of the provider.
 const _text = UpstreamFrame({

@@ -10,6 +10,7 @@ import 'package:shelf/shelf.dart' show Response;
 import 'support/body_probe.dart';
 import 'support/fake_upstream.dart' show UpstreamBehavior, UpstreamFrame;
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// CR-0005 stories 1 and 2 at handler level.
 ///
@@ -399,7 +400,7 @@ void main() {
             response.headers['x-shikkit-request-id'],
           );
           expect(outcome['status'], 401);
-          expect(outcome['kind'], 'unauthenticated');
+          expect(outcome, endedAs('refused', reason: 'unauthenticated'));
           expect(probe.listened, isFalse);
         } finally {
           await rig.close();
@@ -631,7 +632,7 @@ void main() {
         expect(session.logs, hasLength(1));
         final outcome = session.outcomeFor(response);
         expect(outcome['status'], 200);
-        expect(outcome['kind'], 'ok');
+        expect(outcome, endedAs('completed'));
         expect(outcome['promptTokens'], 5);
         expect(outcome['completionTokens'], 3);
         expect(outcome['estimated'], isFalse);
@@ -700,7 +701,7 @@ void main() {
           expect(session.logs, hasLength(1));
           final outcome = session.outcomeFor(response);
           expect(outcome['status'], 200);
-          expect(outcome['kind'], 'ok');
+          expect(outcome, endedAs('completed'));
           expect(outcome['promptTokens'], 2);
           expect(outcome['completionTokens'], 2);
           expect(outcome['estimated'], isFalse);

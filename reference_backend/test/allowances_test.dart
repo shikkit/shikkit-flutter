@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// CR-0038: `GET {base}/allowances` and the `ACTIONS_OFF` setting.
 const _allowances = '/allowances';
@@ -117,7 +118,7 @@ void main() {
         final outcome = session.outcomeFor(response);
         expect(session.logs, hasLength(1));
         expect(outcome['status'], 200);
-        expect(outcome['kind'], 'ok');
+        expect(outcome, endedAs('completed'));
         expect(outcome['userId'], 'user-a');
         expect(outcome['grace'], isNull);
         expect(session.spy.admitCalls, 0);
@@ -162,7 +163,10 @@ void main() {
         );
         expect(response.statusCode, 503);
         expect(_errorCode(response)['code'], 'assistant_disabled');
-        expect(session.outcomeFor(response)['kind'], 'disabled');
+        expect(
+          session.outcomeFor(response),
+          endedAs('refused', reason: 'assistant_disabled'),
+        );
         expect(session.verifierCalls.calls, 0);
         expect(session.spy.admitCalls, 0);
       } finally {
@@ -181,7 +185,10 @@ void main() {
         );
         expect(response.statusCode, 503);
         expect(_errorCode(response)['code'], 'assistant_disabled');
-        expect(session.outcomeFor(response)['kind'], 'disabled');
+        expect(
+          session.outcomeFor(response),
+          endedAs('refused', reason: 'assistant_disabled'),
+        );
         expect(session.verifierCalls.calls, 1);
         expect(session.spy.admitCalls, 0);
       } finally {
@@ -195,7 +202,10 @@ void main() {
         final missing = await session.get(_allowances);
         expect(missing.statusCode, 401);
         expect(_errorCode(missing)['code'], 'unauthenticated');
-        expect(session.outcomeFor(missing)['kind'], 'unauthenticated');
+        expect(
+          session.outcomeFor(missing),
+          endedAs('refused', reason: 'unauthenticated'),
+        );
 
         final bad = await session.get(
           _allowances,
@@ -203,7 +213,10 @@ void main() {
         );
         expect(bad.statusCode, 401);
         expect(_errorCode(bad)['code'], 'unauthenticated');
-        expect(session.outcomeFor(bad)['kind'], 'unauthenticated');
+        expect(
+          session.outcomeFor(bad),
+          endedAs('refused', reason: 'unauthenticated'),
+        );
         expect(session.spy.admitCalls, 0);
       } finally {
         await session.close();
@@ -221,7 +234,7 @@ void main() {
         expect(_errorCode(response)['code'], 'auth_unavailable');
         expect(response.body.contains('verifier-detail'), isFalse);
         final outcome = session.outcomeFor(response);
-        expect(outcome['kind'], 'auth_unavailable');
+        expect(outcome, endedAs('refused', reason: 'auth_unavailable'));
         expect(outcome['userId'], isNull);
         expect(session.spy.admitCalls, 0);
       } finally {
@@ -241,7 +254,7 @@ void main() {
         expect(post.statusCode, 405);
         expect(post.body, isEmpty);
         expect(session.outcomeFor(post)['status'], 405);
-        expect(session.outcomeFor(post)['kind'], 'not_found');
+        expect(session.outcomeFor(post), endedAs('refused'));
 
         for (final method in ['PUT', 'DELETE']) {
           final request = http.Request(
@@ -301,7 +314,7 @@ void main() {
           expect(jsonDecode(response.body), {'actions_off': []});
           final outcome = session.outcomeFor(response);
           expect(outcome['status'], 200);
-          expect(outcome['kind'], 'ok');
+          expect(outcome, endedAs('completed'));
           expect(outcome['grace'], isNull);
           expect(session.spy.admitCalls, admints);
           expect(session.spy.recordCalls, records);

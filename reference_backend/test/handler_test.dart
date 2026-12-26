@@ -9,17 +9,27 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/jwt_fixtures.dart';
+import 'support/request_end.dart';
 
-/// `startServer(..., logger:)` is one JSON object per request and nothing else.
-/// Keys are only the RequestOutcome fields below.
+/// `startServer(..., logger:)` is one JSON object per request and nothing
+/// else. Keys are only those of the request record below.
 const _outcomeKeys = {
   'requestId',
+  'time',
   'userId',
+  'conversationId',
+  'request',
+  'model',
   'status',
-  'kind',
+  'outcome',
+  'reason',
   'promptTokens',
+  'cachedTokens',
   'completionTokens',
   'estimated',
+  'ending',
+  'actions',
+  'firstMs',
   'latencyMs',
   'grace',
 };
@@ -44,7 +54,10 @@ void main() {
       expect(session.upstream.requests, isEmpty);
       expect(session.spy.admitted, 0);
       session.expectLogs(requests: 1, absent: [_message, 'good']);
-      expect(session.outcomes.single['kind'], 'too_large');
+      expect(
+        session.outcomes.single,
+        endedAs('refused', reason: 'request_too_large'),
+      );
     } finally {
       await session.close();
     }
@@ -59,7 +72,10 @@ void main() {
       expect(session.upstream.requests, isEmpty);
       expect(session.spy.admitted, 0);
       session.expectLogs(requests: 1, absent: [_message, 'good']);
-      expect(session.outcomes.single['kind'], 'disabled');
+      expect(
+        session.outcomes.single,
+        endedAs('refused', reason: 'assistant_disabled'),
+      );
     } finally {
       await session.close();
     }
@@ -87,8 +103,8 @@ void main() {
         absent: [_message, 'not-a-jwt', session.tokens.expired],
       );
       expect(
-        session.outcomes.map((line) => line['kind']),
-        everyElement('unauthenticated'),
+        session.outcomes,
+        everyElement(endedAs('refused', reason: 'unauthenticated')),
       );
     } finally {
       await session.close();
@@ -116,7 +132,7 @@ void main() {
       expect((forwarded as Map)['model'], _model);
       expect(forwarded['max_tokens'], lessThanOrEqualTo(64));
       session.expectLogs(requests: 1, absent: [_message, 'good']);
-      expect(session.outcomes.single['kind'], 'ok');
+      expect(session.outcomes.single, endedAs('completed'));
       expect(session.outcomes.single['status'], 200);
       expect(session.outcomes.single['promptTokens'], 5);
       expect(session.outcomes.single['completionTokens'], 3);
@@ -140,7 +156,10 @@ void main() {
         expect(session.spy.releaseCalls, 0);
         expect(session.spy.recordCalls, 0);
         session.expectLogs(requests: 1, absent: [_message, 'good']);
-        expect(session.outcomes.single['kind'], 'invalid_request');
+        expect(
+          session.outcomes.single,
+          endedAs('refused', reason: 'invalid_request'),
+        );
       } finally {
         await session.close();
       }
@@ -178,7 +197,10 @@ void main() {
         expect(session.spy.admitted, 2);
         expect(session.spy.recordCalls + session.spy.releaseCalls, 2);
         session.expectLogs(requests: 3, absent: [_message, tokenA, tokenB]);
-        expect(session.outcomes[1]['kind'], 'limit');
+        expect(
+          session.outcomes[1],
+          endedAs('refused', reason: 'usage_limit_reached'),
+        );
       } finally {
         phone.close();
         web.close();
@@ -225,8 +247,11 @@ void main() {
         expect(session.spy.recordCalls + session.spy.releaseCalls, 1);
         session.expectLogs(requests: 2, absent: [_message, 'good']);
         expect(
-          session.outcomes.map((line) => line['kind']),
-          containsAll(['ok', 'concurrent']),
+          session.outcomes,
+          unorderedMatches([
+            endedAs('completed'),
+            endedAs('refused', reason: 'too_many_requests'),
+          ]),
         );
       } finally {
         await session.close();
@@ -255,7 +280,10 @@ void main() {
         expect(session.spy.tokensRecorded.single, 0);
       }
       session.expectLogs(requests: 1, absent: [_message, 'good']);
-      expect(session.outcomes.single['kind'], 'upstream_error');
+      expect(
+        session.outcomes.single,
+        endedAs('failed', reason: 'provider_busy'),
+      );
     } finally {
       await session.close();
     }
@@ -274,7 +302,10 @@ void main() {
         expect(session.spy.recordCalls, 0);
         expect(session.spy.releaseCalls, 0);
         session.expectLogs(requests: 1, absent: [_message, 'good']);
-        expect(session.outcomes.single['kind'], isNot('unauthenticated'));
+        expect(
+          session.outcomes.single,
+          endedAs('failed', reason: 'auth_unavailable'),
+        );
         expect(session.outcomes.single['userId'], anyOf(isNull, ''));
       } finally {
         await session.close();
@@ -697,7 +728,7 @@ Map<String, Object?> _outcome(String line) {
   expect(outcome['requestId'], isA<String>());
   expect((outcome['requestId']! as String).isNotEmpty, isTrue);
   expect(outcome['status'], isA<int>());
-  expect(outcome['kind'], isA<String>());
+  expect(outcome['outcome'], isA<String>());
   expect(outcome['estimated'], isA<bool>());
   expect(outcome['latencyMs'], isA<int>());
   expect(outcome['latencyMs'] as int, greaterThanOrEqualTo(0));

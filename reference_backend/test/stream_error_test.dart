@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// A provider that fails inside its reply, or accepts it and cannot finish.
 /// The app gets the relay's own error and nothing of the provider's, an
@@ -52,7 +53,7 @@ void main() {
 
       final outcome = session.outcomeFor(response);
       expect(outcome['status'], 200);
-      expect(outcome['kind'], 'upstream_error');
+      expect(outcome, endedAs('failed', reason: 'reply_broken'));
       expect(outcome['estimated'], isTrue);
       expect(session.spy.recordCalls, 1);
       expect(session.spy.releaseCalls, 0);
@@ -82,7 +83,10 @@ void main() {
       expect(_count(response.body, 'upstream_unavailable'), 1);
       expect(response.body, isNot(contains('[DONE]')));
       _expectNoProviderText(response.body);
-      expect(session.outcomeFor(response)['kind'], 'upstream_error');
+      expect(
+        session.outcomeFor(response),
+        endedAs('failed', reason: 'reply_broken'),
+      );
       expect(session.spy.recordCalls, 0);
       expect(session.spy.releaseCalls, 1);
       _expectNoProviderTextInLog(session);
@@ -131,7 +135,7 @@ void main() {
 
       // Usage is counted as for any reply that broke after its text.
       final outcome = session.outcomeFor(response);
-      expect(outcome['kind'], 'upstream_error');
+      expect(outcome, endedAs('failed', reason: 'reply_broken'));
       expect(outcome['estimated'], isTrue);
       expect(session.spy.recordCalls, 1);
       expect(session.spy.releaseCalls, 0);
@@ -169,7 +173,7 @@ void main() {
     _expectNoProviderText(response.body);
 
     final outcome = session.outcomeFor(response);
-    expect(outcome['kind'], 'upstream_error');
+    expect(outcome, endedAs('failed', reason: 'reply_broken'));
     expect(outcome['estimated'], isFalse);
     expect(outcome['promptTokens'], 9);
     expect(outcome['completionTokens'], 4);
@@ -204,7 +208,7 @@ void main() {
       _expectNoProviderText(response.body);
       final outcome = session.outcomeFor(response);
       expect(outcome['status'], 503);
-      expect(outcome['kind'], 'upstream_error');
+      expect(outcome, endedAs('failed', reason: 'reply_broken'));
       expect(session.spy.recordCalls, 0);
       expect(session.spy.releaseCalls, 1);
       _expectNoProviderTextInLog(session);
@@ -216,22 +220,37 @@ void main() {
 /// app gets one relay error instead of an empty reply, the attempt costs
 /// nothing, and the same user can send at once.
 void _brokenReplies() {
-  final cases = <String, (UpstreamBehavior, Map<String, String>, String?)>{
-    'a drop': (const DropUpstream(frames: []), const {}, null),
-    'a clean close': (UpstreamBehavior.sse(frames: [], done: false), {}, null),
-    'silence past the idle limit': (
-      const HoldUpstream(frames: []),
-      const {'STREAM_IDLE_TIMEOUT_SECONDS': '1'},
-      null,
-    ),
-    'a keep-alive line, then a drop': (
-      DropUpstream(frames: [UpstreamFrame(RawEvent(': ping\n\n'))]),
-      const {},
-      ': ping',
-    ),
-  };
+  // Each case with the reason its record names: silence is the provider
+  // not answering in time, any other break is a broken reply.
+  final cases =
+      <String, (UpstreamBehavior, Map<String, String>, String?, String)>{
+        'a drop': (
+          const DropUpstream(frames: []),
+          const {},
+          null,
+          'reply_broken',
+        ),
+        'a clean close': (
+          UpstreamBehavior.sse(frames: [], done: false),
+          {},
+          null,
+          'reply_broken',
+        ),
+        'silence past the idle limit': (
+          const HoldUpstream(frames: []),
+          const {'STREAM_IDLE_TIMEOUT_SECONDS': '1'},
+          null,
+          'provider_timeout',
+        ),
+        'a keep-alive line, then a drop': (
+          DropUpstream(frames: [UpstreamFrame(RawEvent(': ping\n\n'))]),
+          const {},
+          ': ping',
+          'reply_broken',
+        ),
+      };
   for (final entry in cases.entries) {
-    final (behavior, extraEnv, textBefore) = entry.value;
+    final (behavior, extraEnv, textBefore, reason) = entry.value;
     test('${entry.key} gives one relay error and frees the slot', () async {
       final session = await RelaySession.start(
         maxConcurrent: 1,
@@ -255,7 +274,7 @@ void _brokenReplies() {
       // Nothing was sent, so nothing is counted and the slot goes back.
       final outcome = session.outcomeFor(response);
       expect(outcome['status'], 200);
-      expect(outcome['kind'], 'upstream_error');
+      expect(outcome, endedAs('failed', reason: reason));
       expect(session.spy.recordCalls, 0);
       expect(session.spy.releaseCalls, 1);
 

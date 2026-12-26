@@ -4,6 +4,7 @@ import 'package:shelf/shelf.dart' show Response;
 import 'package:test/test.dart';
 
 import 'support/body_probe.dart';
+import 'support/request_end.dart';
 
 /// CR-0006 story 6: every refusal keeps its wire shape.
 ///
@@ -13,7 +14,7 @@ import 'support/body_probe.dart';
 /// `503` from the kill switch, `503` from the allow-list and `400` for a body
 /// that is not valid UTF-8. Each answer keeps its request id header, the
 /// browser headers for an allowed origin, and exactly one log line that
-/// carries the same request id, the status and the kind.
+/// carries the same request id, the status and how the request ended.
 ///
 /// The behavior was built in CR-0005. These tests are guards: they pass
 /// before any change of this story.
@@ -38,7 +39,6 @@ void main() {
           response,
           status: 413,
           code: 'request_too_large',
-          kind: 'too_large',
         );
       } finally {
         await rig.close();
@@ -64,7 +64,6 @@ void main() {
           response,
           status: 413,
           code: 'request_too_large',
-          kind: 'too_large',
         );
       } finally {
         await rig.close();
@@ -86,7 +85,6 @@ void main() {
           response,
           status: 503,
           code: 'assistant_disabled',
-          kind: 'disabled',
         );
       } finally {
         await rig.close();
@@ -112,7 +110,6 @@ void main() {
           response,
           status: 503,
           code: 'assistant_disabled',
-          kind: 'disabled',
         );
       } finally {
         await rig.close();
@@ -139,7 +136,6 @@ void main() {
           response,
           status: 400,
           code: 'invalid_request',
-          kind: 'invalid_request',
         );
       } finally {
         await rig.close();
@@ -186,14 +182,13 @@ void main() {
 
 /// Asserts the wire shape of a refusal sent from [allowedOrigin]: the
 /// [status] and error [code], the request id header, the browser headers of
-/// an allowed origin, and one log line with the same request id, [status]
-/// and [kind].
+/// an allowed origin, and one log line with the same request id, [status],
+/// and [code] as the reason of a refusal.
 Future<void> _expectWireShape(
   HandlerRig rig,
   Response response, {
   required int status,
   required String code,
-  required String kind,
 }) async {
   const allowedOrigin = 'https://app.example';
 
@@ -213,7 +208,7 @@ Future<void> _expectWireShape(
   final outcome = jsonDecode(rig.logs.single) as Map<String, Object?>;
   expect(outcome['requestId'], requestId);
   expect(outcome['status'], status);
-  expect(outcome['kind'], kind);
+  expect(outcome, endedAs('refused', reason: code));
 }
 
 /// Decodes a JSON error response and returns `error.code`.

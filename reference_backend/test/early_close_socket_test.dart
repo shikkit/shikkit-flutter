@@ -8,6 +8,7 @@ import 'package:shikkit_reference_backend/src/wire/errors.dart' as errors;
 import 'package:shelf/shelf.dart' show Response;
 
 import 'support/relay_session.dart';
+import 'support/request_end.dart';
 
 /// CR-0005 FR-012 over a raw socket: a refusal made before the body is read
 /// answers first, then the relay takes in and drops at most the size limit of
@@ -321,6 +322,9 @@ void _expectHandWrittenHeaders(_RawResponse response, String origin) {
   expect(response.headers['connection'], 'close');
 }
 
+String _errorCodeOf(_RawResponse response) =>
+    response.status == 401 ? 'unauthenticated' : 'request_too_large';
+
 void _expectOneLogLine(RelaySession session, _RawResponse response) {
   final requestId = response.headers['x-shikkit-request-id'];
   final matches = <Map<String, Object?>>[];
@@ -330,9 +334,11 @@ void _expectOneLogLine(RelaySession session, _RawResponse response) {
   }
   expect(matches, hasLength(1), reason: 'log lines for request id $requestId');
   expect(matches.single['status'], response.status);
+  // How the request ended, with the code of the answer.
   expect(
-    matches.single['kind'],
-    response.status == 401 ? 'unauthenticated' : 'too_large',
+    matches.single,
+    endedAs('refused', reason: _errorCodeOf(response)),
+    reason: 'log line for request id $requestId',
   );
 }
 

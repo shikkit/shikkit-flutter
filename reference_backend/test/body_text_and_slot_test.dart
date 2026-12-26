@@ -10,6 +10,7 @@ import 'package:shelf/shelf.dart' show Response;
 import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
+import 'support/request_end.dart';
 // The relay here uses the package's own `StaticTokenVerifier`, as
 // `startServer` would build it, not the harness's probe of the same name.
 import 'support/relay_session.dart' hide StaticTokenVerifier;
@@ -38,7 +39,10 @@ void main() {
 
         expect(response.statusCode, 400, reason: response.body);
         expect(_errorCode(response.body), 'invalid_request');
-        expect(session.outcomeFor(response)['kind'], 'invalid_request');
+        expect(
+          session.outcomeFor(response),
+          endedAs('refused', reason: 'invalid_request'),
+        );
         expect(session.upstream.requests, isEmpty);
         expect(session.spy.admitCalls, 0);
         expect(session.spy.recordCalls, 0);
@@ -103,7 +107,7 @@ void main() {
         expect(relay.logs, hasLength(1));
         final outcome = jsonDecode(relay.logs.single) as Map<String, Object?>;
         expect(outcome['status'], 503);
-        expect(outcome['kind'], 'upstream_error');
+        expect(outcome, endedAs('failed', reason: 'relay_error'));
         expect(relay.transport.sends, 1);
       } finally {
         client.close();
