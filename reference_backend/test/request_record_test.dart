@@ -843,10 +843,6 @@ Future<void> _until(bool Function() done) async {
   }
 }
 
-/// The bytes of one frame [frame] puts on the wire.
-int _frameLength(UpstreamFrame frame) =>
-    utf8.encode('data: ${jsonEncode(frame.data)}\n\n').length;
-
 /// A verifier that fails like a broken auth dependency.
 final class _ThrowingVerifier implements TokenVerifier {
   @override
@@ -929,6 +925,151 @@ Map<String, Object?> _decode(String line) {
   return Map<String, Object?>.from(decoded as Map);
 }
 
+// CR-0040: a provider that never answers is cancelled at the time limit
+// and frees the user's slot.
+void _unansweredProvider() {
+  group('a provider that never answers', () {
+    test(
+      'streamed: 503, provider_timeout, call aborted, next request admitted',
+      () async {
+        final aborted = Completer<void>();
+        var calls = 0;
+        final httpClient = MockClient.streaming((request, _) async {
+          calls++;
+          if (calls == 1) {
+            (request as http.Abortable).abortTrigger?.then((_) {
+              if (!aborted.isCompleted) aborted.complete();
+            });
+            return Completer<http.StreamedResponse>().future;
+          }
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                jsonEncode({
+                  'id': 'chatcmpl-fake',
+                  'object': 'chat.completion',
+                  'choices': [
+                    {
+                      'index': 0,
+                      'finish_reason': 'stop',
+                      'message': {'content': 'ok'},
+                    },
+                  ],
+                  'usage': {'prompt_tokens': 5, 'completion_tokens': 3},
+                }),
+              ),
+            ),
+            200,
+            headers: const {'content-type': 'application/json'},
+          );
+        });
+        final upstream = UpstreamClient(
+          apiKey: _providerKey,
+          baseUrl: Uri.parse('http://upstream.test'),
+          timeout: const Duration(milliseconds: 200),
+          idleTimeout: const Duration(seconds: 2),
+          httpClient: httpClient,
+        );
+        final rig = await RecordRig.open(
+          upstreamClient: upstream,
+          maxConcurrent: 1,
+        );
+
+        final response = await rig.post(
+          chatPath,
+          body: chatBody(stream: true),
+          token: goodToken,
+        );
+        await expectUnavailable(response);
+        expect(response.statusCode, 503);
+        final record = await rig.recordOf(response);
+        expect(record['status'], 503);
+        expect(record, endedAs('failed', reason: 'provider_timeout'));
+        expectKeys(record, failedAtProviderKeys);
+        await aborted.future.timeout(const Duration(seconds: 1));
+        expect(rig.spy.releaseCalls, 1);
+
+        final next = await rig.post(
+          chatPath,
+          body: chatBody(),
+          token: goodToken,
+        );
+        expect(next.statusCode, 200, reason: next.body);
+        rig.expectOneLinePerRequest();
+      },
+    );
+  });
+}
+
+// CR-0040: an error answer whose body never ends keeps the ordinary answer
+// and reason, is cancelled at the time limit, and frees the user's slot.
+void _endlessErrorAnswer() {
+  group('an error answer that never ends', () {
+    test('streamed 500: 503 upstream_unavailable, provider_down, call aborted, '
+        'next request admitted', () async {
+      final body = StreamController<List<int>>();
+      var calls = 0;
+      final httpClient = MockClient.streaming((request, _) async {
+        calls++;
+        if (calls == 1) {
+          return http.StreamedResponse(body.stream, 500);
+        }
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'id': 'chatcmpl-fake',
+                'object': 'chat.completion',
+                'choices': [
+                  {
+                    'index': 0,
+                    'finish_reason': 'stop',
+                    'message': {'content': 'ok'},
+                  },
+                ],
+                'usage': {'prompt_tokens': 5, 'completion_tokens': 3},
+              }),
+            ),
+          ),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      });
+      addTearDown(() {
+        unawaited(body.close());
+      });
+      final upstream = UpstreamClient(
+        apiKey: _providerKey,
+        baseUrl: Uri.parse('http://upstream.test'),
+        timeout: const Duration(milliseconds: 200),
+        idleTimeout: const Duration(seconds: 2),
+        httpClient: httpClient,
+      );
+      final rig = await RecordRig.open(
+        upstreamClient: upstream,
+        maxConcurrent: 1,
+      );
+
+      final response = await rig.post(
+        chatPath,
+        body: chatBody(stream: true),
+        token: goodToken,
+      );
+      await expectUnavailable(response);
+      expect(response.statusCode, 503);
+      final record = await rig.recordOf(response);
+      expect(record['status'], 503);
+      expect(record, endedAs('failed', reason: 'provider_down'));
+      expectKeys(record, failedAtProviderKeys);
+      expect(rig.spy.releaseCalls, 1);
+
+      final next = await rig.post(chatPath, body: chatBody(), token: goodToken);
+      expect(next.statusCode, 200, reason: next.body);
+      rig.expectOneLinePerRequest();
+    });
+  });
+}
+
 void main() {
   test(
     'a chat request leaves exactly one line, found by its response id',
@@ -958,6 +1099,8 @@ void main() {
   _whatItUsed();
   _writingTheLine();
   _noContent();
+  _unansweredProvider();
+  _endlessErrorAnswer();
 }
 
 // User story 2: what was asked for. Read from the last message of the body
@@ -1716,11 +1859,11 @@ void _stops() {
         record['promptTokens'],
         rig.upstream.requests.single.body.length ~/ 4,
       );
-      // The estimate counts what was relayed until then: the text the
-      // client closed on, and the frame that told the relay.
+      // The estimate counts the text the model wrote until the stop was
+      // noticed, not the frames that carried it.
       expect(
         record['completionTokens'],
-        (_frameLength(frame) + _frameLength(later)) ~/ 4,
+        ('hi'.length + 'later'.length + 3) ~/ 4,
       );
       rig.expectOneLinePerRequest();
     });
