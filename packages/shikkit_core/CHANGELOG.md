@@ -1,3 +1,8 @@
+## 1.16.0
+
+- Added (CR-0044): `ActivityReports.recordMessages`, off by default. With reports on, every chat request to the relay carries `X-ShikKit-Record-Messages: true` beside `X-ShikKit-Conversation-Id`, including the background summary request and the retry after a `401`. It permits the relay to record the text of the user's messages and of the replies, and the relay needs its own `LOG_MESSAGES=on` setting too. It is independent of `includeContent`; a report itself never holds message text. With it off, no header is sent and nothing changes.
+- Changed (CR-0044): the relay logs the content of a report (`includeContent`) only when its own `LOG_ACTION_CONTENT=on` setting is on. `includeContent` stays off by default.
+
 ## 1.15.0
 
 - Added (CR-0041): `ProviderFailure.noAnswer`, false by default. True when a call through the kit's own provider failed before the response headers arrived — no network, server unreachable, or no answer in time — so a host can tell that the assistant could not be reached from an HTTP error, an unreadable answer or a reply that broke off. It stays false for token failures, HTTP errors, error-body timeouts, unreadable answers, caller cancels and a stream broken after the headers.

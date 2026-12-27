@@ -26,6 +26,8 @@ final class BackendConfig {
     required this.usageStore,
     required this.usageStorePath,
     required this.environment,
+    required this.logMessages,
+    required this.logActionContent,
     required this.port,
     required this.basePath,
     required Set<String> corsAllowedOrigins,
@@ -142,6 +144,8 @@ final class BackendConfig {
       usageStore: usageStore,
       usageStorePath: usageStorePath,
       environment: environment,
+      logMessages: _onOff(env, 'LOG_MESSAGES', errors),
+      logActionContent: _onOff(env, 'LOG_ACTION_CONTENT', errors),
       port: _positive(env, 'PORT', 8080, errors),
       basePath: _basePath(env, errors),
       corsAllowedOrigins: _corsAllowedOrigins(env, errors),
@@ -222,6 +226,14 @@ final class BackendConfig {
   /// `production` or `development`.
   final String environment;
 
+  /// Whether message text may be written to the log when the app allows it
+  /// for the request. Off by default. The text is personal data.
+  final bool logMessages;
+
+  /// Whether the arguments and results of actions may be written to the log
+  /// when the app reports them. Off by default. The content is personal data.
+  final bool logActionContent;
+
   /// Listen port.
   final int port;
 
@@ -266,6 +278,12 @@ final class BackendConfig {
     }
     if (corsAllowedOrigins.isNotEmpty) {
       lines.add('Allowed origins: ${corsAllowedOrigins.length}.');
+    }
+    if (logMessages) {
+      lines.add('Message text is logged (LOG_MESSAGES=on).');
+    }
+    if (logActionContent) {
+      lines.add('Action content is logged (LOG_ACTION_CONTENT=on).');
     }
     return lines.join('\n');
   }
@@ -393,6 +411,17 @@ Set<String> _allowlist(Map<String, String> env) {
   return Set.unmodifiable(
     raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty),
   );
+}
+
+/// Reads an `on` or `off` setting. Absent is off; any other value, the empty
+/// string included, is an error and leaves the setting off.
+bool _onOff(Map<String, String> env, String name, List<String> errors) {
+  final raw = env[name];
+  if (raw == null) return false;
+  if (raw == 'on') return true;
+  if (raw == 'off') return false;
+  errors.add('$name must be on or off.');
+  return false;
 }
 
 void _require(Map<String, String> env, String name, List<String> errors) {

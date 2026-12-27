@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.15.0
+  shikkit_core: ^1.16.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -500,15 +500,19 @@ final conversation = AgentConversation(
   isAuthenticated: signedIn,
   activityReports: const ActivityReports(
     // Off by default. On, a report also holds the arguments and the result
-    // of an action, exactly as the model has them.
+    // of an action, exactly as the model has them. The relay logs that content
+    // only when its own LOG_ACTION_CONTENT setting is on.
     includeContent: false,
+    // Off by default. On, the relay may record the text of the user's messages
+    // and of the replies, when its own LOG_MESSAGES setting is on too.
+    recordMessages: false,
     appVersion: '2.4.0',
     language: 'ar',
   ),
 );
 ```
 
-- **Two settings.** `ActivityReports()` sends the basic facts only. `includeContent: true` adds the arguments and the result of an action, as the model has them: what a result mapper or a `ResultView` hid from the model is not in the report either. Each is cut at 8000 characters and the event then says `content_cut: true`; an event that would be too large to send even alone goes without content.
+- **Two settings.** `ActivityReports()` sends the basic facts only. `includeContent: true` adds the arguments and the result of an action, as the model has them: what a result mapper or a `ResultView` hid from the model is not in the report either. Each is cut at 8000 characters and the event then says `content_cut: true`; an event that would be too large to send even alone goes without content. The relay logs that content only when its own `LOG_ACTION_CONTENT=on` is set. `recordMessages: true` lets the relay record the text of the user's messages and of the replies; it is independent of `includeContent`, it does nothing while reports are off, a report itself never holds message text, and the relay needs its own `LOG_MESSAGES=on` too. Both kinds are personal data: tell the users, limit who reads the log, and delete it in time. Anything a user types is logged as written.
 - **Where they go.** `POST {base}/events`, through the chat's own address, sign-in and HTTP client, with at most 50 events and 64 KB per report. A report is never model input, approves nothing, adds no model call and never delays a chat: it leaves after a run ends, and nothing waits for it.
 - **Needs the kit's provider.** Reports need `OpenAiCompatibleProvider` in proxy mode. With `ProviderConfig.direct`, with a provider the app wrote itself, or with a provider that wraps the kit's provider, nothing is reported, and that is not an error.
 - **Reports can be lost.** At most 200 events wait. When the relay does not answer, answers too slowly (10 seconds) or cannot be reached, the same events go with the next run, with the same ids, and the oldest are dropped when more than 200 wait. When the relay answers `404` it does not take reports, and the kit sends no more in that conversation. Count an event `id` once.

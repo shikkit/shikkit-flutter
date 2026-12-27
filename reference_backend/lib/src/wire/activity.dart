@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'content_record.dart';
+
 /// Largest activity report the relay takes, in bytes.
 ///
-/// A report is small on purpose: it holds how actions ended, never a
-/// conversation.
+/// A report is small on purpose: it holds how actions ended, and the content
+/// of an action only when the relay keeps it.
 const int maxActivityReportBytes = 65536;
 
 /// Most events one report holds. Fewer makes it another request.
@@ -46,9 +48,10 @@ const _platforms = {'android', 'ios', 'web', 'macos', 'windows', 'linux'};
 /// A parsed activity report: only the fields that passed their check.
 ///
 /// Nothing else of the body is kept, so a caller cannot log or store a field
-/// the contract does not list. In particular `arguments`, `result` and
-/// `content_cut` never reach this object: a report's content is dropped here,
-/// before anything is written.
+/// the contract does not list. The content of an action (`arguments`,
+/// `result`, `content_cut`) reaches this object only when [parseActivityReport]
+/// is called with `keepContent: true`; otherwise it is dropped here, before
+/// anything is written.
 final class ActivityReport {
   const ActivityReport({required this.client, required this.events});
 
@@ -72,8 +75,13 @@ final class ActivityReport {
 /// breaks its rule is left out and the rest of the event is kept. A field is
 /// never cut to make it valid.
 ///
+/// With [keepContent] the content of an `action` event is kept too:
+/// `arguments` and `result` when a string of at most [maxContentUnits] units,
+/// and `content_cut` when `true`. Other events never carry them. Without
+/// [keepContent] the content is dropped here.
+///
 /// This function never throws on the body's content.
-ActivityReport? parseActivityReport(String raw) {
+ActivityReport? parseActivityReport(String raw, {bool keepContent = false}) {
   final Object? decoded;
   try {
     decoded = jsonDecode(raw);
@@ -87,7 +95,7 @@ ActivityReport? parseActivityReport(String raw) {
   }
   final taken = <Map<String, Object?>>[];
   for (final event in events) {
-    final checked = _checkEvent(event);
+    final checked = _checkEvent(event, keepContent: keepContent);
     if (checked != null) taken.add(checked);
   }
   return ActivityReport(client: _checkClient(decoded['client']), events: taken);
@@ -105,7 +113,7 @@ String? checkedConversationId(String? headerValue) {
   return headerValue;
 }
 
-Map<String, Object?>? _checkEvent(Object? event) {
+Map<String, Object?>? _checkEvent(Object? event, {required bool keepContent}) {
   if (event is! Map) return null;
   final id = _id(event['id']);
   final conversationId = _conversationIdOf(event['conversation_id']);
@@ -113,7 +121,7 @@ Map<String, Object?>? _checkEvent(Object? event) {
   if (id == null || conversationId == null || ageMs == null) return null;
   final type = event['type'];
   final fields = switch (type) {
-    'action' => _actionFields(event),
+    'action' => _actionFields(event, keepContent: keepContent),
     'turn' => _turnFields(event),
     'outcome' => _outcomeFields(event),
     _ => null,
@@ -128,7 +136,10 @@ Map<String, Object?>? _checkEvent(Object? event) {
   };
 }
 
-Map<String, Object?> _actionFields(Map<dynamic, dynamic> event) => {
+Map<String, Object?> _actionFields(
+  Map<dynamic, dynamic> event, {
+  required bool keepContent,
+}) => {
   'turn_id': ?_id(event['turn_id']),
   'tool_call_id': ?_id(event['tool_call_id']),
   'action': ?_matches(_actionName, event['action']),
@@ -140,7 +151,17 @@ Map<String, Object?> _actionFields(Map<dynamic, dynamic> event) => {
   'confirm_ms': ?_count(event['confirm_ms']),
   'reason': ?_fromList(_reasons, event['reason']),
   'details': ?_details(event['details']),
+  if (keepContent) 'arguments': ?_content(event['arguments']),
+  if (keepContent) 'result': ?_content(event['result']),
+  if (keepContent) 'content_cut': ?_true(event['content_cut']),
 };
+
+/// [value] as logged content: a string of at most [maxContentUnits] units, or
+/// null. A longer value is left out, never cut.
+String? _content(Object? value) {
+  if (value is! String || value.length > maxContentUnits) return null;
+  return value;
+}
 
 Map<String, Object?> _turnFields(Map<dynamic, dynamic> event) => {
   'turn_id': ?_id(event['turn_id']),

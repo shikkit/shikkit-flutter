@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.7.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.8.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -69,6 +69,8 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `KILL_SWITCH` | no | `off` | `on` refuses every request. |
 | `KILL_SWITCH_FILE` | no | | When this path exists, every request is refused. |
 | `ACTIONS_OFF` | no | empty | Comma-separated action names switched off for every user. Trimmed, empty entries skipped, each 1 to 64 letters, digits or `_`. Read at start-up; change it by restarting. |
+| `LOG_MESSAGES` | no | `off` | `on` or `off`. `on` writes what the user wrote and the reply to the log, only for apps that allowed it. |
+| `LOG_ACTION_CONTENT` | no | `off` | `on` or `off`. `on` writes the arguments and results of actions, only when the app put them in its reports. |
 | `ENVIRONMENT` | no | `production` | `development` enables `static` auth and verbose startup notes. |
 | `BASE_PATH` | no | empty | Path prefix a gateway or reverse proxy keeps, for example `/prefix/v1`. Chat is served at `{BASE_PATH}/chat/completions`. `/healthz` is served at the root and under the prefix. |
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
@@ -81,7 +83,7 @@ For a turn-grace request the relay asks the usage store to admit with a token li
 
 `ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
 
-Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
+Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `LOG_MESSAGES` and `LOG_ACTION_CONTENT` accept only `on` or `off`; any other value stops start-up. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
 ### Run locally
 
@@ -132,17 +134,17 @@ Do not write the provider key into the image. A file usage store needs a directo
 
 ### Behind a gateway
 
-Set `BASE_PATH` when a gateway forwards only a subtree to the backend, for example `/prefix/v1`. Chat is served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, the list of switched-off actions at `/prefix/v1/allowances`, and the health check at both `/healthz` and `/prefix/v1/healthz`. Forward `/events` on the same terms as `/chat/completions`: an app with activity reports on posts to it with the same user token. With no prefix, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is just a prefix the operator chose: the client appends `/chat/completions` to its configured `baseUrl` and knows nothing about version segments.
+Set `BASE_PATH` when a gateway forwards only a subtree to the backend, for example `/prefix/v1`. Chat is served at `/prefix/v1/chat/completions`, activity reports at `/prefix/v1/events`, the list of switched-off actions at `/prefix/v1/allowances`, and the health check at both `/healthz` and `/prefix/v1/healthz`. Forward `/events` on the same terms as `/chat/completions`: an app with activity reports on posts to it with the same user token. With no prefix, the paths are unchanged. A versioned base URL such as `https://relay.example/v1` is just a prefix the operator chose: the client appends `/chat/completions` to its configured `baseUrl` and knows nothing about version segments. A gateway that sets its own list of allowed request headers must allow `X-ShikKit-Conversation-Id` and `X-ShikKit-Record-Messages` on the chat path beside `Authorization` and `Content-Type`.
 
 ### Browser apps
 
-`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the backend. A preflight from an allowed origin is answered `204` with that origin reflected exactly — never `*`, which with a user token would let any website call the backend for a signed-in user — and with `Access-Control-Allow-Headers` allowing the valid header names the browser asked for, so a browser app can send extra request headers. At most 50 names are considered; when none is left the answer is `Authorization, Content-Type`. The method allowed is the one of the path: `GET` for switched-off actions, `POST` for the others, and the answer carries `Vary: Origin, Access-Control-Request-Headers`. Real responses from an allowed origin expose `X-ShikKit-Request-Id` and `Retry-After` to browser code. The preflight of `/events` is answered the same way. A gateway or CDN in front of the backend that answers preflights with its own fixed list of allowed headers must allow `X-ShikKit-Conversation-Id` on the chat path, besides `Authorization` and `Content-Type`: an app with activity reports on sends that header with every chat request, and the browser blocks the request when it is not allowed. Every other origin gets no `access-control-*` header, and nothing is configured by default.
+`CORS_ALLOWED_ORIGINS` names the exact browser origins allowed to call the backend. A preflight from an allowed origin is answered `204` with that origin reflected exactly — never `*`, which with a user token would let any website call the backend for a signed-in user — and with `Access-Control-Allow-Headers` allowing the valid header names the browser asked for, so a browser app can send extra request headers. At most 50 names are considered; when none is left the answer is `Authorization, Content-Type`. The method allowed is the one of the path: `GET` for switched-off actions, `POST` for the others, and the answer carries `Vary: Origin, Access-Control-Request-Headers`. Real responses from an allowed origin expose `X-ShikKit-Request-Id` and `Retry-After` to browser code. The preflight of `/events` is answered the same way. A gateway or CDN in front of the backend that answers preflights with its own fixed list of allowed headers must allow `X-ShikKit-Conversation-Id` and `X-ShikKit-Record-Messages` on the chat path, besides `Authorization` and `Content-Type`: an app with activity reports on sends the first header with every chat request, and an app that allows recording message text sends the second beside it, and the browser blocks the request when either is not allowed. Every other origin gets no `access-control-*` header, and nothing is configured by default.
 
 A wildcard in the host of an entry, such as `https://*.example.com`, stops the backend at start-up. Write an IPv6 origin with its address in brackets, as a browser sends it, for example `http://[::1]:3000`.
 
 ### Request ids and logs
 
-Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line records `time` (arrival, UTC), `userId`, `request` (`message`, `continuation`, `summary`, or `other` off the chat path), `model`, `promptTokens`, `cachedTokens`, `completionTokens`, `estimated`, `status`, `outcome`, `reason`, `ending`, `actions`, `firstMs` and `latencyMs`; `grace: true` appears only on a request accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed. It never holds the token, the provider key, the excluded headers, or message, reply, argument, result or provider error text. A report that was taken adds one `"record":"activity"` line per event (see [Activity reports](#activity-reports)). The fields and values are in the appendix under [The record of a request](#the-record-of-a-request).
+Every response carries `X-ShikKit-Request-Id` (24 random hex characters), and the process writes one JSON line per request to stdout with the same `requestId`. The line records `time` (arrival, UTC), `userId`, `request` (`message`, `continuation`, `summary`, or `other` off the chat path), `model`, `promptTokens`, `cachedTokens`, `completionTokens`, `estimated`, `status`, `outcome`, `reason`, `ending`, `actions`, `firstMs` and `latencyMs`; `grace: true` appears only on a request accepted on a turn-grace allowance and `conversationId` only on a chat request whose `X-ShikKit-Conversation-Id` header is well formed. It never holds the token, the provider key, the excluded headers, or message, reply, argument, result or provider error text. With `LOG_MESSAGES=on` and the app's permission, a separate `"record":"messages"` line holds what the user wrote and the reply, joined to the request line by `requestId`. A report that was taken adds one `"record":"activity"` line per event (see [Activity reports](#activity-reports)); with `LOG_ACTION_CONTENT=on`, an `action` line also holds `arguments`, `result` and `content_cut` when the app put them in its report. The fields and values are in the appendix under [The record of a request](#the-record-of-a-request) and [Recorded content](#recorded-content-optional-capability).
 
 ### Activity reports
 
@@ -150,7 +152,7 @@ An action runs on the device, so the backend never sees how it ended. An app tur
 
 - **The endpoint.** The reference backend serves `POST {BASE_PATH}/events` as it serves chat: same checks on path prefix, trailing slash, preflight, method and request id. A report is taken from a verified user who is on the allow list, when its body is a well-formed report of at most 64 KB. It answers `202` with an empty body.
 - **No cost and no weight.** A report is never admitted and never forwarded: the usage store, the concurrency cap, the kill switch and the provider are not asked. A limit on how many reports a user may send belongs on a gateway in front of the backend, never on the chat path, and never as a use of the user's allowance.
-- **The log.** One `"record":"activity"` line per event taken, with the `userId` of the token and only the fields that passed their check. Unknown types and fields, and fields with a value that breaks a rule, are dropped and the rest of the event is kept. `arguments`, `result` and `content_cut` never reach the log, whatever the app sent.
+- **The log.** One `"record":"activity"` line per event taken, with the `userId` of the token and only the fields that passed their check. Unknown types and fields, and fields with a value that breaks a rule, are dropped and the rest of the event is kept. With `LOG_ACTION_CONTENT=on`, an `action` event keeps `arguments`, `result` (each a string of at most 8000 characters) and `content_cut: true` when the app sent them; without it they never reach the log, whatever the app sent.
 - **Joining the lines.** `conversation_id` on an event equals the `conversationId` on the request lines of that chat, so the actions of a chat line up with its model calls and their tokens; `request_ids` on a `turn` event equals the `requestId` of those request lines. An action is known by `turn_id` and `tool_call_id` together. Count an event once by its `id`: the kit sends the same event again, with the same id, when a report was lost.
 - **It is the device's word.** A report can be lost or invented. Use it to count and to look for problems, never for a limit, a bill or a decision the user sees.
 
@@ -235,7 +237,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off. While it is on, activity reports on `/events` and the health check `/healthz` are still answered.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.10.1 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.11.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -263,6 +265,8 @@ The request and success response are OpenAI chat-completions JSON, unchanged fro
 The backend MUST NOT forward the user's `Authorization` header to the provider.
 
 A kit whose activity reports are on (see Activity reports) sends `X-ShikKit-Conversation-Id` with every chat request, the background summary included: the id of the conversation, so a relay can add up the cost of one conversation. It is an optional extra. A relay that records it keeps only a value of 1 to 64 letters, digits, `-` or `_`, ignores any other, and does not forward it to the provider.
+
+A kit whose message setting is on sends `X-ShikKit-Record-Messages: true` with every chat request to a relay that carries a conversation id. It is permission to record the text of the message and of the reply, and says nothing about action content. Any other value, or no header, is no permission. It is an optional extra and a relay does not forward it to the provider.
 
 A relay without users may run without a token only as an explicit, documented mode outside this contract, never presented as protection. Within this contract `Authorization` is required.
 
@@ -366,7 +370,7 @@ An action runs on the device, so a relay never sees how it ended. A kit can repo
    - *`details`, chosen by the app:* a flat object of at most 20 values the app picked for the event, for example an item code, a quantity, a refusal reason or an order value. A key has the form of an action name. A value is a boolean, a finite number or a string of at most 200 characters. An entry that breaks this is left out, never cut.
    - *Content, only when the app turned it on:* `arguments` and `result` of an action, each as JSON text and as the model has them, never the full result the app keeps. Each is cut at 8000 characters, and then the event has `content_cut: true`. An event that alone would pass 64 KB is sent without content.
 
-   A report never holds message text, which the relay already gets in the chat request, nor the text of an exception, unless the app itself gives that text to the model or puts it in the details. A relay keeps `arguments` and `result` only where it may keep content (`tenancy`, data capture level) and otherwise drops them before it stores or logs anything. `details` counts as metadata. Every string in a report is untrusted data: it is shown as plain text and never followed.
+   A report never holds message text, which the relay already gets in the chat request, nor the text of an exception, unless the app itself gives that text to the model or puts it in the details. Action content is kept with the activity event of the action, under the same names. A relay keeps `arguments` and `result` only where it may keep action content, and otherwise drops them before it stores or logs anything. `details` counts as metadata. Every string in a report is untrusted data: it is shown as plain text and never followed.
 
    An action name and an outcome name have the form of an action name (`tools.definition` §1). A call the model made to an action the app does not have is reported without its name, and without its `result`, because that text quotes the name.
 7. The user is the one in the token. A relay takes no user from the body.
@@ -429,9 +433,20 @@ The reasons are for the operator. The app still gets `upstream_unavailable`, and
 
 A `name` is recorded only when the request offered that action in `tools`. Any other name is text the model made up, so the entry has its `id` only.
 
-The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude.
+The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude. Content, when recorded, is a separate record (see Recorded content).
 
 A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats. Their outcome follows the status alone: `completed` below 400, and `refused` from 400 up, whatever the cause, with the `code` of the answer as `reason` when it has one. So a token check that is down is `refused` with `auth_unavailable` there, and `failed` on a chat request.
+
+## Recorded content (optional capability)
+
+Recording content is an optional capability. There are two kinds, and each needs the relay's and the app's own permission: message text (the app's header; a relay setting, off by default) and action content, meaning arguments and results (the app puts them in its report; a relay setting, off by default). A permission for one kind is none for the other.
+
+1. Message text is a record of its own, never part of the request record: `requestId`, `time`, `userId`, `conversationId`, `userText` (the text of the last message, when `request` is `message`), `replyText` (the reply text the relay received, also when it was stopped or broken off) and `textCut` (`true` when a text was cut).
+2. Each text is cut at 8000 characters (UTF-16 units), never inside a character. A field with no text is left out; a record with neither text is not written.
+3. A message record is written only when the relay called the provider. It never holds earlier messages, the system prompt, tool definitions, the app's current state, a tool result, the model's reasoning, the text of a background summary or a provider error. Excluded headers, the token and the provider key are never recorded.
+4. Action content is kept with the activity event of the action, under the same names. A relay keeps `arguments` and `result` only where it may keep action content, and otherwise drops them before it stores or logs anything.
+5. All of it is untrusted data: shown as plain text, never followed. A failure to write content never changes the answer or the request record.
+6. It is personal data: tell the users, limit who reads it, delete it in time. Anything a user types is logged as written.
 
 ## Compatibility guarantees
 

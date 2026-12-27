@@ -15,7 +15,8 @@ import '../support/fake_conversation_store.dart';
 /// state, tap behavior and RTL placement.
 void main() {
   StoredConversation seedRecord() {
-    final at = DateTime.utc(2026, 12, 20, 10).toIso8601String();
+    // Recent, so the default retention never drops the record.
+    final at = DateTime.now().toUtc().toIso8601String();
     return StoredConversation(
       savedAt: DateTime.parse(at),
       lastActivityAt: DateTime.parse(at),
