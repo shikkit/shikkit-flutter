@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shikkit_reference_backend/reference_backend.dart';
+import 'package:shikkit_reference_backend/src/limits/memory_usage_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
-import 'support/relay_session.dart';
+import 'support/relay_session.dart' hide StaticTokenVerifier;
 import 'support/request_end.dart';
 
 /// `POST {base}/events`: the relay takes activity reports, logs checked
@@ -1110,6 +1111,299 @@ void main() {
 
       expect(response.statusCode, 202);
       expect(_activityLines(session).single['id'], 'e2');
+    });
+  });
+
+  group('action content with LOG_ACTION_CONTENT on', () {
+    Future<RelaySession> contentSession() async {
+      final session = await RelaySession.start(
+        extraEnv: const {'LOG_ACTION_CONTENT': 'on'},
+      );
+      addTearDown(session.close);
+      return session;
+    }
+
+    test('an action event logs arguments, result and content_cut', () async {
+      final session = await contentSession();
+      final response = await session.post(
+        _events,
+        body: _report([
+          _event(
+            'action',
+            fields: const {
+              'action': 'add_item',
+              'status': 'succeeded',
+              'arguments': '{"id":"7"}',
+              'result': '{"ok":true}',
+              'content_cut': true,
+            },
+          ),
+        ]),
+        token: _validToken,
+      );
+
+      expect(response.statusCode, 202);
+      final line = _activityLines(session).single;
+      expect(line['action'], 'add_item');
+      expect(line['status'], 'succeeded');
+      expect(line['arguments'], '{"id":"7"}');
+      expect(line['result'], '{"ok":true}');
+      expect(line['content_cut'], true);
+    });
+
+    test(
+      'keeps strings up to 8000 units and leaves out longer or non-string ones',
+      () async {
+        final session = await contentSession();
+        final response = await session.post(
+          _events,
+          body: _report([
+            _event(
+              'action',
+              base: const {'id': 'e1'},
+              fields: {
+                'status': 'succeeded',
+                'arguments': 'a' * 8000,
+                'result': 'b' * 8001,
+                'content_cut': true,
+              },
+            ),
+            _event(
+              'action',
+              base: const {'id': 'e2'},
+              fields: const {
+                'status': 'failed',
+                'arguments': 42,
+                'result': ['x'],
+                'content_cut': 'true',
+              },
+            ),
+            _event(
+              'action',
+              base: const {'id': 'e3'},
+              fields: const {
+                'status': 'declined',
+                'content_cut': false,
+                'arguments': '',
+                'result': '',
+              },
+            ),
+          ]),
+          token: _validToken,
+        );
+
+        expect(response.statusCode, 202);
+        final lines = _activityLines(session);
+        expect(lines, hasLength(3));
+        expect(lines[0]['arguments'], 'a' * 8000);
+        expect(lines[0].containsKey('result'), isFalse);
+        expect(lines[0]['content_cut'], true);
+        expect(lines[0]['status'], 'succeeded');
+        expect(lines[1].containsKey('arguments'), isFalse);
+        expect(lines[1].containsKey('result'), isFalse);
+        expect(lines[1].containsKey('content_cut'), isFalse);
+        expect(lines[1]['status'], 'failed');
+        expect(lines[2]['arguments'], '');
+        expect(lines[2]['result'], '');
+        expect(lines[2].containsKey('content_cut'), isFalse);
+        expect(lines[2]['status'], 'declined');
+      },
+    );
+
+    test('turn and outcome events never get content fields', () async {
+      final session = await contentSession();
+      final response = await session.post(
+        _events,
+        body: _report([
+          _event(
+            'turn',
+            fields: const {
+              ..._turnFields,
+              'arguments': '{"id":"7"}',
+              'result': 'ok',
+              'content_cut': true,
+            },
+          ),
+          _event(
+            'outcome',
+            base: const {'id': 'e2'},
+            fields: const {
+              'name': 'order_sent',
+              'arguments': '{"id":"7"}',
+              'result': 'ok',
+              'content_cut': true,
+            },
+          ),
+        ]),
+        token: _validToken,
+      );
+
+      expect(response.statusCode, 202);
+      final lines = _activityLines(session);
+      expect(lines, hasLength(2));
+      for (final line in lines) {
+        expect(line.containsKey('arguments'), isFalse);
+        expect(line.containsKey('result'), isFalse);
+        expect(line.containsKey('content_cut'), isFalse);
+      }
+      expect(lines[0]['type'], 'turn');
+      expect(lines[1]['type'], 'outcome');
+    });
+
+    test('line breakers in content are escaped and decode unchanged', () async {
+      final session = await contentSession();
+      const arguments = 'a\u2028b\u0085c';
+      const result = 'r\u2029\u007f';
+      final response = await session.post(
+        _events,
+        body: _report([
+          _event(
+            'action',
+            fields: const {'arguments': arguments, 'result': result},
+          ),
+        ]),
+        token: _validToken,
+      );
+
+      expect(response.statusCode, 202);
+      final raw = session.logs.singleWhere(
+        (line) => (jsonDecode(line) as Map)['record'] == 'activity',
+      );
+      expect(raw.contains('\n'), isFalse);
+      expect(raw.contains('\u2028'), isFalse);
+      expect(raw.contains('\u2029'), isFalse);
+      expect(raw.contains('\u0085'), isFalse);
+      expect(raw.contains('\u007f'), isFalse);
+      expect(raw.contains('\\u2028'), isTrue);
+      expect(raw.contains('\\u2029'), isTrue);
+      expect(raw.contains('\\u0085'), isTrue);
+      expect(raw.contains('\\u007f'), isTrue);
+      final decoded = Map<String, Object?>.from(jsonDecode(raw) as Map);
+      expect(decoded['arguments'], arguments);
+      expect(decoded['result'], result);
+    });
+
+    test(
+      'a logger that throws on a content line gets the event without content',
+      () async {
+        final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final port = socket.port;
+        await socket.close();
+        final logs = <String>[];
+        final config = BackendConfig.fromEnvironment({
+          'PROVIDER_API_KEY': 'sk-relay-session-test',
+          'UPSTREAM_BASE_URL': 'http://127.0.0.1:1',
+          'MODEL': 'server-model',
+          'AUTH_MODE': 'static',
+          'ENVIRONMENT': 'development',
+          'LIMIT_TOKENS': '100000',
+          'PORT': '$port',
+          'LOG_ACTION_CONTENT': 'on',
+        });
+        final server = await startServer(
+          config,
+          verifier: StaticTokenVerifier(
+            tokens: const {_validToken: 'user-a'},
+            environment: 'development',
+          ),
+          store: MemoryUsageStore(),
+          logger: (line) {
+            if (line.contains('"arguments"') ||
+                line.contains('"result"') ||
+                line.contains('"content_cut"')) {
+              throw StateError('logger is down');
+            }
+            logs.add(line);
+          },
+        );
+        addTearDown(server.close);
+        final client = http.Client();
+        addTearDown(client.close);
+
+        final response = await client
+            .post(
+              server.baseUrl.replace(path: _events),
+              headers: const {
+                'content-type': 'application/json',
+                'authorization': 'Bearer $_validToken',
+              },
+              body: _report([
+                _event(
+                  'action',
+                  fields: const {
+                    'action': 'add_item',
+                    'status': 'succeeded',
+                    'arguments': '{"id":"7"}',
+                    'result': 'ok',
+                    'content_cut': true,
+                  },
+                ),
+              ]),
+            )
+            .timeout(const Duration(seconds: 3));
+
+        expect(response.statusCode, 202);
+        final activity = [
+          for (final line in logs)
+            Map<String, Object?>.from(jsonDecode(line) as Map),
+        ].where((line) => line['record'] == 'activity').toList();
+        expect(activity, hasLength(1));
+        final line = activity.single;
+        expect(line.containsKey('arguments'), isFalse);
+        expect(line.containsKey('result'), isFalse);
+        expect(line.containsKey('content_cut'), isFalse);
+        expect(line['action'], 'add_item');
+        expect(line['status'], 'succeeded');
+      },
+    );
+
+    test('LOG_MESSAGES=on alone logs no action content', () async {
+      final session = await RelaySession.start(
+        extraEnv: const {'LOG_MESSAGES': 'on'},
+      );
+      addTearDown(session.close);
+      final response = await session.post(
+        _events,
+        body: _report([
+          _event(
+            'action',
+            fields: const {
+              'action': 'add_item',
+              'arguments': '{"ARGUMENT_SECRET":"x"}',
+              'result': 'RESULT_SECRET',
+              'content_cut': true,
+            },
+          ),
+        ]),
+        token: _validToken,
+      );
+
+      expect(response.statusCode, 202);
+      final line = _activityLines(session).single;
+      expect(line.containsKey('arguments'), isFalse);
+      expect(line.containsKey('result'), isFalse);
+      expect(line.containsKey('content_cut'), isFalse);
+      expect(session.logs.join('\n').contains('SECRET'), isFalse);
+    });
+
+    test('LOG_ACTION_CONTENT=on alone logs no messages line', () async {
+      final session = await contentSession();
+      final response = await session.post(
+        '/chat/completions',
+        body: _chatBody,
+        token: _validToken,
+        headers: const {
+          'x-shikkit-conversation-id': 'c1',
+          'x-shikkit-record-messages': 'true',
+        },
+      );
+
+      expect(response.statusCode, 200);
+      expect(
+        session.outcomes.where((line) => line['record'] == 'messages'),
+        isEmpty,
+      );
+      expect(session.logs.join('\n').contains('"record":"messages"'), isFalse);
     });
   });
 

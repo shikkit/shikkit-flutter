@@ -15,6 +15,7 @@ import 'upstream/upstream_client.dart';
 import 'wire/activity.dart';
 import 'wire/capped_body.dart';
 import 'wire/clamp.dart';
+import 'wire/content_record.dart';
 import 'wire/early_close.dart';
 import 'wire/errors.dart';
 import 'wire/request_record.dart';
@@ -182,6 +183,7 @@ Handler createHandler({
           allowlist: allowlist,
           logger: logger,
           bodyLimit: bodyLimit,
+          logActionContent: config.logActionContent,
         );
       }
 
@@ -255,12 +257,20 @@ Handler createHandler({
       // What was asked for, from the last message. It changes no limit, no
       // turn grace and no count: those read the role as they always did.
       outcome.request = requestKindOf(parsed);
+      // Message text is kept only when the relay allows it, the app asked
+      // for it with the exact header, and this is not a summary request.
+      final keepMessageText =
+          config.logMessages &&
+          request.headers['x-shikkit-record-messages'] == 'true' &&
+          outcome.request != 'summary';
+      if (keepMessageText) outcome.keptBody = parsed;
       // Collects what the reply says about itself, timed from the arrival.
       // Only names the request offered can reach the log as an action's
       // name.
       outcome.facts = ReplyFacts(
         offeredNames: offeredNamesOf(parsed),
         sinceArrival: started,
+        keepText: keepMessageText,
       );
       final isUserMessage = _lastRole(parsed) == 'user';
       final isFollowUp = _lastRole(parsed) == 'tool';
@@ -517,9 +527,11 @@ Handler createHandler({
 /// forwarded nowhere. The user is the one in the token; nothing in the body
 /// names one.
 ///
-/// Only the fields that passed their check reach [logger]. Content of a
-/// report (`arguments`, `result`, `content_cut`) is dropped by the parser and
-/// never logged.
+/// Only the fields that passed their check reach [logger]. When
+/// [logActionContent] is true, the content of an action (`arguments`,
+/// `result`, `content_cut`) is kept and written on a content-safe line; a
+/// line that [logger] fails to write is written once more without that
+/// content. Otherwise the parser drops the content and it is never logged.
 ///
 /// A failure thrown here, for example by [logger], is answered by the
 /// caller's catch-all.
@@ -530,6 +542,7 @@ Future<Response> _serveEvents(
   required Allowlist allowlist,
   required void Function(String line)? logger,
   required int bodyLimit,
+  required bool logActionContent,
 }) async {
   final token = _bearer(request);
   if (token == null) {
@@ -572,20 +585,36 @@ Future<Response> _serveEvents(
     return outcome.answered(invalidRequest());
   }
 
-  final report = parseActivityReport(raw);
+  final report = parseActivityReport(raw, keepContent: logActionContent);
   if (report == null) {
     return outcome.answered(invalidRequest());
   }
 
   for (final event in report.events) {
-    logger?.call(
-      jsonEncode({
-        'record': 'activity',
-        'userId': user.id,
-        if (report.client.isNotEmpty) 'client': report.client,
-        ...event,
-      }),
-    );
+    final line = <String, Object?>{
+      'record': 'activity',
+      'userId': user.id,
+      if (report.client.isNotEmpty) 'client': report.client,
+      ...event,
+    };
+    final hasContent =
+        event.containsKey('arguments') ||
+        event.containsKey('result') ||
+        event.containsKey('content_cut');
+    if (!hasContent) {
+      logger?.call(jsonEncode(line));
+      continue;
+    }
+    if (logger == null) continue;
+    try {
+      logger(encodeContentLine(line));
+    } catch (_) {
+      final withoutContent = Map<String, Object?>.of(line)
+        ..remove('arguments')
+        ..remove('result')
+        ..remove('content_cut');
+      logger(jsonEncode(withoutContent));
+    }
   }
   return outcome.answered(Response(202));
 }
@@ -765,6 +794,33 @@ void _log(
   } catch (_) {
     // The line is lost; the answer is not.
   }
+  // The record of the message text, when the body was kept and the provider
+  // was about to be called. Never for a refused request. Its own guard, so
+  // a failure here changes neither the answer nor the request line.
+  final keptBody = outcome.keptBody;
+  if (keptBody != null && outcome.model != null) {
+    try {
+      final user = userTextOf(keptBody);
+      final reply = outcome.facts?.replyText;
+      final cut = user.cut || (outcome.facts?.replyCut ?? false);
+      if (user.text != null || reply != null) {
+        logger(
+          encodeContentLine({
+            'record': 'messages',
+            'requestId': outcome.requestId,
+            'time': outcome.time.toIso8601String(),
+            'userId': outcome.userId,
+            'conversationId': ?outcome.conversationId,
+            'userText': ?user.text,
+            'replyText': ?reply,
+            if (cut) 'textCut': true,
+          }),
+        );
+      }
+    } catch (_) {
+      // The line is lost; the answer and the request line are not.
+    }
+  }
 }
 
 /// How a stream ended for the client, from what the relay's client stopped
@@ -835,6 +891,10 @@ final class _Outcome {
   /// The model the relay forwards with. Set right before the provider is
   /// called, so the log record carries `model` only then.
   String? model;
+
+  /// The parsed chat body, kept only when message text may be logged for
+  /// this request. Null otherwise, and until the body is parsed.
+  Map<String, Object?>? keptBody;
 
   /// What the reply said about itself, from the objects the upstream client
   /// decoded. Null until the chat body was parsed.

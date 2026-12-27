@@ -27,7 +27,9 @@ Future<void> main() async {
     allowlist: ConfigAllowlist(Platform.environment),
     // One line per request says how it ended (`outcome` and, for a refusal
     // or a failure, `reason`), plus `grace: true` on a turn-grace request;
-    // embedders pass their own logger to route it elsewhere.
+    // activity reports add `activity` lines and recorded message text adds a
+    // `messages` line, with content only under the two logging settings.
+    // Embedders pass their own logger to route it elsewhere.
     logger: stdout.writeln,
     address: InternetAddress.anyIPv4,
   );

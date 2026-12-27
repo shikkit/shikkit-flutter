@@ -25,6 +25,7 @@ class ActivityReports {
   /// Creates the setting.
   const ActivityReports({
     this.includeContent = false,
+    this.recordMessages = false,
     this.appVersion,
     this.language,
   });
@@ -33,8 +34,18 @@ class ActivityReports {
   /// exactly as the model has them.
   ///
   /// Off by default. It does nothing while reports are off. What the app
-  /// hides from the model is not in a report either.
+  /// hides from the model is not in a report either. A relay logs this content
+  /// only when its own setting is on.
   final bool includeContent;
+
+  /// Whether the relay may record the text of the user's messages and of the
+  /// replies.
+  ///
+  /// Off by default. It permits the relay to record that text; the relay
+  /// needs its own setting turned on too. It is independent of
+  /// [includeContent], and it does nothing while reports are off. A report
+  /// itself never holds message text.
+  final bool recordMessages;
 
   /// Version of the app, sent with every report.
   ///

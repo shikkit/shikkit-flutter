@@ -477,7 +477,96 @@ void main() {
       });
     }
   });
+
+  group('content logging settings', () {
+    const settings = {
+      'LOG_MESSAGES': 'logMessages',
+      'LOG_ACTION_CONTENT': 'logActionContent',
+    };
+
+    for (final setting in settings.keys) {
+      test('$setting is off when unset', () {
+        final config = BackendConfig.fromEnvironment(_validEnv());
+        expect(config.validate(), isEmpty);
+        expect(_settingValue(config, setting), isFalse);
+      });
+
+      test('$setting=on is on', () {
+        final config = BackendConfig.fromEnvironment(
+          _validEnv()..[setting] = 'on',
+        );
+        expect(config.validate(), isEmpty);
+        expect(_settingValue(config, setting), isTrue);
+      });
+
+      test('$setting=off is off', () {
+        final config = BackendConfig.fromEnvironment(
+          _validEnv()..[setting] = 'off',
+        );
+        expect(config.validate(), isEmpty);
+        expect(_settingValue(config, setting), isFalse);
+      });
+
+      for (final value in ['yes', 'ON', 'true', ' on', '']) {
+        test('$setting=$value is refused and names the setting', () {
+          final config = BackendConfig.fromEnvironment(
+            _validEnv()..[setting] = value,
+          );
+          expect(config.validate(), contains('$setting must be on or off.'));
+          expect(_settingValue(config, setting), isFalse);
+        });
+      }
+    }
+
+    test('neither setting turns on the other', () {
+      final messages = BackendConfig.fromEnvironment(
+        _validEnv()..['LOG_MESSAGES'] = 'on',
+      );
+      expect(messages.validate(), isEmpty);
+      expect(messages.logMessages, isTrue);
+      expect(messages.logActionContent, isFalse);
+
+      final actions = BackendConfig.fromEnvironment(
+        _validEnv()..['LOG_ACTION_CONTENT'] = 'on',
+      );
+      expect(actions.validate(), isEmpty);
+      expect(actions.logMessages, isFalse);
+      expect(actions.logActionContent, isTrue);
+    });
+
+    test('banner names each setting only when it is on', () {
+      const messageLine = 'Message text is logged (LOG_MESSAGES=on).';
+      const actionLine = 'Action content is logged (LOG_ACTION_CONTENT=on).';
+
+      final off = BackendConfig.fromEnvironment(_validEnv()).startupBanner();
+      expect(off.contains(messageLine), isFalse);
+      expect(off.contains(actionLine), isFalse);
+
+      final messages = BackendConfig.fromEnvironment(
+        _validEnv()..['LOG_MESSAGES'] = 'on',
+      ).startupBanner();
+      expect(messages.contains(messageLine), isTrue);
+      expect(messages.contains(actionLine), isFalse);
+
+      final actions = BackendConfig.fromEnvironment(
+        _validEnv()..['LOG_ACTION_CONTENT'] = 'on',
+      ).startupBanner();
+      expect(actions.contains(messageLine), isFalse);
+      expect(actions.contains(actionLine), isTrue);
+
+      final both = BackendConfig.fromEnvironment(
+        _validEnv()
+          ..['LOG_MESSAGES'] = 'on'
+          ..['LOG_ACTION_CONTENT'] = 'on',
+      ).startupBanner();
+      expect(both.contains(messageLine), isTrue);
+      expect(both.contains(actionLine), isTrue);
+    });
+  });
 }
+
+bool _settingValue(BackendConfig config, String setting) =>
+    setting == 'LOG_MESSAGES' ? config.logMessages : config.logActionContent;
 
 Map<String, String> _validEnv() {
   return {

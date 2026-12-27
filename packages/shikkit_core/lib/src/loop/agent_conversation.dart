@@ -2550,6 +2550,7 @@ class AgentConversation {
       attachRequestExchange(
         request,
         conversationId: () => reporter.conversationIdForRequests,
+        recordMessages: () => reporter.settings.recordMessages,
       );
     } catch (_) {
       // A report never disturbs the chat, whatever went wrong.

@@ -230,6 +230,11 @@ final class RequestExchange {
   /// end while that call waits, and the request then carries no id.
   String? Function()? conversationId;
 
+  /// Whether the request permits the relay to record message text, when
+  /// reports are on. Asked at each send, like [conversationId]. The header
+  /// goes only with a conversation id.
+  bool Function()? recordMessages;
+
   /// The relay's `X-ShikKit-Request-Id`, when it sent a usable one.
   String? relayRequestId;
 
@@ -245,14 +250,17 @@ final Expando<RequestExchange> _requestExchanges = Expando<RequestExchange>();
 /// Attaches an exchange record to [request].
 ///
 /// Internal: the conversation is the only caller. It gives a [conversationId]
-/// only while activity reports are on.
+/// only while activity reports are on, and a [recordMessages] permission
+/// beside it.
 @internal
 void attachRequestExchange(
   ModelRequest request, {
   String? Function()? conversationId,
+  bool Function()? recordMessages,
 }) {
   _requestExchanges[request] = RequestExchange()
-    ..conversationId = conversationId;
+    ..conversationId = conversationId
+    ..recordMessages = recordMessages;
 }
 
 /// The relay's request id noted for [request], or null.
@@ -754,11 +762,14 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
   }
 
   /// Names the conversation a chat [request] belongs to, through the
-  /// exchange record of [exchange] attached to it.
+  /// exchange record of [exchange] attached to it, and sends the permission
+  /// to record message text when the app allows it.
   ///
   /// Only in proxy mode, and only when the record holds a conversation id:
   /// the relay then joins the requests, and so the cost, of one chat. The
-  /// header is never sent to a provider directly.
+  /// permission header goes only beside that id, and only when the
+  /// conversation allows it. Neither header is ever sent to a provider
+  /// directly.
   void _addConversationHeader(
     http.BaseRequest request,
     RequestExchange? exchange,
@@ -767,6 +778,9 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     final conversationId = exchange?.conversationId?.call();
     if (conversationId != null) {
       request.headers['X-ShikKit-Conversation-Id'] = conversationId;
+      if (exchange?.recordMessages?.call() == true) {
+        request.headers['X-ShikKit-Record-Messages'] = 'true';
+      }
     }
   }
 

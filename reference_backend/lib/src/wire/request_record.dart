@@ -1,3 +1,5 @@
+import 'content_record.dart';
+
 /// Why a request failed, as the request log line names it.
 ///
 /// The wire name is the only part that reaches the log. A reason never holds
@@ -176,12 +178,16 @@ final class ReplyFacts {
   /// [offeredNames] are the action names the request offered; a call is
   /// named in the log only when its name is one of them. [sinceArrival] is
   /// the stopwatch started when the request reached the relay; [firstMs] is
-  /// read from it. Without one no time is kept.
+  /// read from it. Without one no time is kept. With [keepText] the reply
+  /// text is kept too, up to [maxContentUnits] units; otherwise none is
+  /// held.
   ReplyFacts({
     Iterable<String> offeredNames = const [],
     Stopwatch? sinceArrival,
+    bool keepText = false,
   }) : _offered = Set.of(offeredNames),
-       _sinceArrival = sinceArrival;
+       _sinceArrival = sinceArrival,
+       _keepText = keepText;
 
   /// Most actions one reply lists on the log line.
   static const maxActions = 50;
@@ -191,11 +197,18 @@ final class ReplyFacts {
 
   final Set<String> _offered;
   final Stopwatch? _sinceArrival;
+  final bool _keepText;
 
   /// Calls kept so far, in the order their first piece arrived. A call is
   /// created only from a piece with a usable id, so every call has one.
   /// Keyed by the stream index of the call, or by its id when there is none.
   final Map<Object, _Call> _calls = {};
+
+  /// Reply text kept so far, up to [maxContentUnits] units, when allowed.
+  final StringBuffer _replyText = StringBuffer();
+
+  /// Whether more reply text arrived than fits. No text is added then.
+  bool _replyCut = false;
 
   /// `ending` as the log line names it, once a known finish reason was seen.
   String? _ending;
@@ -207,7 +220,8 @@ final class ReplyFacts {
   /// usable one beside counts the relay took.
   int? _cachedTokens;
 
-  /// UTF-8 size of the text the model wrote so far. No text is kept.
+  /// UTF-8 size of the text the model wrote so far. The text itself is kept
+  /// only with [keepText], up to [maxContentUnits] units.
   int _writtenBytes = 0;
 
   /// How the reply ended: `complete`, `cut`, `actions` or `filtered`. Null
@@ -236,8 +250,19 @@ final class ReplyFacts {
 
   /// The UTF-8 bytes of the model's text and of the names and arguments of
   /// the actions it asked for, seen so far. Counted from the already
-  /// decoded strings; the text itself is never kept.
+  /// decoded strings; the text itself is kept only with [keepText].
   int get writtenBytes => _writtenBytes;
+
+  /// The reply text received so far, cut at [maxContentUnits] units and with
+  /// a half character at the end dropped. Null when no text was kept.
+  String? get replyText {
+    if (!_keepText) return null;
+    final text = withoutHalfCharacter(_replyText.toString());
+    return text.isEmpty ? null : text;
+  }
+
+  /// Whether more reply text arrived than fits in [maxContentUnits] units.
+  bool get replyCut => _replyCut;
 
   /// Observes one decoded stream event. Only its first choice is read.
   void observeStream(Map<Object?, Object?> object) {
@@ -298,6 +323,7 @@ final class ReplyFacts {
   void _observeReply(Map<Object?, Object?> reply) {
     final content = reply['content'];
     if (content is String) {
+      if (_keepText) _observeText(content);
       _observeWritten(content);
       if (content.isNotEmpty) _noteFirst();
     }
@@ -326,6 +352,20 @@ final class ReplyFacts {
     }
     // The old shape of a call, with no id: output, but nothing to list.
     if (reply['function_call'] is Map) _noteFirst();
+  }
+
+  /// Keeps reply [text] up to [maxContentUnits] UTF-16 units. When more
+  /// arrives than fits, the part that fits is kept, [_replyCut] is set, and
+  /// nothing further is added.
+  void _observeText(String text) {
+    if (_replyCut || text.isEmpty) return;
+    final room = maxContentUnits - _replyText.length;
+    if (text.length <= room) {
+      _replyText.write(text);
+      return;
+    }
+    if (room > 0) _replyText.write(text.substring(0, room));
+    _replyCut = true;
   }
 
   /// Adds the UTF-8 size of [text] to [_writtenBytes] from its UTF-16 code

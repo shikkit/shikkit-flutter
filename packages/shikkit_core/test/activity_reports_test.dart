@@ -1273,6 +1273,171 @@ void main() {
     );
   });
 
+  group('permission to record message text', () {
+    const headerName = 'x-shikkit-record-messages';
+
+    test(
+      'is on every chat request with the conversation id when allowed',
+      () async {
+        final relay = ActivityRelay(
+          chat: [
+            (_) => relayFailure(401, 'invalid_token'),
+            relayText('Hello again'),
+          ],
+        );
+        final conversation = reportConversation(
+          relay,
+          reports: const ActivityReports(recordMessages: true),
+        );
+
+        final turn = await conversation.send('Hello');
+        await settleReports();
+
+        expect(turn.stopReason, TurnStopReason.completed);
+        expect(relay.chatRequests, hasLength(2));
+        for (final request in relay.chatRequests) {
+          expect(headerOf(request, headerName), 'true');
+          expect(
+            headerOf(request, 'x-shikkit-conversation-id'),
+            conversation.conversationId,
+          );
+        }
+      },
+    );
+
+    test('is on the background summary request', () async {
+      final relay = ActivityRelay();
+      final conversation = reportConversation(
+        relay,
+        reports: const ActivityReports(recordMessages: true),
+        costControls: const CostControls(
+          history: HistoryPolicy(
+            maxTokens: 400,
+            olderTurns: OlderTurns.summarize,
+          ),
+        ),
+      );
+      final filler = 'x' * 296;
+      for (var turn = 0; turn < 8 && relay.summaryRequestIndex < 0; turn++) {
+        await conversation.send('Question $turn $filler');
+        await settleReports();
+      }
+
+      expect(relay.summaryRequestIndex, greaterThan(0));
+      final summary = relay.chatRequests[relay.summaryRequestIndex];
+      expect(headerOf(summary, headerName), 'true');
+      expect(
+        headerOf(summary, 'x-shikkit-conversation-id'),
+        conversation.conversationId,
+      );
+      for (final request in relay.chatRequests) {
+        expect(headerOf(request, headerName), 'true');
+      }
+    });
+
+    test(
+      'is absent when recordMessages is off, even with includeContent on',
+      () async {
+        for (final reports in const [
+          ActivityReports(),
+          ActivityReports(includeContent: true),
+        ]) {
+          final relay = ActivityRelay(chat: [relayText('Hello')]);
+          final conversation = reportConversation(relay, reports: reports);
+
+          await conversation.send('Hi');
+          await settleReports();
+
+          expect(relay.chatRequests, isNotEmpty);
+          for (final request in relay.chatRequests) {
+            expect(headerOf(request, headerName), isNull);
+          }
+        }
+      },
+    );
+
+    test('is absent while reports are off', () async {
+      final relay = ActivityRelay(chat: [relayText('Hello')]);
+      final conversation = reportConversation(relay, reports: null);
+
+      await conversation.send('Hi');
+      await settleReports();
+
+      expect(relay.chatRequests, hasLength(1));
+      expect(headerOf(relay.chatRequests.single, headerName), isNull);
+    });
+
+    test('is absent after the reports of a chat ended', () async {
+      final relay = ActivityRelay(chat: [relayText('One.'), relayText('Two.')]);
+      final conversation = reportConversation(
+        relay,
+        reports: const ActivityReports(recordMessages: true),
+      );
+
+      await conversation.send('One');
+      await settleReports();
+      expect(headerOf(relay.chatRequests.single, headerName), 'true');
+
+      endConversationActivityReports(conversation);
+      await conversation.send('Two');
+      await settleReports();
+
+      expect(relay.chatRequests, hasLength(2));
+      expect(headerOf(relay.chatRequests.last, headerName), isNull);
+    });
+
+    test('is absent in direct mode', () async {
+      final relay = ActivityRelay(chat: [relayText('Hello')]);
+      final conversation = reportConversation(
+        relay,
+        reports: const ActivityReports(recordMessages: true),
+        provider: OpenAiCompatibleProvider(
+          ProviderConfig.direct(
+            baseUrl: Uri.parse('https://provider.example/v1'),
+            model: 'demo-model',
+            apiKey: 'test-key',
+          ),
+          client: relay.client,
+          warningSink: (_) {},
+        ),
+      );
+
+      await conversation.send('Hi');
+      await settleReports();
+
+      expect(relay.chatRequests, hasLength(1));
+      expect(headerOf(relay.chatRequests.single, headerName), isNull);
+    });
+
+    test(
+      'recordMessages alone never puts arguments or result in a report',
+      () async {
+        final relay = ActivityRelay(
+          chat: [
+            relayCall('call_1', 'lookup', {'id': '7'}),
+            relayText('Ready.'),
+          ],
+        );
+        final conversation = reportConversation(
+          relay,
+          reports: const ActivityReports(recordMessages: true),
+        );
+
+        await conversation.send('How is 7?');
+        await settleReports();
+
+        for (final event in eventsOf(relay)) {
+          expect(event.containsKey('arguments'), isFalse);
+          expect(event.containsKey('result'), isFalse);
+          expect(event.containsKey('content_cut'), isFalse);
+        }
+        for (final request in relay.chatRequests) {
+          expect(headerOf(request, headerName), 'true');
+        }
+      },
+    );
+  });
+
   group('one conversation id', () {
     const headerName = 'x-shikkit-conversation-id';
 

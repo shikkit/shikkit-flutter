@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.10.1 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.11.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -24,6 +24,8 @@ The request and success response are OpenAI chat-completions JSON, unchanged fro
 The backend MUST NOT forward the user's `Authorization` header to the provider.
 
 A kit whose activity reports are on (see Activity reports) sends `X-ShikKit-Conversation-Id` with every chat request, the background summary included: the id of the conversation, so a relay can add up the cost of one conversation. It is an optional extra. A relay that records it keeps only a value of 1 to 64 letters, digits, `-` or `_`, ignores any other, and does not forward it to the provider.
+
+A kit whose message setting is on sends `X-ShikKit-Record-Messages: true` with every chat request to a relay that carries a conversation id. It is permission to record the text of the message and of the reply, and says nothing about action content. Any other value, or no header, is no permission. It is an optional extra and a relay does not forward it to the provider.
 
 A relay without users may run without a token only as an explicit, documented mode outside this contract, never presented as protection. Within this contract `Authorization` is required.
 
@@ -127,7 +129,7 @@ An action runs on the device, so a relay never sees how it ended. A kit can repo
    - *`details`, chosen by the app:* a flat object of at most 20 values the app picked for the event, for example an item code, a quantity, a refusal reason or an order value. A key has the form of an action name. A value is a boolean, a finite number or a string of at most 200 characters. An entry that breaks this is left out, never cut.
    - *Content, only when the app turned it on:* `arguments` and `result` of an action, each as JSON text and as the model has them, never the full result the app keeps. Each is cut at 8000 characters, and then the event has `content_cut: true`. An event that alone would pass 64 KB is sent without content.
 
-   A report never holds message text, which the relay already gets in the chat request, nor the text of an exception, unless the app itself gives that text to the model or puts it in the details. A relay keeps `arguments` and `result` only where it may keep content (`tenancy`, data capture level) and otherwise drops them before it stores or logs anything. `details` counts as metadata. Every string in a report is untrusted data: it is shown as plain text and never followed.
+   A report never holds message text, which the relay already gets in the chat request, nor the text of an exception, unless the app itself gives that text to the model or puts it in the details. Action content is kept with the activity event of the action, under the same names. A relay keeps `arguments` and `result` only where it may keep action content, and otherwise drops them before it stores or logs anything. `details` counts as metadata. Every string in a report is untrusted data: it is shown as plain text and never followed.
 
    An action name and an outcome name have the form of an action name (`tools.definition` §1). A call the model made to an action the app does not have is reported without its name, and without its `result`, because that text quotes the name.
 7. The user is the one in the token. A relay takes no user from the body.
@@ -190,9 +192,20 @@ The reasons are for the operator. The app still gets `upstream_unavailable`, and
 
 A `name` is recorded only when the request offered that action in `tools`. Any other name is text the model made up, so the entry has its `id` only.
 
-The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude.
+The record holds no content: no text of a message, a reply, an argument, a result or a provider error, and none of the headers the safety rules exclude. Content, when recorded, is a separate record (see Recorded content).
 
 A relay that also records requests that are not chat requests marks them with `request: other`, so they are not counted as chats. Their outcome follows the status alone: `completed` below 400, and `refused` from 400 up, whatever the cause, with the `code` of the answer as `reason` when it has one. So a token check that is down is `refused` with `auth_unavailable` there, and `failed` on a chat request.
+
+## Recorded content (optional capability)
+
+Recording content is an optional capability. There are two kinds, and each needs the relay's and the app's own permission: message text (the app's header; a relay setting, off by default) and action content, meaning arguments and results (the app puts them in its report; a relay setting, off by default). A permission for one kind is none for the other.
+
+1. Message text is a record of its own, never part of the request record: `requestId`, `time`, `userId`, `conversationId`, `userText` (the text of the last message, when `request` is `message`), `replyText` (the reply text the relay received, also when it was stopped or broken off) and `textCut` (`true` when a text was cut).
+2. Each text is cut at 8000 characters (UTF-16 units), never inside a character. A field with no text is left out; a record with neither text is not written.
+3. A message record is written only when the relay called the provider. It never holds earlier messages, the system prompt, tool definitions, the app's current state, a tool result, the model's reasoning, the text of a background summary or a provider error. Excluded headers, the token and the provider key are never recorded.
+4. Action content is kept with the activity event of the action, under the same names. A relay keeps `arguments` and `result` only where it may keep action content, and otherwise drops them before it stores or logs anything.
+5. All of it is untrusted data: shown as plain text, never followed. A failure to write content never changes the answer or the request record.
+6. It is personal data: tell the users, limit who reads it, delete it in time. Anything a user types is logged as written.
 
 ## Compatibility guarantees
 

@@ -42,7 +42,9 @@ final class BackendServer {
 /// [logger] receives one JSON line per request, the record of that request:
 /// who sent it and when, what it asked for, what it used, and how it ended
 /// and why (`outcome`, with `reason` for a refusal or a failure). It
-/// receives one line per event of an activity report that was taken.
+/// receives one line per event of an activity report that was taken, and a
+/// `messages` line when message text is recorded. Message text and action
+/// content appear only when the two logging settings are on.
 /// [address] defaults to loopback. The process entrypoint passes
 /// [InternetAddress.anyIPv4] so a container's published port accepts traffic.
 Future<BackendServer> startServer(
