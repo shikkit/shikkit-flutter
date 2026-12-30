@@ -5,6 +5,7 @@ import '../controller/chat_entry.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../theme/agent_chat_theme.dart';
 import '../view/action_card.dart';
+import '../view/chat_block.dart';
 import '../view/past_action_row.dart';
 import 'action_presentation.dart';
 
@@ -183,6 +184,7 @@ class _RestoredResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = AgentChatTheme.of(context);
+    final styles = resolveChatStyles(context);
     final strings = ShikKitLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final status = pastActionStatusColors(
@@ -193,50 +195,38 @@ class _RestoredResultCard extends StatelessWidget {
     );
     final statusLine = pastActionStatusLine(strings, label, entry.status);
 
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: theme.cardColor,
-        shape: theme.cardShape!,
-      ),
-      child: Padding(
-        padding: const EdgeInsetsDirectional.only(top: 8, bottom: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              label: '$statusLine, $time',
-              excludeSemantics: true,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    pastActionStatusTile(
-                      theme,
-                      status.background,
-                      status.foreground,
-                      status.side,
-                      status.icon,
-                    ),
-                    SizedBox(width: theme.gap),
-                    Flexible(
-                      child: Text(
-                        strings.pastActionRow(label, time),
-                        style: theme.labelStyle,
-                      ),
-                    ),
-                  ],
+    return ChatBlock(
+      background: styles.actionBackground,
+      shape: styles.actionShape,
+      padding: styles.actionCardPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            label: '$statusLine, $time',
+            excludeSemantics: true,
+            child: Row(
+              children: [
+                pastActionStatusTile(
+                  theme,
+                  status.background,
+                  status.foreground,
+                  status.side,
+                  status.icon,
                 ),
-              ),
+                SizedBox(width: theme.gap),
+                Flexible(
+                  child: Text(
+                    strings.pastActionRow(label, time),
+                    style: theme.labelStyle,
+                  ),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: 16,
-                vertical: 8,
-              ),
-              child: _ResultCardBoundary(child: child),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          _ResultCardBoundary(child: child),
+        ],
       ),
     );
   }

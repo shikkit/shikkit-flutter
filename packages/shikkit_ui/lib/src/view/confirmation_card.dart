@@ -7,6 +7,8 @@ import '../presentation/action_presentation.dart';
 import '../presentation/result_card_registry.dart';
 import '../text/bidi.dart';
 import '../theme/agent_chat_theme.dart';
+import 'chat_block.dart';
+import 'decision_buttons.dart';
 import 'message_bubble.dart';
 
 /// Values longer than this collapse behind a show-more control.
@@ -106,6 +108,7 @@ class _ConfirmationCardState extends State<ConfirmationCard> {
   @override
   Widget build(BuildContext context) {
     final theme = AgentChatTheme.of(context);
+    final styles = resolveChatStyles(context);
     final strings = ShikKitLocalizations.of(context);
     final request = widget.entry.request;
     final label = actionDisplayLabel(
@@ -117,78 +120,68 @@ class _ConfirmationCardState extends State<ConfirmationCard> {
     final gap = theme.gap ?? 0;
     final line = confirmationLine(context, request, widget.actions);
 
+    final hasContainer =
+        styles.confirmationBackground != null ||
+        styles.confirmationFrameShape != null;
     return Padding(
       padding: EdgeInsetsDirectional.only(bottom: gap),
-      child: DecoratedBox(
+      child: ChatBlock(
+        background: styles.confirmationBackground,
+        shape: styles.confirmationFrameShape,
+        padding: styles.confirmationPadding,
         // The only elevated card: the pending confirmation floats at
         // confirmationElevation; once resolved it settles back to flat.
-        decoration: ShapeDecoration(
-          color: theme.cardColor,
-          shape: theme.confirmationShape!,
-          shadows: _pending ? _elevationShadows(theme) : null,
-        ),
-        child: Padding(
-          padding: theme.cardPadding!,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(strings.confirmationTitle(label), style: theme.labelStyle),
-              SizedBox(height: gap),
-              Text(strings.confirmationBody, style: theme.captionStyle),
-              SizedBox(height: gap),
-              Text(
+        shadows: _pending && hasContainer ? _elevationShadows(theme) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(strings.confirmationTitle(label), style: theme.labelStyle),
+            SizedBox(height: gap),
+            Text(strings.confirmationBody, style: theme.captionStyle),
+            SizedBox(height: gap),
+            Text(
+              line,
+              style: theme.messageStyle,
+              textAlign: TextAlign.start,
+              textDirection: detectTextDirection(
                 line,
-                style: theme.messageStyle,
-                textAlign: TextAlign.start,
-                textDirection: detectTextDirection(
-                  line,
-                  Directionality.of(context),
-                ),
+                Directionality.of(context),
               ),
+            ),
+            SizedBox(height: gap),
+            ..._argumentsOrDetail(strings, gap),
+            if (status != null) ...[
               SizedBox(height: gap),
-              ..._argumentsOrDetail(strings, gap),
-              if (status != null) ...[
-                SizedBox(height: gap),
-                // The resolved chip rises in over the emphasis duration —
-                // at rest on the first frame under reduced motion.
-                EnterMotion(
-                  rise: 4,
-                  duration: theme.motion!.emphasis,
-                  child: _statusChip(context, status),
-                ),
-              ],
-              SizedBox(height: gap),
-              // Resolved controls dim in place — the decision stays visible
-              // and on screen, never auto-resolved away. The dim is not
-              // animated: it must be observable on the very first frame
-              // after the decision, which the resolution contract pins.
-              Opacity(
-                opacity: _pending ? 1 : 0.55,
-                child: Row(
-                  children: [
-                    _decisionButton(
-                      label: strings.acceptLabel,
-                      color: theme.acceptColor,
-                      labelColor: Theme.of(context).colorScheme.onPrimary,
-                      fill: theme.acceptColor,
-                      enabled: _pending,
-                      onPressed: _accept,
-                    ),
-                    SizedBox(width: gap),
-                    _decisionButton(
-                      label: strings.rejectLabel,
-                      color: theme.rejectColor,
-                      side: BorderSide(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                      enabled: _pending,
-                      onPressed: _reject,
-                    ),
-                  ],
-                ),
+              // The resolved chip rises in over the emphasis duration —
+              // at rest on the first frame under reduced motion.
+              EnterMotion(
+                rise: 4,
+                duration: theme.motion!.emphasis,
+                child: _statusChip(context, status),
               ),
             ],
-          ),
+            SizedBox(height: gap),
+            // Resolved controls dim in place — the decision stays visible
+            // and on screen, never auto-resolved away. The dim is not
+            // animated: it must be observable on the very first frame
+            // after the decision, which the resolution contract pins.
+            Opacity(
+              opacity: _pending ? 1 : 0.55,
+              child: DecisionButtons(
+                acceptLabel: strings.acceptLabel,
+                rejectLabel: strings.rejectLabel,
+                acceptStyle: styles.accept!,
+                rejectStyle: styles.reject!,
+                acceptLabelColor: styles.acceptLabelColor,
+                rejectLabelColor: styles.rejectLabelColor,
+                layout: styles.buttonsLayout,
+                gap: gap,
+                enabled: _pending,
+                onAccept: _accept,
+                onReject: _reject,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -545,32 +538,6 @@ class _ConfirmationCardState extends State<ConfirmationCard> {
 
   String _childPath(String parent, String child) =>
       '$parent$_recordPathSep$child';
-
-  /// One decision control. [color] is the button's foreground token; the
-  /// rendered ink can differ — the filled Approve labels itself with the
-  /// scheme's on-color so the primary fill stays legible.
-  Widget _decisionButton({
-    required String label,
-    required Color? color,
-    Color? labelColor,
-    Color? fill,
-    BorderSide? side,
-    required bool enabled,
-    required VoidCallback onPressed,
-  }) {
-    return TextButton(
-      style: TextButton.styleFrom(
-        foregroundColor: color,
-        backgroundColor: fill,
-        side: side,
-        minimumSize: const Size(48, 48),
-      ),
-      onPressed: enabled ? onPressed : null,
-      child: labelColor == null
-          ? Text(label)
-          : Text(label, style: TextStyle(color: labelColor)),
-    );
-  }
 
   String? _statusLine(ShikKitStrings strings) {
     final failed = widget.entry.action?.status == ActionEntryStatus.failed;

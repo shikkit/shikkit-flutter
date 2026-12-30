@@ -5,6 +5,7 @@ import '../l10n/shikkit_localizations.dart';
 import '../l10n/shikkit_strings.dart';
 import '../theme/agent_chat_theme.dart';
 import 'action_card.dart';
+import 'chat_block.dart';
 
 /// The recorded status of a restored action as tone pair, border and glyph.
 ///
@@ -133,6 +134,7 @@ class PastActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = AgentChatTheme.of(context);
+    final styles = resolveChatStyles(context);
     final strings = ShikKitLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final status = pastActionStatusColors(
@@ -151,44 +153,37 @@ class PastActionRow extends StatelessWidget {
     return Semantics(
       label: '$statusLine, $time',
       explicitChildNodes: true,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.cardColor,
-          shape: theme.cardShape!,
-        ),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.symmetric(
-            horizontal: 16,
-            vertical: 8,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: ExcludeSemantics(
-                  child: Row(
-                    children: [
-                      pastActionStatusTile(
-                        theme,
-                        status.background,
-                        status.foreground,
-                        status.side,
-                        status.icon,
-                      ),
-                      SizedBox(width: theme.gap),
-                      Flexible(child: Text(line, style: theme.labelStyle)),
-                    ],
-                  ),
+      child: ChatBlock(
+        background: styles.actionBackground,
+        shape: styles.actionShape,
+        padding: styles.actionRowPadding,
+        child: Row(
+          children: [
+            Expanded(
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    pastActionStatusTile(
+                      theme,
+                      status.background,
+                      status.foreground,
+                      status.side,
+                      status.icon,
+                    ),
+                    SizedBox(width: theme.gap),
+                    Flexible(child: Text(line, style: theme.labelStyle)),
+                  ],
                 ),
               ),
-              if (refresh != null)
-                _RefreshControl(
-                  label: label,
-                  refreshLabel: strings.refreshLabel,
-                  onRefresh: refresh,
-                  enabled: refreshEnabled,
-                ),
-            ],
-          ),
+            ),
+            if (refresh != null)
+              _RefreshControl(
+                label: label,
+                refreshLabel: strings.refreshLabel,
+                onRefresh: refresh,
+                enabled: refreshEnabled,
+              ),
+          ],
         ),
       ),
     );

@@ -12,10 +12,10 @@
   --ak-user-text:         var(--md-on-primary);              /* userTextColor */
   --ak-assistant-bubble:  var(--md-surface-container-high);  /* assistantBubbleColor */
   --ak-assistant-text:    var(--md-on-surface);              /* assistantTextColor */
-  --ak-card:              var(--md-surface-container-low);   /* cardColor */
-  --ak-accept:            var(--md-primary);                 /* acceptColor */
+  --ak-card:              var(--md-surface-container-low);   /* cardColor (old); actionBlock / confirmationBlock backgroundColor fallback */
+  --ak-accept:            var(--md-primary);                 /* acceptColor (old); confirmationButtons.accept + statusRunningSurface fallback */
   --ak-on-accept:         var(--md-on-primary);
-  --ak-reject:            var(--md-on-surface);              /* rejectColor (fg + outline) */
+  --ak-reject:            var(--md-on-surface);              /* rejectColor (old, fg + outline); confirmationButtons.reject + statusWaitingSurface fallback */
   --ak-reject-outline:    var(--md-outline);
   --ak-thinking:          var(--md-primary);                 /* thinkingColor */
   --ak-error:             var(--md-error);                   /* errorColor */
@@ -26,6 +26,7 @@
   --ak-fg:                var(--md-on-surface);
   --ak-fg-muted:          var(--md-on-surface-variant);      /* captionStyle / notices */
   --ak-hairline:          var(--md-outline-variant);
+  --ak-confirm-bg:        var(--ak-card);                    /* confirmationBlock.backgroundColor */
   --ak-field:             var(--md-surface-container-high);  /* composer fill */
   --ak-avatar-bg:         var(--md-surface-container-highest);
   --ak-avatar-fg:         var(--md-primary);
@@ -47,6 +48,9 @@
   --ak-status-auth-fg:    var(--md-on-secondary-container);
   --ak-status-info-bg:    var(--md-surface-container-highest);
   --ak-status-info-fg:    var(--md-on-surface);
+  --ak-status-running-bg: var(--ak-accept);                  /* statusRunningSurface */
+  --ak-status-waiting-bg: color-mix(in srgb, var(--ak-reject) 22%, var(--ak-card)); /* statusWaitingSurface */
+  --ak-status-waiting-fg: var(--ak-fg);                      /* statusWaitingOn */
 
   /* action-tile tones: picked by iconCodePoint % 3, so a chain varies
      without any new API. Mono scheme collapses them — still fine. */
@@ -75,12 +79,13 @@
   /* ---- shape: radius per surface (dp) -------------------------------- */
   --ak-r-bubble:   20px;    /* bubbleShape */
   --ak-r-tail:      6px;    /* spine / tail corner, aligned side */
-  --ak-r-card:     16px;    /* cardShape */
-  --ak-r-confirm:  20px;    /* (new) confirmationShape */
+  --ak-r-card:     16px;    /* cardShape (old) · actionBlock borderRadius default */
+  --ak-r-confirm:  20px;    /* confirmationShape (old) · confirmationBlock borderRadius default */
   --ak-r-chip:    999px;    /* chipShape (stadium) */
   --ak-r-field:    28px;    /* composerDecoration */
   --ak-r-strip:    16px;    /* (new) statusShape */
   --ak-r-tile:     10px;    /* (new) actionTileShape */
+  --ak-r-status-row: 0px;   /* statusRowBorderRadius · status row corners (square by default) */
   --ak-r-inner:    12px;    /* nested blocks: args, detail */
 
   /* ---- spacing (4dp grid) -------------------------------------------- */
@@ -91,6 +96,8 @@
   --ak-pad-transcript: 16px;                /* padding (phone). 24 at >= 600dp */
   --ak-pad-bubble:     10px 16px;           /* (new) bubblePadding */
   --ak-pad-card:       12px 16px;           /* (new) cardPadding */
+  --ak-pad-action:      8px 16px 12px;      /* actionBlock.padding · live group / restored card */
+  --ak-pad-action-row:  8px 16px;           /* actionBlock.padding · restored row */
   --ak-pad-composer:    8px 12px 12px;      /* (new) composerPadding */
   --ak-content-max:   720px;                /* (new) maxContentWidth */
   --ak-bubble-max:    560px;                /* (new) bubbleMaxWidth (min with 85% of lane) */

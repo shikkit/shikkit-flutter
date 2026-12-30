@@ -251,7 +251,7 @@ void _expectControls(WidgetTester tester, ShikKitStrings strings) {
 List<String> _labels(WidgetTester tester) {
   return tester.semantics
       .simulatedAccessibilityTraversal()
-      .map((node) => node.label)
+      .map((node) => node.getSemanticsData().label)
       .where((label) => label.isNotEmpty)
       .toList();
 }

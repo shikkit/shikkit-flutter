@@ -89,6 +89,11 @@
 
 /* ---- 5. neutral card frame, chain, action rows ---------------------------- */
 .ak-card { width: 100%; max-width: min(var(--ak-bubble-max), 100%); background: var(--ak-card); border: 1px solid var(--ak-hairline); border-radius: var(--ak-r-card); overflow: hidden; color: var(--ak-fg); font-size: var(--ak-body-size); line-height: var(--ak-body-line); letter-spacing: var(--ak-body-track); }
+/* The two themeable blocks: actionBlock and confirmationBlock. */
+.ak-block { padding: var(--ak-pad-action); background: var(--ak-card); border: 1px solid var(--ak-hairline); border-radius: var(--ak-r-card); }
+.ak-block.is-row { padding: var(--ak-pad-action-row); }
+.ak-block.is-confirm { background: var(--ak-confirm-bg); border: 0; border-radius: var(--ak-r-confirm); }
+.ak-block.is-plain, .ak-card.is-no-container, .ak-confirm.is-no-container { background: transparent; border: 0; box-shadow: none; }
 .ak-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--ak-d-emphasis) var(--ak-ease-standard); }
 .ak-collapse > div { overflow: hidden; min-height: 0; }
 .is-collapsed > .ak-collapse, .ak-act:not(.is-open) > .ak-collapse { grid-template-rows: 0fr; }
@@ -100,7 +105,7 @@
 .ak-chain:not(.is-collapsed) .ak-chain-head .chev, .ak-act.is-open .ak-act-end .chev { transform: rotate(180deg); }
 .ak-chain-rows { padding-block: 0 var(--ak-sp-2); }
 
-.ak-act { --tone-bg: var(--ak-tone-a-bg); --tone-fg: var(--ak-tone-a-fg); position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: var(--ak-sp-3); align-items: start; padding: var(--ak-sp-2) var(--ak-sp-4); }
+.ak-act { --tone-bg: var(--ak-tone-a-bg); --tone-fg: var(--ak-tone-a-fg); position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: var(--ak-sp-3); align-items: start; padding: var(--ak-pad-action-row); }
 .ak-act[data-tone="b"] { --tone-bg: var(--ak-tone-b-bg); --tone-fg: var(--ak-tone-b-fg); }
 .ak-act[data-tone="c"] { --tone-bg: var(--ak-tone-c-bg); --tone-fg: var(--ak-tone-c-fg); }
 .ak-act::before { content: ""; position: absolute; inset-inline-start: calc(var(--ak-sp-4) + 15px); top: 0; bottom: 0; width: 2px; background: var(--ak-hairline); }
@@ -164,12 +169,10 @@
 .ak-btn-reject:disabled { background: transparent; border-color: color-mix(in srgb, var(--ak-fg) 12%, transparent); color: color-mix(in srgb, var(--ak-fg) 38%, transparent); }
 
 .ak-confirm { --tier-chip-bg: var(--md-secondary-container); --tier-chip-fg: var(--md-on-secondary-container); --tier-head-bg: transparent; --tier-icon-bg: var(--md-primary-container); --tier-icon-fg: var(--md-on-primary-container);
-  container-type: inline-size; width: 100%; max-width: min(var(--ak-bubble-max), 100%); background: var(--ak-card); border: 1.5px solid color-mix(in srgb, var(--md-primary) 55%, var(--ak-hairline)); border-radius: var(--ak-r-confirm); box-shadow: var(--ak-shadow-1); overflow: hidden; transition: border-color var(--ak-d-emphasis) var(--ak-ease-standard), box-shadow var(--ak-d-emphasis) var(--ak-ease-standard); }
+  container-type: inline-size; width: 100%; max-width: min(var(--ak-bubble-max), 100%); background: var(--ak-confirm-bg); border: 0; border-radius: var(--ak-r-confirm); box-shadow: var(--ak-shadow-1); transition: box-shadow var(--ak-d-emphasis) var(--ak-ease-standard); }
 .ak-confirm[data-tier="change"]   { --tier-chip-bg: var(--md-tertiary-container); --tier-chip-fg: var(--md-on-tertiary-container); }
-.ak-confirm[data-tier="critical"] { --tier-chip-bg: var(--md-error); --tier-chip-fg: var(--md-on-error); --tier-head-bg: var(--md-error-container); --tier-icon-bg: var(--md-error); --tier-icon-fg: var(--md-on-error); border-color: color-mix(in srgb, var(--md-error) 60%, var(--ak-hairline)); }
-.ak-confirm:not([data-state="pending"]) { border-width: 1px; box-shadow: none; border-color: var(--ak-hairline); }
-.ak-confirm[data-state="approved"] { border-color: color-mix(in srgb, var(--md-primary) 40%, var(--ak-hairline)); }
-.ak-confirm[data-state="failed"]   { border-color: color-mix(in srgb, var(--md-error) 55%, var(--ak-hairline)); }
+.ak-confirm[data-tier="critical"] { --tier-chip-bg: var(--md-error); --tier-chip-fg: var(--md-on-error); --tier-head-bg: var(--md-error-container); --tier-icon-bg: var(--md-error); --tier-icon-fg: var(--md-on-error); }
+.ak-confirm:not([data-state="pending"]) { box-shadow: none; }
 .ak-cf-head { display: flex; gap: var(--ak-sp-3); align-items: flex-start; padding: var(--ak-sp-4) var(--ak-sp-4) var(--ak-sp-3); background: var(--tier-head-bg); color: var(--ak-fg); }
 .ak-confirm[data-tier="critical"] .ak-cf-head { color: var(--md-on-error-container); }
 .ak-cf-icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--tier-icon-bg); color: var(--tier-icon-fg); }
@@ -212,12 +215,21 @@
 .ak-args-more:hover { background: color-mix(in srgb, var(--md-primary) 8%, transparent); }
 .ak-args-more .ic { width: 18px; height: 18px; transition: transform var(--ak-d-base) var(--ak-ease-standard); }
 .ak-args.is-expanded .ak-args-more .ic { transform: rotate(180deg); }
-.ak-cf-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ak-sp-3); padding: var(--ak-sp-3) var(--ak-sp-4) var(--ak-sp-4); }
+.ak-cf-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: var(--ak-gap); padding: var(--ak-sp-3) var(--ak-sp-4) var(--ak-sp-4); }
 .ak-cf-actions .ak-btn { flex: 0 1 auto; min-width: 128px; }
-@container (max-width: 440px) { .ak-cf-actions .ak-btn { flex: 1 1 132px; } }
+.ak-cf-actions.is-side-by-side { flex-direction: row; align-items: flex-start; }
+.ak-cf-actions.is-stacked { flex-direction: column; align-items: flex-start; }
+.ak-cf-actions.is-full-width { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+.ak-cf-actions.is-full-width .ak-btn { min-width: 0; width: 100%; }
+@container (max-width: 440px) { .ak-cf-actions.is-side-by-side .ak-btn { flex: 1 1 132px; } }
 .ak-confirm.is-resolved .ak-cf-title, .ak-confirm.is-resolved .ak-cf-cons { opacity: .92; }
 
 /* ---- 7. status strip, phase surfaces -------------------------------------- */
+/* Routine status row: thinking, responding, running action, waiting. */
+.ak-presence { display: inline-flex; align-items: center; gap: 6px; padding-block: 6px; padding-inline: 12px; border-radius: var(--ak-r-status-row); background: var(--ak-thinking); color: var(--ak-presence-fg); font: 500 var(--ak-label-size)/var(--ak-label-line) var(--ak-font); letter-spacing: var(--ak-label-track); }
+.ak-presence[data-state="running"] { background: var(--ak-status-running-bg); }
+.ak-presence[data-state="waiting"] { background: var(--ak-status-waiting-bg); color: var(--ak-status-waiting-fg); }
+.ak-presence .ak-dot { background: currentColor; }
 .ak-strip { --s-bg: var(--ak-status-info-bg); --s-fg: var(--ak-status-info-fg); display: flex; align-items: flex-start; gap: var(--ak-sp-3); min-height: 56px; margin-bottom: var(--ak-sp-2); padding-block: var(--ak-sp-1); padding-inline: var(--ak-sp-4) var(--ak-sp-1); border-radius: var(--ak-r-strip); background: var(--s-bg); color: var(--s-fg); box-shadow: var(--ak-shadow-1); animation: ak-enter var(--ak-d-base) var(--ak-ease-decel) both; }
 .ak-strip[data-tone="error"]  { --s-bg: var(--ak-status-error-bg);  --s-fg: var(--ak-status-error-fg); }
 .ak-strip[data-tone="budget"] { --s-bg: var(--ak-status-budget-bg); --s-fg: var(--ak-status-budget-fg); }

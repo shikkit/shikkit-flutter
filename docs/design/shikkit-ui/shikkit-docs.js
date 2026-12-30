@@ -51,9 +51,10 @@
   const ROLE_ROWS = [
     ['User bubble', 'userBubbleColor · userTextColor', 'primary / onPrimary', 'on-primary', 'primary'],
     ['Assistant bubble', 'assistantBubbleColor · assistantTextColor', 'surfaceContainerHigh / onSurface', 'on-surface', 'surface-container-high'],
-    ['Cards, chain, host frame', 'cardColor', 'surfaceContainerLow / onSurface', 'on-surface', 'surface-container-low'],
-    ['Approve · Send', 'acceptColor', 'primary / onPrimary', 'on-primary', 'primary'],
-    ['Reject', 'rejectColor', 'onSurface text · outline border', 'on-surface', 'surface-container-low'],
+    ['Action block · confirmation block', 'actionBlock / confirmationBlock <span class="tag new">old: cardColor</span>', 'surfaceContainerLow / onSurface', 'on-surface', 'surface-container-low'],
+    ['Approve · Send · running row', 'confirmationButtons.accept · acceptColor · statusRunningSurface', 'primary / onPrimary', 'on-primary', 'primary'],
+    ['Reject · waiting row', 'confirmationButtons.reject · rejectColor · statusWaitingSurface', 'onSurface text · outline border · waiting: reject 22% over card', 'on-surface', 'surface-container-low'],
+    ['Status waiting row text', 'statusWaitingOn <span class="tag new">old: labelStyle.color</span>', 'labelLarge text color onSurface', 'on-surface', 'surface-container-low'],
     ['Dots, caret, spinner', 'thinkingColor', 'primary (on the assistant bubble)', 'primary', 'surface-container-high'],
     ['Error strip · failed row', 'errorColor <span class="tag new">+ statusError*</span>', 'errorContainer / onErrorContainer', 'on-error-container', 'error-container'],
     ['Budget strip · incomplete marker', 'budgetColor <span class="tag new">+ statusBudget*</span>', 'tertiaryContainer / onTertiaryContainer', 'on-tertiary-container', 'tertiary-container'],
@@ -106,6 +107,7 @@
       ['Bubble', 'bubbleShape', '20 · tail 6', '132px', '56px', '20px 20px 6px 20px'], ['Card', 'cardShape', '16 + 1 dp hairline', '132px', '56px', '16px'],
       ['Confirmation', 'confirmationShape (new)', '20', '132px', '56px', '20px'], ['Chip', 'chipShape', 'stadium', '132px', '40px', '999px'],
       ['Composer', 'composerDecoration', '28 · min height 56', '150px', '56px', '28px'], ['Status strip', 'statusShape (new)', '16', '132px', '56px', '16px'],
+      ['Status row', 'statusRowBorderRadius', '0 (default)', '132px', '40px', '0px'],
       ['Action tile', 'actionTileShape (new)', '10', '48px', '48px', '10px'], ['Nested block', 'args · detail', '12', '132px', '48px', '12px']
     ];
     el.innerHTML = S1.map((s) => `<div class="shape"><div class="ex"><div style="width:${s[3]};height:${s[4]};border-radius:${s[5]}">${s[2].split(' ')[0]}</div></div><b>${s[0]}</b><span>${s[1]} · ${s[2]}</span></div>`).join('');
@@ -154,7 +156,14 @@
     ['chipShape', 'StadiumBorder(side: outlineVariant)', '--ak-r-chip', 'quick replies, jump pill'],
     ['composerDecoration', 'InputDecoration(filled, surfaceContainerHigh, r28, focus 2 dp primary)', '--ak-field · --ak-r-field', 'composer'],
     ['padding', 'EdgeInsetsDirectional.symmetric(h16, v8) · wide h24', '--ak-pad-transcript', 'transcript'],
-    ['gap', '12', '--ak-gap', 'between groups']
+    ['gap', '12', '--ak-gap', 'between groups'],
+    ['actionBlock', 'background cardColor · side outlineVariant · radius 16 · padding 16/8/16/12 (restored row bottom 8)', '--ak-card · --ak-hairline · --ak-r-card · --ak-pad-action · --ak-pad-action-row', 'action groups, restored row, restored card'],
+    ['confirmationBlock', 'background cardColor · radius 20 · no border · padding cardPadding 16/12', '--ak-confirm-bg · --ak-r-confirm · --ak-pad-card', 'confirmation card'],
+    ['confirmationButtons', 'ButtonStyle accept + reject · layout sideBySide', '--ak-accept · --ak-reject · --ak-reject-outline', 'confirmation buttons; stacked / fullWidth arrangements'],
+    ['statusRunningSurface', 'cs.primary (old acceptColor)', '--ak-status-running-bg', 'running status row, held finished line'],
+    ['statusWaitingSurface', 'old rejectColor 22% over old cardColor', '--ak-status-waiting-bg', 'waiting status row'],
+    ['statusWaitingOn', 'labelStyle.color, else onSurface', '--ak-status-waiting-fg', 'waiting status row label + dots'],
+    ['statusRowBorderRadius', 'BorderRadius.zero', '--ak-r-status-row', 'thinking, responding, running, waiting rows']
   ];
   const ADD = [
     ['Colour', 'statusErrorSurface / statusErrorOn', 'errorContainer / onErrorContainer', 'v1', 'replaces the solid banner with a container pair that is AA in every scheme'],
@@ -180,11 +189,16 @@
     ['Motion', 'motion: AgentChatMotion', 'fast 150 · base 200 · emphasis 300 · enter/exit/standard curves · typing 1200 · caret 600 · shimmer 1600', 'v1', 'durations and curves in one overridable object'],
     ['Motion', 'respectDisableAnimations', 'true', 'v1', 'escape hatch for hosts that manage reduced motion themselves'],
     ['Empty state', 'emptyGraphicBuilder', 'scheme halo', 'v1.1', 'brand slot; default needs no asset'],
-    ['Confirmation', 'confirmationTierStyles (read · change · critical)', 'tokens defined; all cards render “change”', 'v2', 'wiring needs per-tool risk metadata']
+    ['Confirmation', 'confirmationTierStyles (read · change · critical)', 'tokens defined; all cards render “change”', 'v2', 'wiring needs per-tool risk metadata'],
+    ['Block', 'actionBlock', 'background cardColor · border 1 dp · radius 16 · padding 8/16/12', '0.11.0', 'one setting for every action group, restored row and restored card; old cardColor / cardShape / cardPadding stay for one release'],
+    ['Block', 'confirmationBlock', 'background cardColor · no border · radius 20 · padding cardPadding', '0.11.0', 'styles only the confirmation card; transparent border removes it; no container removes background, border and shadow'],
+    ['Buttons', 'confirmationButtons', 'today’s buttons · accept and reject ButtonStyle · sideBySide', '0.11.0', 'stacked and fullWidth arrangements; kit owns text, order and decision; builders not applied; 48×48 touch area'],
+    ['Colour', 'statusRunningSurface · statusWaitingSurface · statusWaitingOn', 'old acceptColor · old rejectColor 22% over cardColor · labelStyle.color', '0.11.0', 'running strip and held line · waiting strip background and text'],
+    ['Shape', 'statusRowBorderRadius', '0 (square)', '0.11.0', 'one corner radius for thinking, responding, running and waiting rows; strips untouched']
   ];
   function tables() {
     $('#map-table tbody').innerHTML = MAP.map((r) => `<tr><td class="mono">${r[0]}</td><td class="mono">${esc(r[1])}</td><td class="mono">${r[2]}</td><td class="dim">${r[3]}</td></tr>`).join('');
-    const tag = (p) => `<span class="tag ${p === 'v1' ? 'new' : ''}">${p}</span>`;
+    const tag = (p) => `<span class="tag ${p === 'v1' || p === '0.11.0' ? 'new' : ''}">${p}</span>`;
     $('#add-table tbody').innerHTML = ADD.map((r) => `<tr><td>${r[0]}</td><td class="mono">${r[1]}</td><td class="mono dim">${esc(r[2])}</td><td>${tag(r[3])}</td><td class="dim">${r[4]}</td></tr>`).join('');
     const MO = [
       ['Row · user', 'new row while following', 'fade + 10 dp rise + scale .98→1 from bottom-end', '200 fade / 240 move · emphasizedDecelerate', 'rendered at rest, no transition'],
@@ -197,7 +211,7 @@
       ['Action row · running', 'running state', 'label shimmer, tile breathing .72→1, spinner', '1600 · 1600 · 900 · linear', 'plain label, static ¾ ring, no breathing'],
       ['Action row · result', 'running → succeeded / failed', 'glyph cross-fade, failed tint fades in', '150 / 200 · standard', 'instant'],
       ['Chain · detail', 'toggle', 'height 0→auto (grid rows) + chevron 180°', '300 · standard / 200', 'instant'],
-      ['Confirmation resolve', 'pending → resolved', 'status chip cross-fade + 4 dp rise; border 1.5→1 dp; shadow → 0; buttons dim', '300 · emphasizedDecelerate', 'single frame, same final state'],
+      ['Confirmation resolve', 'pending → resolved', 'status chip cross-fade + 4 dp rise; shadow → 0; buttons dim', '300 · emphasizedDecelerate', 'single frame, same final state'],
       ['Status strip', 'condition appears / clears', 'fade + 10 dp rise; exit fade', '200 decel / 150 accel', 'instant'],
       ['Dock swap', 'chips ⇄ strip', 'AnimatedSwitcher cross-fade + AnimatedSize', '200 · standard', 'instant'],
       ['Jump pill', 'scroll away / return', 'fade + rise + scale .92→1; scroll-to-bottom eases', '200 decel / 150 accel', 'instant; scroll jumps'],

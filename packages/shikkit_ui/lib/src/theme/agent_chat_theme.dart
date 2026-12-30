@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
@@ -208,6 +209,198 @@ class ActionToneColors {
   ]);
 }
 
+/// Visual style for one framed block of the chat.
+///
+/// The action block and the confirmation block each take one of these. A block
+/// draws a background, a 1 dp border, a corner radius, inner padding, or no
+/// container at all with [ChatBlockStyle.plain]. Content is never clipped to
+/// the rounded corners.
+@immutable
+class ChatBlockStyle {
+  /// Creates a block style that draws its container.
+  ///
+  /// Every field is optional. Unset fields resolve to today's values (the old
+  /// card settings, then the defaults).
+  const ChatBlockStyle({
+    this.backgroundColor,
+    this.borderColor,
+    this.borderRadius,
+    this.padding,
+  }) : isPlain = false;
+
+  /// Creates a block style with no container: no background, no border and no
+  /// shadow. [padding] still applies, so content stands where it stood with a
+  /// container of the same padding.
+  const ChatBlockStyle.plain({this.padding})
+    : backgroundColor = null,
+      borderColor = null,
+      borderRadius = null,
+      isPlain = true;
+
+  const ChatBlockStyle._({
+    this.backgroundColor,
+    this.borderColor,
+    this.borderRadius,
+    this.padding,
+    required this.isPlain,
+  });
+
+  /// Fill behind the block's content.
+  final Color? backgroundColor;
+
+  /// Color of the block's 1 dp border. Transparent removes the border.
+  final Color? borderColor;
+
+  /// Corner radius of the block's frame.
+  final BorderRadiusGeometry? borderRadius;
+
+  /// Space between the block's edge and its content.
+  final EdgeInsetsGeometry? padding;
+
+  /// False by default; true only from [ChatBlockStyle.plain].
+  ///
+  /// A plain block wins over any background, border or radius set later
+  /// through [copyWith].
+  final bool isPlain;
+
+  /// Returns a copy with the given fields replaced. [isPlain] is preserved.
+  ChatBlockStyle copyWith({
+    Color? backgroundColor,
+    Color? borderColor,
+    BorderRadiusGeometry? borderRadius,
+    EdgeInsetsGeometry? padding,
+  }) {
+    return ChatBlockStyle._(
+      backgroundColor: backgroundColor ?? this.backgroundColor,
+      borderColor: borderColor ?? this.borderColor,
+      borderRadius: borderRadius ?? this.borderRadius,
+      padding: padding ?? this.padding,
+      isPlain: isPlain,
+    );
+  }
+
+  /// Interpolates towards [other].
+  ///
+  /// Each field interpolates when both sides set it, otherwise it switches at
+  /// the midpoint. [isPlain] switches at the midpoint.
+  ChatBlockStyle lerpTo(ChatBlockStyle? other, double t) {
+    if (other == null || t == 0) return this;
+    if (t == 1) return other;
+    return ChatBlockStyle._(
+      backgroundColor: backgroundColor != null && other.backgroundColor != null
+          ? Color.lerp(backgroundColor, other.backgroundColor, t)
+          : (t < 0.5 ? backgroundColor : other.backgroundColor),
+      borderColor: borderColor != null && other.borderColor != null
+          ? Color.lerp(borderColor, other.borderColor, t)
+          : (t < 0.5 ? borderColor : other.borderColor),
+      borderRadius: borderRadius != null && other.borderRadius != null
+          ? BorderRadiusGeometry.lerp(borderRadius, other.borderRadius, t)
+          : (t < 0.5 ? borderRadius : other.borderRadius),
+      padding: padding != null && other.padding != null
+          ? EdgeInsetsGeometry.lerp(padding, other.padding, t)
+          : (t < 0.5 ? padding : other.padding),
+      isPlain: t < 0.5 ? isPlain : other.isPlain,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ChatBlockStyle &&
+        backgroundColor == other.backgroundColor &&
+        borderColor == other.borderColor &&
+        borderRadius == other.borderRadius &&
+        padding == other.padding &&
+        isPlain == other.isPlain;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    backgroundColor,
+    borderColor,
+    borderRadius,
+    padding,
+    isPlain,
+  ]);
+}
+
+/// How the confirmation's accept and reject buttons are arranged.
+enum ConfirmationButtonsLayout {
+  /// Side by side, accept first in the reading direction. The default.
+  sideBySide,
+
+  /// One above the other, accept on top, natural width at the start side.
+  stacked,
+
+  /// Side by side, each button sharing the width equally.
+  fullWidth,
+}
+
+/// Visual settings for the confirmation's two decision buttons.
+///
+/// Each button gets a platform [ButtonStyle]. The kit still draws the buttons
+/// and owns their text, order and the decision. A style's `backgroundBuilder`
+/// and `foregroundBuilder` are not applied, so it cannot replace the label,
+/// and its disabled-state values are not read, so a decided button keeps its
+/// enabled look dimmed and cannot hide itself.
+@immutable
+class ConfirmationButtonsStyle {
+  /// Creates button settings. Unset fields keep today's buttons and layout.
+  const ConfirmationButtonsStyle({this.accept, this.reject, this.layout});
+
+  /// Style of the accept button.
+  final ButtonStyle? accept;
+
+  /// Style of the reject button.
+  final ButtonStyle? reject;
+
+  /// Arrangement of the two buttons; null means [ConfirmationButtonsLayout.sideBySide].
+  final ConfirmationButtonsLayout? layout;
+
+  /// Returns a copy with the given fields replaced.
+  ConfirmationButtonsStyle copyWith({
+    ButtonStyle? accept,
+    ButtonStyle? reject,
+    ConfirmationButtonsLayout? layout,
+  }) {
+    return ConfirmationButtonsStyle(
+      accept: accept ?? this.accept,
+      reject: reject ?? this.reject,
+      layout: layout ?? this.layout,
+    );
+  }
+
+  /// Interpolates towards [other].
+  ///
+  /// A button style uses [ButtonStyle.lerp] when both sides set it, otherwise
+  /// it switches at the midpoint; [layout] switches at the midpoint.
+  ConfirmationButtonsStyle lerpTo(ConfirmationButtonsStyle? other, double t) {
+    if (other == null || t == 0) return this;
+    if (t == 1) return other;
+    return ConfirmationButtonsStyle(
+      accept: accept != null && other.accept != null
+          ? (ButtonStyle.lerp(accept, other.accept, t) ??
+                (t < 0.5 ? accept : other.accept))
+          : (t < 0.5 ? accept : other.accept),
+      reject: reject != null && other.reject != null
+          ? (ButtonStyle.lerp(reject, other.reject, t) ??
+                (t < 0.5 ? reject : other.reject))
+          : (t < 0.5 ? reject : other.reject),
+      layout: t < 0.5 ? layout : other.layout,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ConfirmationButtonsStyle &&
+        accept == other.accept &&
+        reject == other.reject &&
+        layout == other.layout;
+  }
+
+  @override
+  int get hashCode => Object.hash(accept, reject, layout);
+}
+
 /// Visual settings for the assistant chat.
 ///
 /// Every field is optional. [AgentChatTheme.of] fills anything unset from the
@@ -221,8 +414,17 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.userTextColor,
     this.assistantBubbleColor,
     this.assistantTextColor,
+    @Deprecated(
+      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+    )
     this.cardColor,
+    @Deprecated(
+      'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+    )
     this.acceptColor,
+    @Deprecated(
+      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+    )
     this.rejectColor,
     this.thinkingColor,
     this.statusForegroundColor,
@@ -232,6 +434,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.labelStyle,
     this.captionStyle,
     this.bubbleShape,
+    @Deprecated(
+      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    )
     this.cardShape,
     this.chipShape,
     this.composerDecoration,
@@ -251,10 +456,14 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.jumpSurface,
     this.jumpOn,
     this.tailRadius,
+    @Deprecated(
+      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    )
     this.confirmationShape,
     this.statusShape,
     this.actionTileShape,
     this.bubblePadding,
+    @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
     this.cardPadding,
     this.chipPadding,
     this.composerPadding,
@@ -272,6 +481,13 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.emptyTitleStyle,
     this.motion,
     this.respectDisableAnimations,
+    this.actionBlock,
+    this.confirmationBlock,
+    this.confirmationButtons,
+    this.statusRunningSurface,
+    this.statusWaitingSurface,
+    this.statusWaitingOn,
+    this.statusRowBorderRadius,
   });
 
   /// Bubble behind the user's message.
@@ -287,12 +503,21 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   final Color? assistantTextColor;
 
   /// Surface of action and confirmation cards.
+  @Deprecated(
+    'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+  )
   final Color? cardColor;
 
   /// Color of the accept control.
+  @Deprecated(
+    'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+  )
   final Color? acceptColor;
 
   /// Color of the reject control.
+  @Deprecated(
+    'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+  )
   final Color? rejectColor;
 
   /// Banner color while the assistant is thinking.
@@ -325,6 +550,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   final ShapeBorder? bubbleShape;
 
   /// Shape of cards.
+  @Deprecated(
+    'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+  )
   final ShapeBorder? cardShape;
 
   /// Shape of quick-reply chips.
@@ -382,6 +610,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   final double? tailRadius;
 
   /// Shape of the confirmation card.
+  @Deprecated(
+    'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+  )
   final ShapeBorder? confirmationShape;
 
   /// Shape of the status strip.
@@ -394,6 +625,7 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   final EdgeInsetsGeometry? bubblePadding;
 
   /// Padding inside a card.
+  @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
   final EdgeInsetsGeometry? cardPadding;
 
   /// Padding inside a quick-reply chip.
@@ -444,6 +676,27 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   /// Whether `disableAnimations` gates motion; false lets hosts opt out.
   final bool? respectDisableAnimations;
 
+  /// Style of the block holding live action groups and restored actions.
+  final ChatBlockStyle? actionBlock;
+
+  /// Style of the block holding the confirmation card.
+  final ChatBlockStyle? confirmationBlock;
+
+  /// Styles and arrangement of the confirmation's accept and reject buttons.
+  final ConfirmationButtonsStyle? confirmationButtons;
+
+  /// Background of the running status row and the held finished line.
+  final Color? statusRunningSurface;
+
+  /// Background of the waiting status row.
+  final Color? statusWaitingSurface;
+
+  /// Text and dot color of the waiting status row.
+  final Color? statusWaitingOn;
+
+  /// Corner radius of the thinking, responding, running and waiting rows.
+  final BorderRadiusGeometry? statusRowBorderRadius;
+
   /// Applies [theme] as the widget `theme:` argument read by [of].
   ///
   /// Fields set here win over a [AgentChatTheme] on [ThemeData.extensions].
@@ -468,8 +721,17 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? userTextColor,
     Color? assistantBubbleColor,
     Color? assistantTextColor,
+    @Deprecated(
+      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+    )
     Color? cardColor,
+    @Deprecated(
+      'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+    )
     Color? acceptColor,
+    @Deprecated(
+      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+    )
     Color? rejectColor,
     Color? thinkingColor,
     Color? statusForegroundColor,
@@ -479,6 +741,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     TextStyle? labelStyle,
     TextStyle? captionStyle,
     ShapeBorder? bubbleShape,
+    @Deprecated(
+      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    )
     ShapeBorder? cardShape,
     ShapeBorder? chipShape,
     InputDecoration? composerDecoration,
@@ -498,10 +763,14 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? jumpSurface,
     Color? jumpOn,
     double? tailRadius,
+    @Deprecated(
+      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    )
     ShapeBorder? confirmationShape,
     ShapeBorder? statusShape,
     ShapeBorder? actionTileShape,
     EdgeInsetsGeometry? bubblePadding,
+    @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
     EdgeInsetsGeometry? cardPadding,
     EdgeInsetsGeometry? chipPadding,
     EdgeInsetsGeometry? composerPadding,
@@ -519,6 +788,13 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     TextStyle? emptyTitleStyle,
     AgentChatMotion? motion,
     bool? respectDisableAnimations,
+    ChatBlockStyle? actionBlock,
+    ChatBlockStyle? confirmationBlock,
+    ConfirmationButtonsStyle? confirmationButtons,
+    Color? statusRunningSurface,
+    Color? statusWaitingSurface,
+    Color? statusWaitingOn,
+    BorderRadiusGeometry? statusRowBorderRadius,
   }) {
     return AgentChatTheme(
       userBubbleColor: userBubbleColor ?? this.userBubbleColor,
@@ -579,6 +855,14 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       motion: motion ?? this.motion,
       respectDisableAnimations:
           respectDisableAnimations ?? this.respectDisableAnimations,
+      actionBlock: actionBlock ?? this.actionBlock,
+      confirmationBlock: confirmationBlock ?? this.confirmationBlock,
+      confirmationButtons: confirmationButtons ?? this.confirmationButtons,
+      statusRunningSurface: statusRunningSurface ?? this.statusRunningSurface,
+      statusWaitingSurface: statusWaitingSurface ?? this.statusWaitingSurface,
+      statusWaitingOn: statusWaitingOn ?? this.statusWaitingOn,
+      statusRowBorderRadius:
+          statusRowBorderRadius ?? this.statusRowBorderRadius,
     );
   }
 
@@ -703,6 +987,33 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       respectDisableAnimations: t < 0.5
           ? respectDisableAnimations
           : other.respectDisableAnimations,
+      actionBlock: actionBlock == null || other.actionBlock == null
+          ? (t < 0.5 ? actionBlock : other.actionBlock)
+          : actionBlock!.lerpTo(other.actionBlock, t),
+      confirmationBlock:
+          confirmationBlock == null || other.confirmationBlock == null
+          ? (t < 0.5 ? confirmationBlock : other.confirmationBlock)
+          : confirmationBlock!.lerpTo(other.confirmationBlock, t),
+      confirmationButtons:
+          confirmationButtons == null || other.confirmationButtons == null
+          ? (t < 0.5 ? confirmationButtons : other.confirmationButtons)
+          : confirmationButtons!.lerpTo(other.confirmationButtons, t),
+      statusRunningSurface: Color.lerp(
+        statusRunningSurface,
+        other.statusRunningSurface,
+        t,
+      ),
+      statusWaitingSurface: Color.lerp(
+        statusWaitingSurface,
+        other.statusWaitingSurface,
+        t,
+      ),
+      statusWaitingOn: Color.lerp(statusWaitingOn, other.statusWaitingOn, t),
+      statusRowBorderRadius: BorderRadiusGeometry.lerp(
+        statusRowBorderRadius,
+        other.statusRowBorderRadius,
+        t,
+      ),
     );
   }
 
@@ -763,7 +1074,14 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         codeStyle == other.codeStyle &&
         emptyTitleStyle == other.emptyTitleStyle &&
         motion == other.motion &&
-        respectDisableAnimations == other.respectDisableAnimations;
+        respectDisableAnimations == other.respectDisableAnimations &&
+        actionBlock == other.actionBlock &&
+        confirmationBlock == other.confirmationBlock &&
+        confirmationButtons == other.confirmationButtons &&
+        statusRunningSurface == other.statusRunningSurface &&
+        statusWaitingSurface == other.statusWaitingSurface &&
+        statusWaitingOn == other.statusWaitingOn &&
+        statusRowBorderRadius == other.statusRowBorderRadius;
   }
 
   @override
@@ -823,6 +1141,13 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     emptyTitleStyle,
     motion,
     respectDisableAnimations,
+    actionBlock,
+    confirmationBlock,
+    confirmationButtons,
+    statusRunningSurface,
+    statusWaitingSurface,
+    statusWaitingOn,
+    statusRowBorderRadius,
   ]);
 }
 
@@ -1189,6 +1514,354 @@ AgentChatTheme _resolve(
       extensionTheme?.respectDisableAnimations,
       true,
     ),
+    actionBlock: widgetTheme?.actionBlock ?? extensionTheme?.actionBlock,
+    confirmationBlock:
+        widgetTheme?.confirmationBlock ?? extensionTheme?.confirmationBlock,
+    confirmationButtons:
+        widgetTheme?.confirmationButtons ?? extensionTheme?.confirmationButtons,
+    statusRunningSurface:
+        widgetTheme?.statusRunningSurface ??
+        extensionTheme?.statusRunningSurface,
+    statusWaitingSurface:
+        widgetTheme?.statusWaitingSurface ??
+        extensionTheme?.statusWaitingSurface,
+    statusWaitingOn:
+        widgetTheme?.statusWaitingOn ?? extensionTheme?.statusWaitingOn,
+    statusRowBorderRadius:
+        widgetTheme?.statusRowBorderRadius ??
+        extensionTheme?.statusRowBorderRadius,
+  );
+}
+
+/// Values resolved once per build for the blocks, buttons and status row.
+///
+/// Internal to the view layer: hidden from the package export.
+@immutable
+class ResolvedChatStyles {
+  /// Creates a set of resolved values.
+  const ResolvedChatStyles({
+    required this.actionBackground,
+    required this.actionShape,
+    required this.actionLivePadding,
+    required this.actionRowPadding,
+    required this.actionCardPadding,
+    required this.confirmationBackground,
+    required this.confirmationFrameShape,
+    required this.confirmationPadding,
+    required this.accept,
+    required this.reject,
+    required this.acceptLabelColor,
+    required this.rejectLabelColor,
+    required this.buttonsLayout,
+    required this.statusRunning,
+    required this.statusWaiting,
+    required this.statusWaitingOn,
+    required this.statusRowRadius,
+  });
+
+  /// Action block background; null when plain.
+  final Color? actionBackground;
+
+  /// Action block shape; null when plain.
+  final ShapeBorder? actionShape;
+
+  /// Action block padding for a live action group.
+  final EdgeInsetsGeometry actionLivePadding;
+
+  /// Action block padding for a restored row.
+  final EdgeInsetsGeometry actionRowPadding;
+
+  /// Action block padding for a restored result card.
+  final EdgeInsetsGeometry actionCardPadding;
+
+  /// Confirmation block background; null when plain.
+  final Color? confirmationBackground;
+
+  /// Confirmation block shape; null when plain.
+  final ShapeBorder? confirmationFrameShape;
+
+  /// Confirmation block padding.
+  final EdgeInsetsGeometry confirmationPadding;
+
+  /// Final accept button style.
+  final ButtonStyle? accept;
+
+  /// Final reject button style.
+  final ButtonStyle? reject;
+
+  /// Explicit accept label color, or null when the style owns it.
+  final Color? acceptLabelColor;
+
+  /// Explicit reject label color, or null when the style owns it.
+  final Color? rejectLabelColor;
+
+  /// Button arrangement; never null.
+  final ConfirmationButtonsLayout buttonsLayout;
+
+  /// Running status row background.
+  final Color statusRunning;
+
+  /// Waiting status row background.
+  final Color statusWaiting;
+
+  /// Waiting status row text and dot color.
+  final Color statusWaitingOn;
+
+  /// Corner radius of the routine status row.
+  final BorderRadiusGeometry statusRowRadius;
+}
+
+/// Resolves every block, button and status-row value for [context].
+///
+/// Order for every value: the new setting, then the old setting from
+/// [AgentChatTheme.of], then the default. Internal to the view layer.
+ResolvedChatStyles resolveChatStyles(BuildContext context) {
+  final theme = Theme.of(context);
+  final scheme = theme.colorScheme;
+  final resolved = AgentChatTheme.of(context);
+  final actionBlock = resolved.actionBlock;
+  final confirmationBlock = resolved.confirmationBlock;
+  final buttons = resolved.confirmationButtons;
+  final actionPlain = actionBlock?.isPlain ?? false;
+  final confirmationPlain = confirmationBlock?.isPlain ?? false;
+
+  Color? blockBackground(ChatBlockStyle? block, bool plain, Color? fallback) {
+    if (plain) return null;
+    return block?.backgroundColor ?? fallback;
+  }
+
+  ShapeBorder? blockShape({
+    required ChatBlockStyle? block,
+    required bool plain,
+    required ShapeBorder? oldShape,
+    required BorderRadiusGeometry defaultRadius,
+    required Color? defaultSideColor,
+  }) {
+    if (plain) return null;
+    if (block?.borderColor != null || block?.borderRadius != null) {
+      final sideColor = block!.borderColor ?? defaultSideColor;
+      return RoundedRectangleBorder(
+        borderRadius: block.borderRadius ?? defaultRadius,
+        side: sideColor == null
+            ? BorderSide.none
+            : BorderSide(color: sideColor, width: 1),
+      );
+    }
+    return oldShape;
+  }
+
+  final actionPadding = actionBlock?.padding;
+  final confirmationBackground = blockBackground(
+    confirmationBlock,
+    confirmationPlain,
+    resolved.cardColor,
+  );
+  final waitingSurface =
+      resolved.statusWaitingSurface ??
+      Color.alphaBlend(
+        resolved.rejectColor!.withValues(alpha: 0.22),
+        resolved.cardColor!,
+      );
+  final waitingOn =
+      resolved.statusWaitingOn ??
+      resolved.labelStyle?.color ??
+      scheme.onSurface;
+
+  final behindConfirmation = confirmationBackground == null
+      ? scheme.surface
+      : Color.alphaBlend(confirmationBackground, scheme.surface);
+  final acceptColor = resolved.acceptColor!;
+  final rejectColor = resolved.rejectColor!;
+  final outline = BorderSide(color: scheme.outline);
+  final kitAccept = TextButton.styleFrom(
+    foregroundColor: scheme.onPrimary,
+    backgroundColor: acceptColor,
+    minimumSize: const Size(48, 48),
+  );
+  final kitReject = TextButton.styleFrom(
+    foregroundColor: rejectColor,
+    side: outline,
+    minimumSize: const Size(48, 48),
+  );
+  final appAccept = buttons?.accept;
+  final appReject = buttons?.reject;
+  final accept = appAccept == null
+      ? TextButton.styleFrom(
+          foregroundColor: acceptColor,
+          backgroundColor: acceptColor,
+          minimumSize: const Size(48, 48),
+        )
+      : _mergeButtonStyle(
+          app: appAccept,
+          kit: kitAccept,
+          kitTextColor: scheme.onPrimary,
+          behind: behindConfirmation,
+        );
+  final reject = appReject == null
+      ? TextButton.styleFrom(
+          foregroundColor: rejectColor,
+          side: outline,
+          minimumSize: const Size(48, 48),
+        )
+      : _mergeButtonStyle(
+          app: appReject,
+          kit: kitReject,
+          kitTextColor: rejectColor,
+          behind: behindConfirmation,
+        );
+
+  return ResolvedChatStyles(
+    actionBackground: blockBackground(
+      actionBlock,
+      actionPlain,
+      resolved.cardColor,
+    ),
+    actionShape: blockShape(
+      block: actionBlock,
+      plain: actionPlain,
+      oldShape: resolved.cardShape,
+      defaultRadius: const BorderRadius.all(Radius.circular(16)),
+      defaultSideColor: scheme.outlineVariant,
+    ),
+    actionLivePadding:
+        actionPadding ?? const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+    actionRowPadding:
+        actionPadding ?? const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+    actionCardPadding:
+        actionPadding ?? const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+    confirmationBackground: confirmationBackground,
+    confirmationFrameShape: blockShape(
+      block: confirmationBlock,
+      plain: confirmationPlain,
+      oldShape: resolved.confirmationShape,
+      defaultRadius: const BorderRadius.all(Radius.circular(20)),
+      defaultSideColor: null,
+    ),
+    confirmationPadding: confirmationBlock?.padding ?? resolved.cardPadding!,
+    accept: accept,
+    reject: reject,
+    acceptLabelColor: appAccept == null ? scheme.onPrimary : null,
+    rejectLabelColor: null,
+    buttonsLayout: buttons?.layout ?? ConfirmationButtonsLayout.sideBySide,
+    statusRunning: resolved.statusRunningSurface ?? acceptColor,
+    statusWaiting: waitingSurface,
+    statusWaitingOn: waitingOn,
+    statusRowRadius: resolved.statusRowBorderRadius ?? BorderRadius.zero,
+  );
+}
+
+Set<WidgetState> _enabledStates(Set<WidgetState> states) {
+  if (!states.contains(WidgetState.disabled)) return states;
+  return {
+    for (final state in states)
+      if (state != WidgetState.disabled) state,
+  };
+}
+
+WidgetStateProperty<T?>? _mergeStateProperty<T>(
+  WidgetStateProperty<T?>? app,
+  WidgetStateProperty<T?>? kit, {
+  bool keepDisabled = false,
+}) {
+  if (app == null && kit == null) return null;
+  return WidgetStateProperty.resolveWith<T?>((states) {
+    final active = keepDisabled ? states : _enabledStates(states);
+    return app?.resolve(active) ?? kit?.resolve(active);
+  });
+}
+
+/// Drops an infinite minimum dimension (as in `Size.fromHeight`): the chosen
+/// arrangement owns the button's width, and a button that measures its own
+/// width cannot be forced to an infinite one.
+WidgetStateProperty<Size?>? _finiteMinimum(WidgetStateProperty<Size?>? size) {
+  if (size == null) return null;
+  return WidgetStateProperty.resolveWith<Size?>((states) {
+    final value = size.resolve(states);
+    if (value == null) return null;
+    return Size(
+      value.width.isFinite ? value.width : 48,
+      value.height.isFinite ? value.height : 48,
+    );
+  });
+}
+
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = math.max(la, lb);
+  final darker = math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+Color _contrastText(Color background, Color preferred) {
+  if (_contrastRatio(preferred, background) >= 4.5) return preferred;
+  final black = _contrastRatio(Colors.black, background);
+  final white = _contrastRatio(Colors.white, background);
+  return black >= white ? Colors.black : Colors.white;
+}
+
+ButtonStyle _mergeButtonStyle({
+  required ButtonStyle app,
+  required ButtonStyle kit,
+  required Color kitTextColor,
+  required Color behind,
+}) {
+  WidgetStateProperty<Color?>? backgroundColor;
+  if (app.backgroundColor != null || kit.backgroundColor != null) {
+    backgroundColor = WidgetStateProperty.resolveWith<Color?>((states) {
+      final active = _enabledStates(states);
+      return app.backgroundColor?.resolve(active) ??
+          kit.backgroundColor?.resolve(active);
+    });
+  }
+  WidgetStateProperty<Color?>? foregroundColor;
+  if (app.foregroundColor != null || kit.foregroundColor != null) {
+    foregroundColor = WidgetStateProperty.resolveWith<Color?>((states) {
+      final active = _enabledStates(states);
+      final appForeground = app.foregroundColor?.resolve(active);
+      if (appForeground != null) return appForeground;
+      final kitForeground =
+          kit.foregroundColor?.resolve(active) ?? kitTextColor;
+      final appBackground = app.backgroundColor?.resolve(active);
+      if (appBackground != null) {
+        final effectiveBackground = Color.alphaBlend(appBackground, behind);
+        return _contrastText(effectiveBackground, kitForeground);
+      }
+      return kitForeground;
+    });
+  }
+  return ButtonStyle(
+    textStyle: _mergeStateProperty(app.textStyle, kit.textStyle),
+    backgroundColor: backgroundColor,
+    foregroundColor: foregroundColor,
+    overlayColor: _mergeStateProperty(app.overlayColor, kit.overlayColor),
+    shadowColor: _mergeStateProperty(app.shadowColor, kit.shadowColor),
+    surfaceTintColor: _mergeStateProperty(
+      app.surfaceTintColor,
+      kit.surfaceTintColor,
+    ),
+    elevation: _mergeStateProperty(app.elevation, kit.elevation),
+    padding: _mergeStateProperty(app.padding, kit.padding),
+    minimumSize: _finiteMinimum(
+      _mergeStateProperty(app.minimumSize, kit.minimumSize),
+    ),
+    fixedSize: _mergeStateProperty(app.fixedSize, kit.fixedSize),
+    maximumSize: _mergeStateProperty(app.maximumSize, kit.maximumSize),
+    iconColor: _mergeStateProperty(app.iconColor, kit.iconColor),
+    iconSize: _mergeStateProperty(app.iconSize, kit.iconSize),
+    side: _mergeStateProperty(app.side, kit.side),
+    shape: _mergeStateProperty(app.shape, kit.shape),
+    mouseCursor: _mergeStateProperty<MouseCursor>(
+      app.mouseCursor,
+      kit.mouseCursor,
+      keepDisabled: true,
+    ),
+    visualDensity: app.visualDensity ?? kit.visualDensity,
+    tapTargetSize: app.tapTargetSize ?? kit.tapTargetSize,
+    animationDuration: app.animationDuration ?? kit.animationDuration,
+    enableFeedback: app.enableFeedback ?? kit.enableFeedback,
+    alignment: app.alignment ?? kit.alignment,
+    splashFactory: app.splashFactory ?? kit.splashFactory,
   );
 }
 

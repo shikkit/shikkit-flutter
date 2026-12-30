@@ -8,6 +8,7 @@ import '../l10n/shikkit_localizations.dart';
 import '../presentation/action_presentation.dart';
 import '../presentation/result_card_registry.dart';
 import '../theme/agent_chat_theme.dart';
+import 'chat_block.dart';
 import 'confirmation_card.dart';
 import 'message_bubble.dart';
 import 'status_banner.dart' show formatChatTimestamp;
@@ -448,6 +449,7 @@ class _MessageListState extends State<MessageList> {
     int listIndex,
   ) {
     final theme = AgentChatTheme.of(context);
+    final styles = resolveChatStyles(context);
     final restoredIds = chatRestoredEntryIds(widget.controller);
     final run = <ActionEntry>[];
     for (var i = listIndex; i < entries.length; i++) {
@@ -460,44 +462,32 @@ class _MessageListState extends State<MessageList> {
     }
     return Padding(
       padding: EdgeInsetsDirectional.only(bottom: theme.gap ?? 0),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.cardColor,
-          shape: theme.cardShape!,
-        ),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.only(bottom: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < run.length; i++) ...[
-                if (i > 0)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.symmetric(
-                      horizontal: 16,
-                    ),
-                    child: ColoredBox(
-                      color: theme.hairlineColor!,
-                      child: const SizedBox(height: 1),
-                    ),
-                  ),
+      child: ChatBlock(
+        background: styles.actionBackground,
+        shape: styles.actionShape,
+        padding: styles.actionLivePadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < run.length; i++) ...[
+              if (i > 0)
                 Padding(
-                  padding: const EdgeInsetsDirectional.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: _KeptCard(
-                    child: resolveActionCard(
-                      context,
-                      entry: run[i],
-                      actions: widget.actions,
-                      toneIndex: i,
-                    ),
+                  padding: const EdgeInsetsDirectional.symmetric(vertical: 8),
+                  child: ColoredBox(
+                    color: theme.hairlineColor!,
+                    child: const SizedBox(height: 1),
                   ),
                 ),
-              ],
+              _KeptCard(
+                child: resolveActionCard(
+                  context,
+                  entry: run[i],
+                  actions: widget.actions,
+                  toneIndex: i,
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
