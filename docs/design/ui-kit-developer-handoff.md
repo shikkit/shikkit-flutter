@@ -145,3 +145,70 @@ Confirmation card copy comes only from kit strings, the registered presentation,
 - **Existing widget/controller tests pass unchanged** — they encode the frozen behavior; failures mean a behavior regression, not a test to update.
 - **Goldens:** 5 seeds (`#6750A4`, `#00796B`, `#8D6E00`, `#7A7F85`, mono) × light/dark × LTR/RTL × phone(390)/wide(≥720 clamped) for the 8 phase scenes.
 - **Manual:** open the design artifact, set the top-bar controls (scheme / dark / العربية / DE / Reduced), and compare side-by-side with the example app running the commerce example (custom host cards must sit comfortably in the new container language).
+
+---
+
+## 10. The two blocks, confirmation buttons and the status row (0.11.0)
+
+### 10.1 The two blocks
+
+The conversation has two themeable frames:
+
+- **Action block** (`AgentChatTheme.actionBlock`, `ChatBlockStyle`) — holds everything belonging to an action: the live action group (one or more consecutive action rows with thin dividers), a restored past-action row, and a restored result card with its caption. One setting styles all of them with the same frame, and the frame stays the same while an action runs and then shows the developer's result card.
+- **Confirmation block** (`AgentChatTheme.confirmationBlock`, `ChatBlockStyle`) — holds the confirmation card: title, consequence, what-will-happen line, arguments or detail, status chip and the two decision buttons. It never changes when only the action block is set.
+
+Both blocks offer the same options: `backgroundColor`, `borderColor`, `borderRadius`, `padding` and “no container” (`ChatBlockStyle.plain`). A block's border is always 1 dp wide; a transparent `borderColor` removes it. “No container” wins over a background, border and radius set on the same block, keeps the padding so content stays where it was, and on the confirmation also removes the shadow. Content is **not clipped** to a block's rounded corners; the radius only paints the frame.
+
+Default paddings (`EdgeInsetsDirectional`, start/top/end/bottom):
+
+| Frame | Padding |
+|---|---|
+| Action block, live action group | 16, 8, 16, 12 |
+| Action block, restored row | 16, 8, 16, 8 |
+| Action block, restored result card with caption | 16, 8, 16, 12 |
+| Confirmation block | `cardPadding` (default 16, 12) |
+
+The 8 dp above and below a divider between consecutive actions does not change when the block padding changes.
+
+### 10.2 Shape rule
+
+For each block, resolution order is new setting → old setting → default:
+
+- **Background:** block `backgroundColor`, else the old `cardColor`.
+- **Shape:** if the block sets `borderColor` or `borderRadius`, the shape is a `RoundedRectangleBorder` with the new radius (or 16 for actions / 20 for the confirmation) and a 1 dp side in the new `borderColor` if set; otherwise the default side (`outlineVariant` for actions, no side for the confirmation). If neither is set, the resolved old `cardShape` (actions) or `confirmationShape` (confirmation) is used as the same instance.
+- **“No container”:** `backgroundColor` and shape are both null; padding still applies.
+
+### 10.3 Confirmation buttons
+
+`AgentChatTheme.confirmationButtons` (`ConfirmationButtonsStyle`) takes a `ButtonStyle?` for `accept`, one for `reject`, and a `ConfirmationButtonsLayout`: `sideBySide` (default), `stacked`, or `fullWidth`.
+
+- The kit keeps drawing the `TextButton`s and owns their text, their order (accept first in the reading direction, or on top when stacked) and the decision. A style's `backgroundBuilder` and `foregroundBuilder` are not applied, so a style cannot replace the label.
+- With no app style the buttons look exactly as before: accept is filled with the accept color and an `onPrimary` label; reject is outlined in `outline` with `rejectColor` text; minimum 48×48. The old `acceptColor` keeps today's label color.
+- With an app style, every visual state property resolves as app (states without `disabled`) → kit (states without `disabled`). The app's disabled-state values are never read, so after a decision both buttons keep their enabled look dimmed to 55% opacity, ignore taps and are announced as disabled by screen readers. `mouseCursor` resolves with the real states.
+- When the app gives a background and no foreground for a state, the text color keeps the kit color if its contrast against the composited background reaches 4.5:1, otherwise black or white (whichever is higher). The background is composited over the confirmation block background, if any, over `colorScheme.surface`. A foreground the developer sets is used as given.
+- Each button sits in a `MergeSemantics` → touch target → `TextButton` wrapper whose accessible and layout area is at least 48×48 under any style, including a 20×20 `fixedSize`, compact density and `shrinkWrap`. Taps in the margin around the drawn button go to that button. On compact-density or shrink-wrapped platforms the button row grows from 40 to 48 dp high; the drawn buttons do not change.
+- Layouts: `sideBySide` uses an `OverflowBar` with the theme gap and overflows to a stacked column when the buttons do not fit; `stacked` keeps natural widths at the start side; `fullWidth` gives each button `(width - gap) / 2` and the larger height when both fit, otherwise it falls back to the stacked layout.
+
+### 10.4 Status row
+
+The routine status row (thinking, responding, running action, waiting for confirmation) has its own settings:
+
+- `statusRunningSurface` — background of the running row and the held “action finished” line; default `acceptColor`.
+- `statusWaitingSurface` — background of the waiting row; default `alphaBlend(rejectColor 22%, cardColor)`.
+- `statusWaitingOn` — text and dot color of the waiting row; default `labelStyle.color`, then `onSurface`.
+- `statusRowBorderRadius` — one corner radius for thinking, responding, running and waiting, on one or two lines; default zero (square). It never changes the error, budget or sign-in strips. The row's content is not clipped to the radius.
+
+### 10.5 Moving from the old settings
+
+Each old setting below is deprecated and removed in 0.12.0:
+
+| Old setting | Replacement |
+|---|---|
+| `cardColor` | `actionBlock.backgroundColor`, `confirmationBlock.backgroundColor`, `statusWaitingSurface` |
+| `cardShape` | `borderColor` and `borderRadius` of `actionBlock` and `confirmationBlock` |
+| `cardPadding` | `confirmationBlock.padding` |
+| `confirmationShape` | `confirmationBlock.borderColor` and `confirmationBlock.borderRadius` |
+| `acceptColor` | `confirmationButtons.accept`, `statusRunningSurface` |
+| `rejectColor` | `confirmationButtons.reject`, `statusWaitingSurface` |
+
+Shapes that are not rounded rectangles, and borders thicker than 1 dp, cannot be reproduced with the new settings and stay on the old option until it is removed. `confirmationElevation`, `shadowColor`, `hairlineColor` and `titleStyle` are not deprecated. When both an old and a new setting cover the same value, the new setting wins; old settings keep applying where no new one replaces them.

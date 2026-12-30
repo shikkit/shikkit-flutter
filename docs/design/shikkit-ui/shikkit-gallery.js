@@ -166,6 +166,12 @@
     }) +
     stage('single-actions', 'single action cards · every state', () => ['running', 'succeeded', 'failed', 'declined'].map((st) =>
       item(st, AK.lane(card(AK.action(A({ running: 'search', succeeded: 'cal', failed: 'hold', declined: 'mail' }[st], st, { cap: { succeeded: t('aCalCap'), failed: t('aFailCap'), declined: t('aDeclCap') }[st] })))), 250)).join(''), { fourUp: false }) +
+    stage('action-block', 'action block · options', () =>
+      item('default', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-default' })}</div>`, 400) +
+      item('background, border, radius, padding', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-styled', style: '--ak-card: var(--md-secondary-container); --ak-hairline: var(--md-primary); --ak-r-card: 6px; --ak-pad-action: 16px 20px;' })}</div>`, 400) +
+      item('transparent border', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-borderless', style: '--ak-hairline: transparent;' })}</div>`, 400) +
+      item('no container', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-plain', plain: true })}</div>`, 400), { fourUp: true }) +
+    AK.note('Action block', '<p><code>actionBlock</code> styles every live action group, restored row and restored card: background, borderColor (1 dp), borderRadius, padding and “no container”. The content sits at the same place with or without a container, and nothing is clipped to the rounded corners. Old <code>cardColor</code>, <code>cardShape</code> and <code>cardPadding</code> keep their look for one release.</p>') +
     cols(
       table(['State', 'Tile', 'Label · caption', 'End glyph', 'Motion'], [
         ['Running', 'tone tile, breathing .72↔1', 'shimmer sweep · “Running…”', 'spinner 18 dp (3/4 ring)', 'shimmer 1600 · spin 900 · breathe'],
@@ -196,6 +202,12 @@
     stage('confirm-values', 'long values · collapsed and expanded', () =>
       item('collapsed (default)', `<div class="ak-lane pad">${AK.confirm({ tier: 'critical', id: 'confirm-collapsed' })}</div>`, 420) +
       item('expanded', `<div class="ak-lane pad">${AK.confirm({ tier: 'critical', expanded: true, id: 'confirm-expanded' })}</div>`, 420), { fourUp: false }) +
+    stage('confirm-block', 'confirmation block · options', () =>
+      item('default container', `<div class="ak-lane pad">${AK.confirm({ tier: 'change', id: 'confirm-block-default' })}</div>`, 400) +
+      item('background, border, radius, padding', `<div class="ak-lane pad">${AK.confirm({ tier: 'change', id: 'confirm-block-styled', style: '--ak-confirm-bg: var(--md-primary-container); border: 1px solid var(--md-primary); border-radius: 8px;' })}</div>`, 400) +
+      item('no container', `<div class="ak-lane pad">${AK.confirm({ tier: 'change', id: 'confirm-block-plain', plain: true })}</div>`, 400), { fourUp: true }) +
+    stage('confirm-layouts', 'button arrangements · side by side, stacked, full width', () =>
+      ['side-by-side', 'stacked', 'full-width'].map((layout) => item(layout, `<div class="ak-lane pad" style="max-width:360px">${AK.confirm({ tier: 'change', layout, id: 'confirm-layout-' + layout })}</div>`, 380)).join(''), { fourUp: true }) +
     AK.cols(
       table(['Tier', 'When (proposed)', 'Visual weight', 'Friction'], [
         ['Read', 'reads data, nothing leaves the device', 'quiet header, secondaryContainer chip “Reads data”', 'none'],
@@ -212,22 +224,25 @@
     ) +
     cols(
       spec('Anatomy (dp)', [
-        ['Container', 'radius 20 · cardColor · 1.5 dp primary-tinted border + elevation 1 while pending → 1 dp hairline, flat when resolved'],
+        ['Container', 'radius 20 · confirmationBlock (default cardColor) · no border by default (borderColor adds 1 dp) · elevation 1 while pending → flat when resolved'],
+        ['Block options', 'background, borderColor, borderRadius, padding and “no container” (no background, border or shadow; content stays put)'],
         ['Header', '16/16/12 · 40 dp icon tile (shield-check; shield-alert for critical) · status chip + tier chip (28 tall) · title 18/24 w500'],
         ['Consequence', 'messageStyle w500 16/24 (critical: 18/26 w600)'],
         ['What will happen', 'caption label + bodyMedium 14/20'],
         ['Arguments', 'radius 12 code-tinted block · key (caption) / value (mono 13/20) rows, 34/66 split · clamp 2 lines · 48 dp “Show full values”'],
-        ['Actions', 'Reject (outlined) then Approve (filled, check icon) · 48 tall · min 128 wide · wraps/stacks below 440 dp']
+        ['Actions', 'Approve (filled, check icon) then Reject (outlined) · accept first in reading direction · 48 tall · min 128 wide · wraps/stacks below 440 dp'],
+        ['Buttons', 'confirmationButtons: accept + reject ButtonStyle, kit owns text, order and decision; builders not applied; 48 × 48 touch area'],
+        ['Arrangements', 'side by side (default) · stacked (natural width, start side) · full width (equal share of the row)']
       ]),
-      table(['State', 'Chip', 'Controls', 'Border'], [
-        ['Pending', 'primaryContainer · pulsing dot · “Needs your approval”', 'enabled', 'primary-tinted 1.5 + shadow'],
-        ['Approved', 'solid primary · check', 'disabled', 'primary-tinted 1'],
-        ['Rejected', 'surfaceContainerHighest · close', 'disabled', 'hairline'],
-        ['Not approved', 'outlined · clock (no decision was made: superseded, expired, session ended)', 'disabled', 'hairline'],
-        ['Failed', 'errorContainer · error (approved, but the action failed)', 'disabled', 'error-tinted 1']
+      table(['State', 'Chip', 'Controls', 'Container'], [
+        ['Pending', 'primaryContainer · pulsing dot · “Needs your approval”', 'enabled', 'elevation 1'],
+        ['Approved', 'solid primary · check', 'disabled', 'flat'],
+        ['Rejected', 'surfaceContainerHighest · close', 'disabled', 'flat'],
+        ['Not approved', 'outlined · clock (no decision was made: superseded, expired, session ended)', 'disabled', 'flat'],
+        ['Failed', 'errorContainer · error (approved, but the action failed)', 'disabled', 'flat']
       ])
     ) +
-    AK.note('Resolution motion', '<p>Chip cross-fades and rises 4 dp over 300 ms (<code>emphasizedDecelerate</code>) inside a fixed-width grid cell, so nothing reflows; the border settles from 1.5 dp primary to 1 dp, the shadow drops to 0, buttons fade to the disabled tone. With <b>disableAnimations</b> all of that happens in one frame. Focus moves to the card title and the chip announces its text politely.</p>'));
+    AK.note('Resolution motion', '<p>Chip cross-fades and rises 4 dp over 300 ms (<code>emphasizedDecelerate</code>) inside a fixed-width grid cell, so nothing reflows; the shadow drops to 0, buttons fade to the disabled tone. With <b>disableAnimations</b> all of that happens in one frame. Focus moves to the card title and the chip announces its text politely.</p>'));
 
   /* ---------- 7 · status ------------------------------------------------------------ */
   const oldBanner = () => `<div style="border-radius:12px;overflow:hidden;background:var(--md-error);color:var(--md-on-error);padding:14px 16px;font:500 14px/20px var(--ak-font);display:flex;justify-content:space-between;gap:12px"><span>${esc(t('msgError'))}</span><span style="text-decoration:underline">${esc(t('retry'))}</span></div>`;
@@ -241,6 +256,9 @@
     stage('banner-compare', 'before / after', () =>
       item('retired · full-width solid banner permanently reserving a row', `<div class="pad" style="padding:12px">${oldBanner()}</div>`, 400) +
       item('now · pill, elevation 1, only while needed, shares the quick-reply slot', AK.lane(AK.strip('error')), 400), { fourUp: false }) +
+    stage('status-row', 'status row · thinking, responding, running, waiting', () =>
+      ['thinking', 'responding', 'running', 'waiting'].map((state) => item(state, `<div class="ak-lane pad">${AK.presence(state)}</div>`, 400)).join('') +
+      item('custom running / waiting colors + radius', `<div class="ak-lane pad" style="--ak-status-running-bg: var(--md-tertiary-container); --ak-status-waiting-bg: var(--md-secondary-container); --ak-status-waiting-fg: var(--md-on-secondary-container); --ak-r-status-row: 14px;">${AK.presence('running')} ${AK.presence('waiting')}</div>`, 400), { fourUp: true }) +
     table(['Phase', 'Inline presence (transcript)', 'Dock', 'Composer', 'Quick replies', 'Live region (copy)'], [
       ['Idle', '—', 'quick replies', 'Send disabled until text', 'enabled', '—'],
       ['Thinking', 'typing dots in an assistant bubble', 'chips (disabled)', 'Stop', 'disabled', 'polite · “Thinking…”'],
@@ -259,6 +277,14 @@
         ['Enter', 'fade + 10 dp rise, 200 ms emphasizedDecelerate · exit 150 ms accelerate'],
         ['Dismiss', 'error clears on Retry or next send; budget / signed-out clear when the host state changes'],
         ['Transient toasts', 'same pill, auto-dismiss 4 s, no action — only for confirmations like “Copied”']
+      ]),
+      spec('Status row settings', [
+        ['Running surface', 'statusRunningSurface · default acceptColor · also the held finished line'],
+        ['Waiting surface', 'statusWaitingSurface · default rejectColor 22% over cardColor'],
+        ['Waiting text', 'statusWaitingOn · default labelStyle color, then onSurface · label and dots'],
+        ['Corner radius', 'statusRowBorderRadius · one value for thinking, responding, running and waiting · default 0 (square) · content not clipped'],
+        ['Not changed by', 'any actionBlock, confirmationBlock or confirmationButtons setting'],
+        ['Strips', 'error, budget and sign-in strips keep their own tokens and radius']
       ]),
       rules([
         '<b>Copy is one self-contained sentence</b>, safe to be read out of context by a screen reader.',

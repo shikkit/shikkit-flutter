@@ -64,9 +64,22 @@
     const c = (s) => acts.filter((a) => a.state === s).length;
     const title = o.live ? t('chainLive', { n: acts.length }) : t('chainTitle', { n: acts.length });
     const sum = o.live ? '' : t('chainSum', { a: c('succeeded'), b: c('failed'), c: c('declined') });
-    return `<section class="ak-card ak-chain ${o.collapsed ? 'is-collapsed' : ''} ${o.enter ? 'ak-enter' : ''}" data-od-id="${o.id || 'action-chain'}" aria-label="${esc(title)}">
+    return `<section class="ak-card ak-chain ${o.collapsed ? 'is-collapsed' : ''} ${o.plain ? 'is-no-container' : ''} ${o.enter ? 'ak-enter' : ''}" data-od-id="${o.id || 'action-chain'}" aria-label="${esc(title)}"${o.style ? ` style="${o.style}"` : ''}>
       <button class="ak-chain-head ak-reset" aria-expanded="${o.collapsed ? 'false' : 'true'}" data-ak="chain">${ic('list')}<span class="ak-chain-text"><span class="ak-chain-title">${esc(title)}</span>${sum ? `<span class="ak-chain-sum">${esc(sum)}</span>` : ''}</span>${ic('chevron-down', 'chev')}</button>
       <div class="ak-collapse"><div><div class="ak-chain-rows">${acts.map(AK.action).join('')}</div></div></div></section>`;
+  };
+
+  /* ---- blocks, status row --------------------------------------------------- */
+  AK.actionBlock = (acts, o) => {
+    o = o || {};
+    const cls = ['ak-block', o.row ? 'is-row' : '', o.plain ? 'is-plain' : ''].filter(Boolean).join(' ');
+    return `<section class="${cls}" data-od-id="${o.id || 'action-block'}"${o.style ? ` style="${o.style}"` : ''}>${acts.map(AK.action).join('')}</section>`;
+  };
+
+  AK.presence = function (state, text) {
+    const s = state || 'thinking';
+    const dots = '<i class="ak-dot"></i><i class="ak-dot"></i><i class="ak-dot"></i>';
+    return `<div class="ak-presence" data-state="${s}" role="status" data-od-id="status-row-${s}">${dots}<span>${esc(text || t(s === 'waiting' ? 'pAwaiting' : s === 'running' ? 'pRunning' : s === 'responding' ? 'pResponding' : 'pThinking'))}</span></div>`;
   };
 
   AK.hostCard = () => `<section class="ak-card" data-od-id="host-custom-card" aria-label="${esc(t('hcTitle'))}"><div class="ak-host">
@@ -87,7 +100,8 @@
     const id = 'cf' + ++uid;
     const hasLong = T.args.some((a) => a[2]);
     const dis = state === 'pending' ? '' : 'disabled';
-    return `<article class="ak-confirm ${state === 'pending' ? '' : 'is-resolved'} ${o.enter ? 'ak-enter' : ''}" data-tier="${o.tier || 'change'}" data-state="${state}" role="group" aria-labelledby="${id}-t" data-od-id="${o.id || 'confirm-card-' + (o.tier || 'change')}">
+    const layout = o.layout || 'side-by-side';
+    return `<article class="ak-confirm ${state === 'pending' ? '' : 'is-resolved'} ${o.plain ? 'is-no-container' : ''} ${o.enter ? 'ak-enter' : ''}" data-tier="${o.tier || 'change'}" data-state="${state}" role="group" aria-labelledby="${id}-t" data-od-id="${o.id || 'confirm-card-' + (o.tier || 'change')}"${o.style ? ` style="${o.style}"` : ''}>
       <header class="ak-cf-head">
         <span class="ak-cf-icon" aria-hidden="true">${ic(T.icon)}</span>
         <div class="ak-cf-headtext">
@@ -113,9 +127,9 @@
           ${hasLong ? `<button class="ak-args-more ak-reset" data-ak="args" aria-expanded="${o.expanded ? 'true' : 'false'}"><span data-more="${esc(t('more'))}" data-less="${esc(t('less'))}">${esc(o.expanded ? t('less') : t('more'))}</span>${ic('chevron-down')}</button>` : ''}
         </div>
       </div>
-      <footer class="ak-cf-actions">
-        <button class="ak-btn ak-btn-reject" data-ak="reject" ${dis}>${esc(t('ctaReject'))}</button>
+      <footer class="ak-cf-actions is-${layout}">
         <button class="ak-btn ak-btn-accept" data-ak="approve" ${dis}>${ic('check')}${esc(t('ctaAccept'))}</button>
+        <button class="ak-btn ak-btn-reject" data-ak="reject" ${dis}>${esc(t('ctaReject'))}</button>
       </footer>
       <div class="ak-vh" role="status" aria-live="polite" data-live></div>
     </article>`;
