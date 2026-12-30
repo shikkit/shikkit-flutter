@@ -34,7 +34,8 @@ export 'src/controller/quick_reply.dart';
 export 'src/l10n/shikkit_localizations.dart';
 export 'src/l10n/shikkit_strings.dart';
 export 'src/presentation/action_presentation.dart';
-export 'src/theme/agent_chat_theme.dart';
+export 'src/theme/agent_chat_theme.dart'
+    hide ResolvedChatStyles, resolveChatStyles;
 export 'src/view/quick_reply_bar.dart' show UnavailableQuickReply;
 export 'src/view/agent_chat_screen.dart';
 export 'src/view/agent_chat_view.dart';

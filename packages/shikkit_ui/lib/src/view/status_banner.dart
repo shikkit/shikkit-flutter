@@ -148,16 +148,6 @@ class _StatusBannerState extends State<StatusBanner> {
     setState(() {});
   }
 
-  /// Waiting uses a tint of the reject color on the card surface so it stays
-  /// distinct from the error strip, which uses the error container pair.
-  /// The default theme maps both reject and error to the same [ColorScheme] slot.
-  Color _waitingColor(AgentChatTheme theme) {
-    return Color.alphaBlend(
-      theme.rejectColor!.withValues(alpha: 0.22),
-      theme.cardColor!,
-    );
-  }
-
   String? _latestActionLabel() {
     for (var i = widget.controller.entries.length - 1; i >= 0; i--) {
       final entry = widget.controller.entries[i];
@@ -344,57 +334,55 @@ class _StatusBannerState extends State<StatusBanner> {
   /// label on the phase tone. No strip, no slab, never elevated.
   Widget _presenceRow(BuildContext context, AgentChatTheme theme, String text) {
     final controller = widget.controller;
+    final styles = resolveChatStyles(context);
     final holding = _holdRunning && _heldLabel != null;
+    final waiting =
+        !holding && controller.phase == ChatPhase.awaitingConfirmation;
     final color = holding
-        ? theme.acceptColor!
+        ? styles.statusRunning
         : switch (controller.phase) {
             ChatPhase.thinking || ChatPhase.responding => theme.thinkingColor!,
-            ChatPhase.runningAction => theme.acceptColor!,
-            ChatPhase.awaitingConfirmation => _waitingColor(theme),
+            ChatPhase.runningAction => styles.statusRunning,
+            ChatPhase.awaitingConfirmation => styles.statusWaiting,
             ChatPhase.idle => theme.thinkingColor!,
             _ => theme.thinkingColor!,
           };
     // The token foreground applies only on the full-tone rows. The
-    // awaiting-confirmation row sits on a light tint (rejectColor @ 22% over
-    // cardColor), so it keeps the labelStyle color — a consumer-set white
-    // would be unreadable there.
-    final onFullTone =
-        holding ||
-        switch (controller.phase) {
-          ChatPhase.awaitingConfirmation => false,
-          _ => true,
-        };
+    // awaiting-confirmation row sits on the waiting surface, so it uses the
+    // waiting text color; a consumer-set white would be unreadable there.
     final fallback =
         theme.labelStyle?.color ?? Theme.of(context).colorScheme.onSurface;
-    final foreground = onFullTone
-        ? theme.statusForegroundColor ?? fallback
-        : fallback;
+    final foreground = waiting
+        ? styles.statusWaitingOn
+        : theme.statusForegroundColor ?? fallback;
+    final content = Padding(
+      padding: EdgeInsetsDirectional.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: _PresenceDots(color: foreground)),
+          SizedBox(width: theme.tightGap! + 6),
+          Flexible(
+            child: Text(
+              text,
+              style: theme.labelStyle?.copyWith(color: foreground),
+            ),
+          ),
+        ],
+      ),
+    );
+    final radius = styles.statusRowRadius;
+    final resolvedRadius = radius.resolve(Directionality.of(context));
     return Padding(
       padding: EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 4),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: ColoredBox(
-          color: color,
-          child: Padding(
-            padding: EdgeInsetsDirectional.symmetric(
-              horizontal: 12,
-              vertical: 6,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ExcludeSemantics(child: _PresenceDots(color: foreground)),
-                SizedBox(width: theme.tightGap! + 6),
-                Flexible(
-                  child: Text(
-                    text,
-                    style: theme.labelStyle?.copyWith(color: foreground),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        child: resolvedRadius == BorderRadius.zero
+            ? ColoredBox(color: color, child: content)
+            : DecoratedBox(
+                decoration: BoxDecoration(color: color, borderRadius: radius),
+                child: content,
+              ),
       ),
     );
   }
