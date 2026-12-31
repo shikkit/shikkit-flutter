@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.10.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -18,7 +18,7 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
-| `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on `max_tokens`, and the limit used when a request sends none. |
 | `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
 | `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
@@ -255,7 +255,7 @@ A request is admitted while the user's recorded usage is below `LIMIT_TOKENS` an
 
 A turn is not cut by that refusal. When a request whose last message has role `user` is admitted under the limit, the same user's next requests whose last message is a tool result (`role` `tool`) are admitted even once the user is over the limit: up to `TURN_GRACE_CALLS` of them within `TURN_GRACE_SECONDS` of that admission. A follow-up exactly at the end of that time is still accepted, and a follow-up never extends the time. Each new user message that is admitted — under the limit, or after the window has rolled over — starts a new allowance of `TURN_GRACE_CALLS` calls and `TURN_GRACE_SECONDS`; a user message that is refused changes nothing. A follow-up accepted this way still has to pass the kill switch, the token check, the allow-list, the size limits, the concurrency limit and the `max_tokens` check, and its usage is recorded as usual. With `TURN_GRACE_CALLS=0` every request is checked against the limit, as before.
 
-The documented maximum overshoot is `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
+The documented maximum overshoot is `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`, so it grows with `MAX_OUTPUT_TOKENS`. With the defaults it is 120,576 tokens per user.
 
 The allowance is kept in memory. It is lost when the process restarts, and with several instances it is not exact: each instance counts its own follow-ups, so a user can be admitted up to `TURN_GRACE_CALLS` times per instance.
 

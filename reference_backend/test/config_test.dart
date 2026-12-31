@@ -7,7 +7,7 @@ void main() {
 
     expect(config.validate(), isEmpty);
     expect(config.maxRequestBytes, 262144);
-    expect(config.maxOutputTokens, 1024);
+    expect(config.maxOutputTokens, 4096);
     expect(config.maxInputTokens, 16000);
     expect(config.maxConcurrentPerUser, 2);
     expect(config.window, const Duration(hours: 24));

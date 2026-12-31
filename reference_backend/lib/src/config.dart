@@ -123,7 +123,7 @@ final class BackendConfig {
       jwtSubjectClaims: _subjectClaims(env),
       allowlist: _allowlist(env),
       maxRequestBytes: _positive(env, 'MAX_REQUEST_BYTES', 262144, errors),
-      maxOutputTokens: _positive(env, 'MAX_OUTPUT_TOKENS', 1024, errors),
+      maxOutputTokens: _positive(env, 'MAX_OUTPUT_TOKENS', 4096, errors),
       reasoningEffort: _oneOf<String?>(
         env,
         'REASONING_EFFORT',

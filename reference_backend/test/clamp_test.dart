@@ -45,6 +45,34 @@ void main() {
     expect(above.body['max_tokens'], 64);
   });
 
+  test('with the 4096 default ceiling the client limit follows the table', () {
+    final omitted = _ok(
+      _clamp({
+        'model': 'client-model',
+        'messages': [_user('hi')],
+      }, maxOutputTokens: 4096),
+    );
+    expect(omitted.body['max_tokens'], 4096);
+
+    final below = _ok(
+      _clamp({
+        'model': 'client-model',
+        'messages': [_user('hi')],
+        'max_tokens': 1000,
+      }, maxOutputTokens: 4096),
+    );
+    expect(below.body['max_tokens'], 1000);
+
+    final above = _ok(
+      _clamp({
+        'model': 'client-model',
+        'messages': [_user('hi')],
+        'max_tokens': 5000,
+      }, maxOutputTokens: 4096),
+    );
+    expect(above.body['max_tokens'], 4096);
+  });
+
   test('only allow-listed chat fields are forwarded', () {
     final result = _ok(
       _clamp({
