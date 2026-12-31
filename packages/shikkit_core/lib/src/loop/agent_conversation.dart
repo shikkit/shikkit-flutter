@@ -1348,6 +1348,7 @@ class AgentConversation {
     final turnCache = _CachedTally();
     var madeModelCall = false;
     HistoryPolicy? sizeRefusalPolicy;
+    final maxResponseTokensSet = maxResponseTokensIsSet(limits);
 
     TurnResult finish(
       TurnStopReason stopReason, {
@@ -1395,12 +1396,15 @@ class AgentConversation {
             )
             .entries;
       }
+      final actionsAllowed = !(steps > 0 && steps == limits.maxSteps - 1);
       var request = ModelRequest(
         system: _systemText,
         tools: offer.tools,
         history: _requestHistory(view, state),
+        actionsAllowed: actionsAllowed,
         maxTokens: limits.maxResponseTokens,
       );
+      if (!maxResponseTokensSet) markMaxTokensUnset(request);
       _tagRequest(request);
       var requestCharacters = _requestCharacters(request);
       var projection = _projectionFor(requestCharacters);
@@ -1462,8 +1466,10 @@ class AgentConversation {
             system: _systemText,
             tools: offer.tools,
             history: _requestHistory(view, state),
+            actionsAllowed: actionsAllowed,
             maxTokens: limits.maxResponseTokens,
           );
+          if (!maxResponseTokensSet) markMaxTokensUnset(request);
           _tagRequest(request);
           requestCharacters = _requestCharacters(request);
           projection = _projectionFor(requestCharacters);
@@ -1485,10 +1491,12 @@ class AgentConversation {
         }
       }
       if (read.cancelled) {
-        if (!read.streamedText && read.partialText.isNotEmpty) {
+        if (!read.streamedText &&
+            read.partialText.isNotEmpty &&
+            read.partialText.trim().isNotEmpty) {
           _emit(events, TextDelta(read.partialText));
         }
-        if (read.partialText.isNotEmpty) {
+        if (read.partialText.trim().isNotEmpty) {
           _remember(
             Message(role: MessageRole.assistant, content: read.partialText),
             partial: true,
@@ -1524,10 +1532,13 @@ class AgentConversation {
 
       final response = read.response!;
       final raw = response.content;
-      if (!read.streamedText && raw != null && raw.isNotEmpty) {
+      if (!read.streamedText &&
+          raw != null &&
+          raw.isNotEmpty &&
+          raw.trim().isNotEmpty) {
         _emit(events, TextDelta(raw));
       }
-      if (raw != null && raw.isNotEmpty) {
+      if (raw != null && raw.isNotEmpty && raw.trim().isNotEmpty) {
         _emit(
           events,
           TextCompleted(raw, truncated: response.finishReason == 'length'),
@@ -1545,6 +1556,30 @@ class AgentConversation {
         turnCache: turnCache,
         guard: guard,
       );
+
+      if (response.toolCalls.isEmpty &&
+          (response.content == null || response.content!.trim().isEmpty)) {
+        return finish(
+          TurnStopReason.providerError,
+          userMessage: _providerUnavailable,
+          failure: ProviderFailure(
+            ProviderFailureKind.unavailable,
+            detail:
+                'The model returned an empty reply '
+                '(finish reason: ${response.finishReason ?? 'none'}).',
+            relayRequestId: response.relayRequestId,
+          ),
+        );
+      }
+
+      if (!actionsAllowed && response.toolCalls.isNotEmpty) {
+        final text = _assistantContent(response);
+        if (text != null && text.trim().isNotEmpty) {
+          _remember(Message(role: MessageRole.assistant, content: text));
+        }
+        steps++;
+        return finish(TurnStopReason.maxSteps, userMessage: _stepLimitReached);
+      }
 
       final content = _assistantContent(response);
       if (response.toolCalls.isEmpty) {
@@ -2072,9 +2107,10 @@ class AgentConversation {
   }
 
   String? _assistantContent(ModelResponse response) {
-    if (response.finishReason != 'length') return response.content;
-    if (response.content == null && response.toolCalls.isNotEmpty) return null;
-    return '${response.content ?? ''}$_truncationNote';
+    final content = response.content;
+    if (response.finishReason != 'length') return content;
+    if (content == null || content.trim().isEmpty) return content;
+    return '$content$_truncationNote';
   }
 
   int _requestCharacters(ModelRequest request) {
@@ -2605,6 +2641,8 @@ class AgentConversation {
       );
     }
     final buffer = StringBuffer();
+    final pending = StringBuffer();
+    var textStarted = false;
     ModelResponse? completed;
     var failed = false;
     ProviderFailure? failure;
@@ -2620,7 +2658,16 @@ class AgentConversation {
             switch (event) {
               case ModelTextDelta(:final text):
                 buffer.write(text);
-                _emit(events, TextDelta(text));
+                if (textStarted) {
+                  _emit(events, TextDelta(text));
+                } else {
+                  pending.write(text);
+                  if (text.trim().isNotEmpty) {
+                    textStarted = true;
+                    _emit(events, TextDelta(pending.toString()));
+                    pending.clear();
+                  }
+                }
               case ModelCompleted(:final response):
                 completed = response;
             }

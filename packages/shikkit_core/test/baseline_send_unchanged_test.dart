@@ -68,6 +68,7 @@ void main() {
         ),
       isAuthenticated: () => true,
       systemPrompt: 'Use the registered actions. Do not invent data.',
+      limits: const AgentLimits(maxResponseTokens: 4096),
       budget: ConversationBudgetGuard(50, pricing),
       onConfirm: (request) async {
         confirmations.add(request);

@@ -76,7 +76,7 @@ void main() {
     expect(seen!.toolCallId, 'call_1');
     expect(seen!.idempotencyKey, 'call_1');
     expect(provider.requests, hasLength(2));
-    expect(provider.requests.first.maxTokens, 1024);
+    expect(provider.requests.first.maxTokens, 4096);
     expect(provider.requests.first.tools.map((tool) => tool.name), [
       'get_status',
     ]);
@@ -113,7 +113,7 @@ void main() {
     expect(result.steps, 0);
     expect(provider.requests, hasLength(1));
     expect(provider.requests.single.history.single.content, 'Hello');
-    expect(provider.requests.single.maxTokens, 1024);
+    expect(provider.requests.single.maxTokens, 4096);
   });
 
   test('does not run a handler when arguments are invalid', () async {

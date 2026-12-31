@@ -97,7 +97,7 @@ void main() {
   test('defaults match the public limits', () {
     const limits = AgentLimits();
     expect(limits.maxSteps, 5);
-    expect(limits.maxResponseTokens, 1024);
+    expect(limits.maxResponseTokens, 4096);
   });
 
   test('maxSteps and maxResponseTokens must be at least 1', () {

@@ -535,10 +535,10 @@ void main() {
       expect(toolMessages.first.toolCallId, 'call_1');
       expect(toolMessages.first.content, isNotNull);
       expect(toolMessages.last.toolCallId, 'call_2');
-      // The raw handler result never reaches the history.
-      for (final message in record.history) {
-        expect(message.content, isNot(contains('ready')));
-      }
+      // Under the default policy results stay while the history is under the
+      // limit, so the history holds the lookup result the model was given.
+      expect(toolMessages.first.content, contains('"status":"ready"'));
+      expect(toolMessages.last.content, isNot(contains('ready')));
     },
   );
 

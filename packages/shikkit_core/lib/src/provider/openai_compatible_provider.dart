@@ -272,6 +272,18 @@ void attachRequestExchange(
 String? relayRequestIdOf(ModelRequest request) =>
     _requestExchanges[request]?.relayRequestId;
 
+final Expando<bool> _maxTokensUnset = Expando<bool>();
+
+/// Marks [request] as carrying no reply limit the developer set.
+///
+/// Internal: the conversation marks its chat requests when the app left its
+/// reply limit unset. In proxy mode the provider then leaves `max_tokens`
+/// out, so the relay's ceiling applies.
+@internal
+void markMaxTokensUnset(ModelRequest request) {
+  _maxTokensUnset[request] = true;
+}
+
 /// Chat completions client for an OpenAI-compatible HTTP endpoint.
 class OpenAiCompatibleProvider implements StreamingAgentProvider {
   /// Creates a provider.
@@ -309,7 +321,12 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
     _warnDirectMode();
     final exchange = _requestExchanges[request];
     final encoded = jsonEncode(
-      _completionBody(request, model: config.model, stream: false),
+      _completionBody(
+        request,
+        model: config.model,
+        stream: false,
+        mode: config.mode,
+      ),
     );
     var response = await _post(encoded, refresh: false, exchange: exchange);
     if (_retryUnauthorized(response.statusCode)) {
@@ -344,7 +361,12 @@ class OpenAiCompatibleProvider implements StreamingAgentProvider {
   }) async* {
     _warnDirectMode();
     final encoded = jsonEncode(
-      _completionBody(request, model: config.model, stream: true),
+      _completionBody(
+        request,
+        model: config.model,
+        stream: true,
+        mode: config.mode,
+      ),
     );
     final exchange = _requestExchanges[request];
     var abortState = _RequestAbort(abort);
@@ -1012,17 +1034,20 @@ Map<String, Object?> _completionBody(
   ModelRequest request, {
   required String model,
   required bool stream,
+  required ProviderMode mode,
 }) {
+  final omitMaxTokens =
+      mode == ProviderMode.proxy && _maxTokensUnset[request] == true;
   final body = <String, Object?>{
     'model': model,
     'messages': [
       for (final message in request.promptMessages) _messageJson(message),
     ],
-    'max_tokens': request.maxTokens,
+    if (!omitMaxTokens) 'max_tokens': request.maxTokens,
   };
   if (request.tools.isNotEmpty) {
     body['tools'] = [for (final tool in request.tools) tool.toToolDefinition()];
-    body['tool_choice'] = 'auto';
+    body['tool_choice'] = request.actionsAllowed ? 'auto' : 'none';
   }
   if (stream) {
     body['stream'] = true;

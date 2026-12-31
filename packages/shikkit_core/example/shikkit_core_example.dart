@@ -117,7 +117,7 @@ Future<void> main() async {
     tools: registry,
     isAuthenticated: () => true,
     systemPrompt: 'Answer using the registered actions.',
-    limits: const AgentLimits(maxSteps: 5, maxResponseTokens: 1024),
+    limits: const AgentLimits(maxSteps: 5),
     budget: ConversationBudgetGuard(
       1,
       const Pricing(inputPerMillionTokens: 1, outputPerMillionTokens: 2),
