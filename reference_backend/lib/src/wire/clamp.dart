@@ -62,6 +62,8 @@ ClampResult clampChatRequest(
   required int maxOutputTokens,
   required int maxInputTokens,
   required int maxRequestBytes,
+  String? reasoningEffort,
+  String outputLimitField = 'max_tokens',
 }) {
   if (utf8.encode(rawBody).length > maxRequestBytes) {
     return ClampRefusal(ClampRefusalKind.tooLarge);
@@ -73,6 +75,8 @@ ClampResult clampChatRequest(
     model: model,
     maxOutputTokens: maxOutputTokens,
     maxInputTokens: maxInputTokens,
+    reasoningEffort: reasoningEffort,
+    outputLimitField: outputLimitField,
   );
 }
 
@@ -85,6 +89,8 @@ ClampResult clampParsedChatRequest(
   required String model,
   required int maxOutputTokens,
   required int maxInputTokens,
+  String? reasoningEffort,
+  String outputLimitField = 'max_tokens',
 }) {
   final messages = body['messages'];
   if (messages is! List) {
@@ -113,7 +119,7 @@ ClampResult clampParsedChatRequest(
   final forwarded = <String, Object?>{
     'model': model,
     'messages': messages,
-    'max_tokens': maxTokens,
+    outputLimitField: maxTokens,
   };
   if (body.containsKey('tools')) forwarded['tools'] = body['tools'];
   if (body.containsKey('tool_choice')) {
@@ -125,6 +131,9 @@ ClampResult clampParsedChatRequest(
   }
   if (stream) {
     forwarded['stream_options'] = {'include_usage': true};
+  }
+  if (reasoningEffort != null) {
+    forwarded['reasoning_effort'] = reasoningEffort;
   }
   return ClampedRequest(forwarded, isStream: stream);
 }

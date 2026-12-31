@@ -563,6 +563,83 @@ void main() {
       expect(both.contains(actionLine), isTrue);
     });
   });
+
+  group('REASONING_EFFORT (CR-0046)', () {
+    test('unset gives null, no errors and no banner line', () {
+      final config = BackendConfig.fromEnvironment(_validEnv());
+      expect(config.validate(), isEmpty);
+      expect(config.reasoningEffort, isNull);
+      expect(config.startupBanner().contains('Reasoning effort'), isFalse);
+    });
+
+    for (final value in [
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]) {
+      test('$value is kept and named in the banner', () {
+        final config = BackendConfig.fromEnvironment(
+          _validEnv()..['REASONING_EFFORT'] = value,
+        );
+        expect(config.validate(), isEmpty);
+        expect(config.reasoningEffort, value);
+        expect(
+          config.startupBanner(),
+          contains('Reasoning effort $value (REASONING_EFFORT).'),
+        );
+      });
+    }
+  });
+
+  group('OUTPUT_LIMIT_FIELD (CR-0046)', () {
+    test('unset defaults to max_tokens with no errors', () {
+      final config = BackendConfig.fromEnvironment(_validEnv());
+      expect(config.validate(), isEmpty);
+      expect(config.outputLimitField, 'max_tokens');
+    });
+
+    for (final value in ['max_tokens', 'max_completion_tokens']) {
+      test('$value is kept with no errors', () {
+        final config = BackendConfig.fromEnvironment(
+          _validEnv()..['OUTPUT_LIMIT_FIELD'] = value,
+        );
+        expect(config.validate(), isEmpty);
+        expect(config.outputLimitField, value);
+      });
+    }
+  });
+
+  for (final value in ['', 'Low', 'NONE', ' low', 'low ', 'off', 'ultra']) {
+    test('REASONING_EFFORT="$value" is refused with the allowed list', () {
+      final text = _errors(_validEnv()..['REASONING_EFFORT'] = value);
+      expect(
+        text,
+        contains(
+          'REASONING_EFFORT must be one of none, minimal, low, medium, '
+          'high, xhigh, max.',
+        ),
+      );
+      expect(text.contains('sk-secret-123'), isFalse);
+    });
+  }
+
+  for (final value in ['', 'MAX_TOKENS', ' max_tokens', 'max_output_tokens']) {
+    test('OUTPUT_LIMIT_FIELD="$value" is refused with the allowed list', () {
+      final text = _errors(_validEnv()..['OUTPUT_LIMIT_FIELD'] = value);
+      expect(
+        text,
+        contains(
+          'OUTPUT_LIMIT_FIELD must be one of max_tokens, '
+          'max_completion_tokens.',
+        ),
+      );
+      expect(text.contains('sk-secret-123'), isFalse);
+    });
+  }
 }
 
 bool _settingValue(BackendConfig config, String setting) =>

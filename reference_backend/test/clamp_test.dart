@@ -196,6 +196,179 @@ void main() {
       );
     },
   );
+
+  group('reasoning_effort (CR-0046)', () {
+    test('a relay effort is sent as the last key', () {
+      for (final stream in [false, true]) {
+        final result = _ok(
+          clampChatRequest(
+            jsonEncode({
+              'model': 'client-model',
+              'messages': [_user('hi')],
+              if (stream) 'stream': true,
+            }),
+            model: model,
+            maxOutputTokens: 64,
+            maxInputTokens: 16000,
+            maxRequestBytes: 262144,
+            reasoningEffort: 'low',
+          ),
+        );
+
+        expect(result.body['reasoning_effort'], 'low');
+        final keys = result.body.keys.toList();
+        expect(keys.last, 'reasoning_effort', reason: 'stream=$stream');
+        if (stream) {
+          expect(
+            keys.indexOf('stream_options'),
+            lessThan(keys.indexOf('reasoning_effort')),
+          );
+        }
+      }
+    });
+
+    test('a client reasoning_effort is replaced by the relay setting', () {
+      final result = _ok(
+        clampChatRequest(
+          jsonEncode({
+            'model': 'client-model',
+            'messages': [_user('hi')],
+            'reasoning_effort': 'high',
+          }),
+          model: model,
+          maxOutputTokens: 64,
+          maxInputTokens: 16000,
+          maxRequestBytes: 262144,
+          reasoningEffort: 'low',
+        ),
+      );
+
+      expect(result.body['reasoning_effort'], 'low');
+    });
+
+    test('without a relay setting no reasoning_effort is forwarded', () {
+      for (final body in [
+        {
+          'model': 'client-model',
+          'messages': [_user('hi')],
+        },
+        {
+          'model': 'client-model',
+          'messages': [_user('hi')],
+          'reasoning_effort': 'high',
+        },
+      ]) {
+        final result = _ok(
+          clampChatRequest(
+            jsonEncode(body),
+            model: model,
+            maxOutputTokens: 64,
+            maxInputTokens: 16000,
+            maxRequestBytes: 262144,
+          ),
+        );
+
+        expect(result.body.containsKey('reasoning_effort'), isFalse);
+      }
+    });
+  });
+
+  group('output_limit_field (CR-0046)', () {
+    test('max_completion_tokens carries the clamped limit only', () {
+      for (final entry in <int?, int>{null: 64, 10: 10, 5000: 64}.entries) {
+        final requested = entry.key;
+        final result = _ok(
+          clampChatRequest(
+            jsonEncode({
+              'model': 'client-model',
+              'messages': [_user('hi')],
+              if (requested != null) 'max_tokens': requested,
+            }),
+            model: model,
+            maxOutputTokens: 64,
+            maxInputTokens: 16000,
+            maxRequestBytes: 262144,
+            outputLimitField: 'max_completion_tokens',
+          ),
+        );
+
+        expect(
+          result.body['max_completion_tokens'],
+          entry.value,
+          reason: 'max_tokens=$requested',
+        );
+        expect(
+          result.body.containsKey('max_tokens'),
+          isFalse,
+          reason: 'max_tokens=$requested',
+        );
+      }
+    });
+
+    test('a client max_completion_tokens is ignored under either choice', () {
+      for (final field in ['max_tokens', 'max_completion_tokens']) {
+        final result = _ok(
+          clampChatRequest(
+            jsonEncode({
+              'model': 'client-model',
+              'messages': [_user('hi')],
+              'max_completion_tokens': 5000,
+            }),
+            model: model,
+            maxOutputTokens: 64,
+            maxInputTokens: 16000,
+            maxRequestBytes: 262144,
+            outputLimitField: field,
+          ),
+        );
+
+        final other = field == 'max_tokens'
+            ? 'max_completion_tokens'
+            : 'max_tokens';
+        expect(result.body[field], 64, reason: field);
+        expect(result.body.containsKey(other), isFalse, reason: field);
+        expect(
+          result.body.containsKey('max_tokens') &&
+              result.body.containsKey('max_completion_tokens'),
+          isFalse,
+          reason: field,
+        );
+      }
+    });
+
+    test('with neither setting, a streamed body keeps the same bytes', () {
+      final result = _ok(
+        clampChatRequest(
+          jsonEncode({
+            'model': 'client-model',
+            'messages': [_user('hi')],
+            'max_tokens': 5000,
+            'tools': [
+              {
+                'type': 'function',
+                'function': {'name': 'lookup'},
+              },
+            ],
+            'tool_choice': 'auto',
+            'stream': true,
+            'temperature': 0.2,
+          }),
+          model: model,
+          maxOutputTokens: 64,
+          maxInputTokens: 16000,
+          maxRequestBytes: 262144,
+        ),
+      );
+
+      expect(
+        jsonEncode(result.body),
+        '{"model":"server-model","messages":[{"role":"user","content":"hi"}],'
+        '"max_tokens":64,"tools":[{"type":"function","function":'
+        '{"name":"lookup"}}],"tool_choice":"auto","stream":true,'
+        '"temperature":0.2,"stream_options":{"include_usage":true}}',
+      );
+    });
+  });
 }
 
 Map<String, Object?> _user(String content) => {

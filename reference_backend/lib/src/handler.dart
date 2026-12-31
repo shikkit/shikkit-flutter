@@ -334,6 +334,8 @@ Handler createHandler({
         model: config.model,
         maxOutputTokens: config.maxOutputTokens,
         maxInputTokens: config.maxInputTokens,
+        reasoningEffort: config.reasoningEffort,
+        outputLimitField: config.outputLimitField,
       );
       switch (clamped) {
         case ClampRefusal(:final kind):
