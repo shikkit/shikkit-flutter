@@ -28,12 +28,12 @@ Use `ProviderConfig.proxy` for a shipped app. The app sends the signed-in user's
 | Limit | Direct | Proxy |
 |---|---|---|
 | `AgentLimits.maxSteps` | Advisory. A modified client, or anyone who extracted the key, calls the provider without this cap. | Still applied in the app, on top of the backend limits. |
-| `AgentLimits.maxResponseTokens` | Advisory. It is the `max_tokens` the app asks for. A caller with the key can ask for more. | Still applied in the app. The backend also clamps `max_tokens` to its own ceiling. |
+| `AgentLimits.maxResponseTokens` | Advisory. It is the `max_tokens` the app asks for (4096 when unset). A caller with the key can ask for more. | Still applied in the app. With the kit's own provider it is sent as `max_tokens` only when the developer set it; when unset the request carries no `max_tokens` and the relay's ceiling applies. The backend also clamps `max_tokens` to its own ceiling. |
 | `ConversationBudgetGuard` | Advisory. It stops this process. It does not stop another client that has the key. | Still applied in the app. The backend's per-user window is the limit that survives a reinstall. |
 | Per-user limit across sessions and devices | Not available. The key is the account. | Enforced. The allowance is keyed on the verified user id, so a second device shares the same window. |
 | Kill switch | Not available. | Enforced. `KILL_SWITCH` or `KILL_SWITCH_FILE` refuses new chat requests before any provider call. |
 | Model | The app's `model` is what the provider sees. | The reference backend ignores the client's `model` and uses `MODEL`. |
-| `max_tokens` clamp | Whatever the app sends. | The backend clamps the value to `MAX_OUTPUT_TOKENS`. |
+| `max_tokens` clamp | Whatever the app sends. | The backend clamps the value to `MAX_OUTPUT_TOKENS`, and uses that ceiling when the request sends no `max_tokens`. |
 | Concurrency | Not available. | Enforced. Over `MAX_CONCURRENT_PER_USER`, the backend returns `too_many_requests`, which the app treats as unavailable. |
 
 ## Reference backend
@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.10.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -56,7 +56,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
-| `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on `max_tokens`, and the limit used when a request sends none. |
 | `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
 | `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
@@ -241,7 +241,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off. While it is on, activity reports on `/events` and the health check `/healthz` are still answered.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.11.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.11.2 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -264,7 +264,7 @@ The request and success response are OpenAI chat-completions JSON, unchanged fro
 | `Content-Type` | `application/json` |
 | Body | Chat-completions body. Fields the backend honors: `messages`, `tools`, `tool_choice`, `max_tokens`, `stream`, `temperature`. Others may be ignored or dropped. |
 | `model` | The app sends one; the backend MAY ignore it and use its own. Clients MUST NOT assume it is honored. |
-| `max_tokens` | A request. The backend MUST clamp it to its own ceiling. |
+| `max_tokens` | A request only, and optional. The relay MUST clamp it to its own ceiling, and use that ceiling when it is absent. |
 
 The backend MUST NOT forward the user's `Authorization` header to the provider.
 
