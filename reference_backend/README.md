@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.8.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -19,6 +19,8 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
 | `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
+| `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
@@ -43,7 +45,7 @@ For a turn-grace request the relay asks the usage store to admit with a token li
 
 `ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
 
-Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `LOG_MESSAGES` and `LOG_ACTION_CONTENT` accept only `on` or `off`; any other value stops start-up. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
+Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `LOG_MESSAGES` and `LOG_ACTION_CONTENT` accept only `on` or `off`; any other value stops start-up. `REASONING_EFFORT` accepts only `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `OUTPUT_LIMIT_FIELD` accepts only `max_tokens` or `max_completion_tokens`; any other value, an empty one included, stops start-up. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
 ## Run locally
 
@@ -222,6 +224,21 @@ A reply in which the provider sent no data records no usage and frees the user's
 A non-streamed answer that carries an error is `503 upstream_unavailable`, with none of the provider's text.
 
 The provider may end the lines of its stream with LF or CRLF, also mixed; a lone CR is not supported.
+
+## Models that think before they answer
+
+Some models think before they answer. Thinking counts towards the reply limit set by `MAX_OUTPUT_TOKENS` and the user's `LIMIT_TOKENS`, so a high effort can cut a reply. Less thinking can lower quality, so try it with your own actions.
+
+Two optional settings control this:
+
+- `REASONING_EFFORT` sets how much the model thinks. The allowed values are `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. The relay sends the value to the provider as `reasoning_effort` with every request. When it is not set, no effort is sent.
+- `OUTPUT_LIMIT_FIELD` chooses the name under which the relay sends the clamped reply limit: `max_tokens` (the default) or `max_completion_tokens`. When it is not set, the limit is still sent as `max_tokens`.
+
+With neither setting set, the provider's requests are unchanged.
+
+OpenAI documents actions on `gpt-6-luna` in Chat Completions only with `none` (see https://developers.openai.com/api/docs/models/gpt-6-luna), and `max_completion_tokens` as the replacement for the deprecated `max_tokens`, which some reasoning models reject. For that model at OpenAI, set `REASONING_EFFORT=none` and `OUTPUT_LIMIT_FIELD=max_completion_tokens`. A gateway in front of the model can have other rules.
+
+The relay chooses neither setting from the model's name and does not check that the model accepts the effort. A value the model does not accept makes every message fail: the app shows its general error and the relay's log has the reason `provider_rejected`.
 
 ## Choosing a verifier
 

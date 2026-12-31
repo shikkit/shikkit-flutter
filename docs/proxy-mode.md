@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.8.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -57,6 +57,8 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
 | `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
+| `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
@@ -76,6 +78,8 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `CORS_ALLOWED_ORIGINS` | no | empty | Comma-separated browser origins allowed to call the relay, for example `https://app.example`. Empty means no browser origin is allowed. There is no wildcard. |
 | `PORT` | no | `8080` | Listen port. |
 | `ALLOWLIST` | no | empty | Comma-separated verified user ids allowed to use the assistant (pilot gating). Empty or unset admits every verified user. A user who is not on the list is refused with `503 assistant_disabled`. Read at start-up; change it by restarting. |
+
+`REASONING_EFFORT` and `OUTPUT_LIMIT_FIELD` belong to the relay only. Direct mode has neither setting, so a model that needs one needs the relay; see [Models that think before they answer](../reference_backend/README.md#models-that-think-before-they-answer).
 
 A provider may end the lines of its stream with LF or CRLF, also mixed; a lone CR is not supported.
 

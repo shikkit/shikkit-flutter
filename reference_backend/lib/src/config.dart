@@ -15,6 +15,8 @@ final class BackendConfig {
     required this.allowlist,
     required this.maxRequestBytes,
     required this.maxOutputTokens,
+    required this.reasoningEffort,
+    required this.outputLimitField,
     required this.maxInputTokens,
     required this.limitTokens,
     required this.window,
@@ -122,6 +124,20 @@ final class BackendConfig {
       allowlist: _allowlist(env),
       maxRequestBytes: _positive(env, 'MAX_REQUEST_BYTES', 262144, errors),
       maxOutputTokens: _positive(env, 'MAX_OUTPUT_TOKENS', 1024, errors),
+      reasoningEffort: _oneOf<String?>(
+        env,
+        'REASONING_EFFORT',
+        _reasoningEfforts,
+        null,
+        errors,
+      ),
+      outputLimitField: _oneOf<String>(
+        env,
+        'OUTPUT_LIMIT_FIELD',
+        _outputLimitFields,
+        'max_tokens',
+        errors,
+      ),
       maxInputTokens: _positive(env, 'MAX_INPUT_TOKENS', 16000, errors),
       limitTokens: _requiredPositive(env, 'LIMIT_TOKENS', errors),
       window: Duration(hours: _positive(env, 'LIMIT_WINDOW_HOURS', 24, errors)),
@@ -189,8 +205,16 @@ final class BackendConfig {
   /// Body size cap, in bytes.
   final int maxRequestBytes;
 
-  /// Ceiling for `max_tokens`.
+  /// Ceiling for the reply limit, under either name.
   final int maxOutputTokens;
+
+  /// How much the model thinks, sent upstream as `reasoning_effort`. Null
+  /// means it is not sent.
+  final String? reasoningEffort;
+
+  /// Name under which the clamped reply limit is sent upstream:
+  /// `max_tokens` or `max_completion_tokens`.
+  final String outputLimitField;
 
   /// Estimated input ceiling (characters ÷ 4).
   final int maxInputTokens;
@@ -284,6 +308,9 @@ final class BackendConfig {
     }
     if (logActionContent) {
       lines.add('Action content is logged (LOG_ACTION_CONTENT=on).');
+    }
+    if (reasoningEffort != null) {
+      lines.add('Reasoning effort $reasoningEffort (REASONING_EFFORT).');
     }
     return lines.join('\n');
   }
@@ -411,6 +438,35 @@ Set<String> _allowlist(Map<String, String> env) {
   return Set.unmodifiable(
     raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty),
   );
+}
+
+const _reasoningEfforts = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
+const _outputLimitFields = ['max_tokens', 'max_completion_tokens'];
+
+/// Reads a setting whose value must be one of [allowed], matched exactly.
+/// Absent gives [fallback]; any other value, the empty string included, is
+/// an error and keeps [fallback].
+T _oneOf<T>(
+  Map<String, String> env,
+  String name,
+  List<String> allowed,
+  T fallback,
+  List<String> errors,
+) {
+  final raw = env[name];
+  if (raw == null) return fallback;
+  if (allowed.contains(raw)) return raw as T;
+  errors.add('$name must be one of ${allowed.join(', ')}.');
+  return fallback;
 }
 
 /// Reads an `on` or `off` setting. Absent is off; any other value, the empty

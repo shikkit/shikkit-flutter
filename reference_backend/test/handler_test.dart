@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_upstream.dart';
 import 'support/jwt_fixtures.dart';
+import 'support/relay_session.dart';
 import 'support/request_end.dart';
 
 /// `startServer(..., logger:)` is one JSON object per request and nothing
@@ -399,6 +400,284 @@ void main() {
       await session.close();
     }
   });
+
+  group('REASONING_EFFORT (CR-0046)', () {
+    test('every provider request carries the relay effort', () async {
+      final kinds = ['user', 'continuation', 'summary'];
+      final script = <UpstreamBehavior>[];
+      final cases = <({String kind, bool stream})>[];
+      for (final kind in kinds) {
+        for (final stream in [false, true]) {
+          cases.add((kind: kind, stream: stream));
+          script.add(
+            stream
+                ? UpstreamBehavior.sse(
+                    frames: [
+                      UpstreamFrame({
+                        'choices': [
+                          {
+                            'delta': {'content': 'ok'},
+                          },
+                        ],
+                      }),
+                    ],
+                    promptTokens: 5,
+                    completionTokens: 3,
+                  )
+                : UpstreamBehavior.json(
+                    text: 'ok',
+                    promptTokens: 5,
+                    completionTokens: 3,
+                  ),
+          );
+        }
+      }
+      final session = await RelaySession.start(
+        extraEnv: {'REASONING_EFFORT': 'low'},
+        script: script,
+      );
+      try {
+        for (final c in cases) {
+          final response = await session.post(
+            '/chat/completions',
+            token: 'good',
+            body: jsonEncode({
+              'model': 'client-model',
+              'messages': _messagesFor(c.kind),
+              'stream': c.stream,
+            }),
+          );
+          expect(
+            response.statusCode,
+            200,
+            reason: '${c.kind} stream=${c.stream}: ${response.body}',
+          );
+        }
+        expect(session.upstream.requests, hasLength(cases.length));
+        for (var i = 0; i < cases.length; i++) {
+          final body = jsonDecode(session.upstream.requests[i].body) as Map;
+          expect(body['reasoning_effort'], 'low', reason: 'request $i');
+        }
+      } finally {
+        await session.close();
+      }
+    });
+
+    test('a client reasoning_effort arrives as the relay setting', () async {
+      final session = await RelaySession.start(
+        extraEnv: {'REASONING_EFFORT': 'low'},
+        script: [
+          UpstreamBehavior.json(
+            text: 'ok',
+            promptTokens: 5,
+            completionTokens: 3,
+          ),
+        ],
+      );
+      try {
+        final response = await session.post(
+          '/chat/completions',
+          token: 'good',
+          body: jsonEncode({
+            'model': 'client-model',
+            'messages': _messagesFor('user'),
+            'reasoning_effort': 'high',
+          }),
+        );
+        expect(response.statusCode, 200);
+        final body = jsonDecode(session.upstream.requests.single.body) as Map;
+        expect(body['reasoning_effort'], 'low');
+      } finally {
+        await session.close();
+      }
+    });
+
+    test('without the setting no provider body carries an effort', () async {
+      final session = await RelaySession.start(
+        script: [
+          UpstreamBehavior.json(
+            text: 'ok',
+            promptTokens: 5,
+            completionTokens: 3,
+          ),
+          UpstreamBehavior.json(
+            text: 'ok',
+            promptTokens: 5,
+            completionTokens: 3,
+          ),
+        ],
+      );
+      try {
+        for (final extra in <Map<String, Object?>>[
+          {},
+          {'reasoning_effort': 'high'},
+        ]) {
+          final response = await session.post(
+            '/chat/completions',
+            token: 'good',
+            body: jsonEncode({
+              'model': 'client-model',
+              'messages': _messagesFor('user'),
+              ...extra,
+            }),
+          );
+          expect(response.statusCode, 200);
+        }
+        expect(session.upstream.requests, hasLength(2));
+        for (final request in session.upstream.requests) {
+          final body = jsonDecode(request.body) as Map;
+          expect(body.containsKey('reasoning_effort'), isFalse);
+        }
+      } finally {
+        await session.close();
+      }
+    });
+  });
+
+  group('OUTPUT_LIMIT_FIELD (CR-0046)', () {
+    test(
+      'max_completion_tokens is sent for streamed and plain requests',
+      () async {
+        final session = await RelaySession.start(
+          extraEnv: {'OUTPUT_LIMIT_FIELD': 'max_completion_tokens'},
+          script: [
+            UpstreamBehavior.json(
+              text: 'ok',
+              promptTokens: 5,
+              completionTokens: 3,
+            ),
+            UpstreamBehavior.sse(
+              frames: [
+                UpstreamFrame({
+                  'choices': [
+                    {
+                      'delta': {'content': 'ok'},
+                    },
+                  ],
+                }),
+              ],
+              promptTokens: 5,
+              completionTokens: 3,
+            ),
+          ],
+        );
+        try {
+          for (final stream in [false, true]) {
+            final response = await session.post(
+              '/chat/completions',
+              token: 'good',
+              body: jsonEncode({
+                'model': 'client-model',
+                'messages': _messagesFor('user'),
+                'max_tokens': 5000,
+                'stream': stream,
+              }),
+            );
+            expect(
+              response.statusCode,
+              200,
+              reason: 'stream=$stream: ${response.body}',
+            );
+          }
+          expect(session.upstream.requests, hasLength(2));
+          for (final request in session.upstream.requests) {
+            final body = jsonDecode(request.body) as Map;
+            final limit = body['max_completion_tokens'];
+            expect(limit, isA<int>());
+            expect(limit as int, lessThanOrEqualTo(64));
+            expect(body.containsKey('max_tokens'), isFalse);
+          }
+        } finally {
+          await session.close();
+        }
+      },
+    );
+
+    test('without the setting, requests carry max_tokens only', () async {
+      final session = await RelaySession.start(
+        script: [
+          UpstreamBehavior.json(
+            text: 'ok',
+            promptTokens: 5,
+            completionTokens: 3,
+          ),
+          UpstreamBehavior.sse(
+            frames: [
+              UpstreamFrame({
+                'choices': [
+                  {
+                    'delta': {'content': 'ok'},
+                  },
+                ],
+              }),
+            ],
+            promptTokens: 5,
+            completionTokens: 3,
+          ),
+        ],
+      );
+      try {
+        for (final stream in [false, true]) {
+          final response = await session.post(
+            '/chat/completions',
+            token: 'good',
+            body: jsonEncode({
+              'model': 'client-model',
+              'messages': _messagesFor('user'),
+              'max_tokens': 5000,
+              'stream': stream,
+            }),
+          );
+          expect(
+            response.statusCode,
+            200,
+            reason: 'stream=$stream: ${response.body}',
+          );
+        }
+        expect(session.upstream.requests, hasLength(2));
+        for (final request in session.upstream.requests) {
+          final body = jsonDecode(request.body) as Map;
+          final limit = body['max_tokens'];
+          expect(limit, isA<int>());
+          expect(limit as int, lessThanOrEqualTo(64));
+          expect(body.containsKey('max_completion_tokens'), isFalse);
+        }
+      } finally {
+        await session.close();
+      }
+    });
+  });
+}
+
+List<Map<String, Object?>> _messagesFor(String kind) {
+  return switch (kind) {
+    'user' => [
+      {'role': 'user', 'content': _message},
+    ],
+    'continuation' => [
+      {'role': 'user', 'content': 'do it'},
+      {
+        'role': 'assistant',
+        'tool_calls': [
+          {
+            'id': 'call_1',
+            'type': 'function',
+            'function': {'name': 'lookup', 'arguments': '{}'},
+          },
+        ],
+      },
+      {'role': 'tool', 'tool_call_id': 'call_1', 'content': '{"ok":true}'},
+    ],
+    'summary' => [
+      {'role': 'user', 'content': 'previous conversation'},
+      {
+        'role': 'tool',
+        'tool_call_id': 'earlier_conversation',
+        'content': 'summary',
+      },
+    ],
+    _ => throw ArgumentError.value(kind, 'kind'),
+  };
 }
 
 String _chat({
