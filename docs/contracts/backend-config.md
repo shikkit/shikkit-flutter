@@ -1,4 +1,4 @@
-<!-- contract: config@1.8.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
@@ -17,6 +17,8 @@ Defines what an operator configures and what a developer can replace. Names are 
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
 | `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
+| `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
@@ -41,7 +43,7 @@ Defines what an operator configures and what a developer can replace. Names are 
 
 ### Startup validation
 
-The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer, except `TURN_GRACE_CALLS`, which must be a non-negative integer (`TURN_GRACE_SECONDS` is a positive integer); `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`); an entry of `ACTIONS_OFF` is not 1 to 64 letters, digits or `_` (the message echoes at most 100 characters of the entry); `LOG_MESSAGES` or `LOG_ACTION_CONTENT` has a value other than `on` or `off`. The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
+The process exits non-zero with a message naming the missing or invalid setting when: `PROVIDER_API_KEY`, `MODEL`, `AUTH_MODE`, or its inputs are missing; any limit is not a positive integer, except `TURN_GRACE_CALLS`, which must be a non-negative integer (`TURN_GRACE_SECONDS` is a positive integer); `AUTH_MODE=static` with `ENVIRONMENT=production`; `USAGE_STORE=file` without a path; `BASE_PATH` or `CORS_ALLOWED_ORIGINS` is invalid (including `*`); an entry of `ACTIONS_OFF` is not 1 to 64 letters, digits or `_` (the message echoes at most 100 characters of the entry); `LOG_MESSAGES` or `LOG_ACTION_CONTENT` has a value other than `on` or `off`; `REASONING_EFFORT` or `OUTPUT_LIMIT_FIELD` has a value outside its list, an empty one included. The message never prints a secret value. It prints a clear notice when `USAGE_STORE=memory` that limits reset on restart and are per instance.
 
 ## Extension interfaces (Dart)
 
@@ -73,7 +75,7 @@ abstract interface class KillSwitch { bool isActive(); }
 
 1. **Pipeline order**: size check, kill switch, authenticate, allow-list, read and parse the body (`400` before any slot is taken), admit, clamp/validate, forward, relay, record. A follow-up (last message role `tool`) within the turn grace of an admitted user message skips only the limit check. Each step may end the request with the error in `proxy-wire.md`; nothing after `admit` runs without a matching `record` or `release`.
 2. **Key secrecy**: the key lives only in the upstream client. It is never in a response, a log line, an error, or the startup banner. The user's `Authorization` is never forwarded.
-3. **Clamping**: `model` is replaced; `max_tokens = min(requested ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)`; only allow-listed chat-completion fields are forwarded; streaming requests get `stream_options.include_usage = true`.
+3. **Clamping**: `model` is replaced; the reply limit is `min(client max_tokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)` and goes under the name in `OUTPUT_LIMIT_FIELD` only (`max_tokens` by default); `reasoning_effort` is added only when `REASONING_EFFORT` is set; only allow-listed chat-completion fields are forwarded; streaming requests get `stream_options.include_usage = true`.
 4. **Usage**: tokens recorded are `prompt_tokens + completion_tokens` from the upstream response. If an abort or upstream failure leaves no usage, record the estimate when any output was relayed: the prompt estimate is the request characters ÷ 4, and the completion estimate is the UTF-8 bytes of the model's text and of the names and arguments of the actions it asked for, divided by 4 and rounded up; record zero and `release` when the provider was never reached. "Relayed output" means the provider's data; a stream that carried only comments or keep-alive lines has none, and a failure before any of it records nothing and releases. A provider call ended by a time limit is cancelled.
 5. **Limits**: `admit` allows when `used < limit` and `inFlight < maxConcurrent`. Turn grace: after a request whose last message has role `user` is admitted under the limit, up to `TURN_GRACE_CALLS` follow-up requests (last message role `tool`) of the same user within `TURN_GRACE_SECONDS` are admitted with the limit check skipped; a new admitted user message starts a new allowance; `TURN_GRACE_CALLS=0` turns it off. For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency. Documented maximum overshoot: `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`.
 6. **Streaming**: relayed frame by frame without buffering the whole reply; client disconnect aborts the upstream request and records usage per rule 4; a stream that ends after `200` without `[DONE]` and without usage, not cancelled by the caller, ends with one `upstream_unavailable` frame and no `[DONE]`; so does a provider error, which is not forwarded. A stream closed, dropped or silent after its usage chunk ends with `[DONE]`.
