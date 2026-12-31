@@ -47,6 +47,61 @@ void main() {
     return jsonDecode(sent.body) as Map<String, Object?>;
   }
 
+  Future<Map<String, Object?>> sentBody(
+    ModelRequest request, {
+    required bool streamed,
+  }) async {
+    Map<String, Object?>? sent;
+    final provider = OpenAiCompatibleProvider(
+      ProviderConfig(
+        baseUrl: Uri.parse(base),
+        model: 'demo-model',
+        apiKey: 'test-key',
+      ),
+      client: streamed
+          ? MockClient.streaming((httpRequest, bodyStream) async {
+              final bytes = await bodyStream.toBytes();
+              sent = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+              return http.StreamedResponse(
+                Stream<List<int>>.value(
+                  utf8.encode(
+                    'data: ${jsonEncode({
+                      'choices': [
+                        {
+                          'delta': {'content': 'ok'},
+                          'finish_reason': 'stop',
+                        },
+                      ],
+                    })}\n\ndata: [DONE]\n\n',
+                  ),
+                ),
+                200,
+              );
+            })
+          : MockClient((httpRequest) async {
+              sent = jsonDecode(httpRequest.body) as Map<String, Object?>;
+              return http.Response(
+                jsonEncode({
+                  'choices': [
+                    {
+                      'finish_reason': 'stop',
+                      'message': {'content': 'ok'},
+                    },
+                  ],
+                }),
+                200,
+              );
+            }),
+      warningSink: (_) {},
+    );
+    if (streamed) {
+      await provider.completeStream(request).toList();
+    } else {
+      await provider.complete(request);
+    }
+    return sent!;
+  }
+
   test('posts the wire body with max_tokens and a bearer api key', () async {
     http.Request? sent;
     final provider = OpenAiCompatibleProvider(
@@ -189,6 +244,39 @@ void main() {
     await provider.complete(const ModelRequest(maxTokens: 32));
     expect(body!['max_tokens'], 32);
     expect(body!.containsKey('tools'), isFalse);
+  });
+
+  group('tool_choice follows actionsAllowed', () {
+    for (final streamed in [false, true]) {
+      final label = streamed ? 'streamed' : 'not streamed';
+      test('$label: allowed sends auto, closing sends none with the same '
+          'tools, no tools sends no choice', () async {
+        final tools = request().tools;
+        final allowed = ModelRequest(tools: tools, maxTokens: 128);
+        final closing = ModelRequest(
+          tools: tools,
+          maxTokens: 128,
+          actionsAllowed: false,
+        );
+        const withoutTools = ModelRequest(maxTokens: 128);
+
+        final allowedBody = await sentBody(allowed, streamed: streamed);
+        final closingBody = await sentBody(closing, streamed: streamed);
+        final withoutToolsBody = await sentBody(
+          withoutTools,
+          streamed: streamed,
+        );
+
+        expect(allowedBody['tool_choice'], 'auto');
+        expect(closingBody['tool_choice'], 'none');
+        expect(
+          jsonEncode(closingBody['tools']),
+          jsonEncode(allowedBody['tools']),
+        );
+        expect(withoutToolsBody.containsKey('tool_choice'), isFalse);
+        expect(withoutToolsBody.containsKey('tools'), isFalse);
+      });
+    }
   });
 
   test('direct mode warns once per provider', () async {

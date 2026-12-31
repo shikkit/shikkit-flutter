@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.16.0
+  shikkit_core: ^1.17.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -97,7 +97,7 @@ Future<void> main() async {
     isAuthenticated: signedIn,
     onConfirm: (request) => confirm(request.actionName, request.arguments),
     onUsage: (turn, total) {},
-    limits: const AgentLimits(maxSteps: 5, maxResponseTokens: 1024),
+    limits: const AgentLimits(maxSteps: 5),
     budget: ConversationBudgetGuard(
       0.50,
       const Pricing(inputPerMillionTokens: 1, outputPerMillionTokens: 2),
@@ -280,7 +280,7 @@ final conversation = AgentConversation(
 );
 ```
 
-A conversation with no `history` setting uses a standard policy: `maxTokens: 6000`, `staleResultAfterTurns: 2`, `olderTurns: OlderTurns.summarize`, `shortenToChars: 200`, `keepRecentTurns: 1`. Results older than two turns are cleared first, then older turns are summarized (see the next section); until a summary is ready they are shortened, and the oldest unprotected turns are dropped whole when shortening alone cannot reach the bound. Nothing disappears from what the user sees; only the request is smaller. Pass `history: HistoryPolicy.unlimited` to send the full conversation every time, which matches the behavior before the default existed apart from the result ceiling.
+A conversation with no `history` setting uses a standard policy: `maxTokens: 6000`, `olderTurns: OlderTurns.summarize`, `shortenToChars: 200`, `keepRecentTurns: 1`. Results are not cleared by age: they stay intact while the history is under the limit. Over the limit, the oldest results are cleared first, then older turns are summarized (see the next section); until a summary is ready they are shortened, and the oldest unprotected turns are dropped whole when shortening alone cannot reach the bound. Nothing disappears from what the user sees; only the request is smaller. To clear results after two turns as the earlier standard policy did, set `staleResultAfterTurns: 2` in a `HistoryPolicy` of your own. Pass `history: HistoryPolicy.unlimited` to send the full conversation every time, which matches the behavior before the default existed apart from the result ceiling.
 
 A `history` setting of your own is applied as written and makes no summary call unless it sets `olderTurns: OlderTurns.summarize`. `OlderTurns.drop` removes whole unprotected turns after stale results are cleared, `OlderTurns.shorten` keeps a short user and assistant pair and never drops a turn, and `OlderTurns.summarize` summarizes, shortening and then dropping while no summary is ready. A policy that summarizes and sets no `maxTokens` has a limit of 6000 estimated tokens. `maxTurns` keeps its meaning under every value: turns past the count are removed whole, and they are not summarized.
 
@@ -346,7 +346,7 @@ Starting values:
 
 - `defaultResultMaxChars: 8000` — about two thousand estimated tokens for one result, large enough for a structured payload and the constructor default.
 - `maxTokens: 4000` — history-only ceiling (characters ÷ 4), about 16 KB of replayed turns, so a long chat stops growing with every turn.
-- `staleResultAfterTurns: 2` — tool results older than two completed turns are replaced first, which is where most of the prompt growth sits.
+- `staleResultAfterTurns` — unset in the standard policy, so results stay until the size limit is reached. Set it (for example to `2`) to replace tool results older than that many completed turns first, which is where most of the prompt growth sits.
 - `keepRecentTurns: 1` — the latest completed turn stays verbatim; the turn in progress is always left alone.
 - `olderTurns` — what happens to unprotected turns after stale results are cleared. `OlderTurns.drop` removes them whole, which removes more than a shortened recap; `OlderTurns.shorten` keeps a short user and assistant pair; `OlderTurns.summarize` replaces them by a summary, and shortens and then drops them while no summary is ready.
 - `shortenToChars: 200` — used when `olderTurns` is `OlderTurns.shorten` or `OlderTurns.summarize`; two hundred characters is a one-line reminder of that turn (minimum 20).
@@ -411,6 +411,14 @@ budget: ConversationBudgetGuard(
 | `savings` | `CostSavings` for this call. |
 
 All savings token figures are estimates (characters ÷ 4), including `prefixReusedTokens`. `CostSavings.estimatedUsd` is null unless a `ConversationBudgetGuard` supplies `Pricing`. Without that guard, `UsageReport.estimatedCostUsd` stays `0`.
+
+## Turn behaviour and limits
+
+`AgentLimits` caps each turn: `maxSteps` model calls at most (5 by default), and `maxResponseTokens` as the completion cap.
+
+- **Empty reply.** A reply with no action call and no text, or only white space, is a failure: the turn ends with `TurnStopReason.providerError`, `failure.kind` `ProviderFailureKind.unavailable`, and the message `The assistant service is unavailable right now. Please try again later.`, which the chat UI shows with Retry. The history is unchanged, the call is counted in usage, and `failure.relayRequestId` carries the relay's request id when there is one. White space alone produces no text events. Calling `continueTurn` after a finished action asks the model again without running the action a second time. A reply cut at the output limit keeps its text and ends with `[Response truncated: the model hit its output token limit.]`.
+- **Last step.** When `maxSteps` is more than 1, the last allowed call still offers the same tools but with `tool_choice: none` (`ModelRequest.actionsAllowed: false`), so the model answers instead of asking for another action. An action asked for in that call is not run, needs no confirmation, emits no action events, and the turn ends with `TurnStopReason.maxSteps`. Text in that reply stays in the chat and history. With `maxSteps: 1` the only call may ask for an action.
+- **Reply limit.** `AgentLimits.maxResponseTokens` defaults to 4096. In direct mode `max_tokens` is sent with every chat request, the limit or 4096 when none was set. In proxy mode with `OpenAiCompatibleProvider`, `max_tokens` is sent only when the developer set `maxResponseTokens` (even to 4096); otherwise it is left out and the relay's ceiling (`MAX_OUTPUT_TOKENS`, 4096 by default) applies. The background summary request always asks for 1024. When no limit is set, `ConversationBudgetGuard` projects the reply at 4096 tokens; set `maxResponseTokens` to project a different figure.
 
 ## The app's current state
 

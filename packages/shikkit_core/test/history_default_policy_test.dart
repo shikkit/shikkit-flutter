@@ -42,9 +42,10 @@ void main() {
       expect(request.history.last.content, 'final');
       final earlierChars = _chars(request.history) - 'final'.length;
       expect(earlierChars ~/ 4, lessThanOrEqualTo(6000));
-      // No result older than two turns: everything but the last completed
-      // turn's result was cleared, keeping its outcome.
+      // Results are cleared oldest first over the limit: the most recent
+      // results that fit stay unshortened.
       expect(_toolTexts(request).where((text) => text != _cleared), [
+        _shapedResult(48),
         _shapedResult(49),
       ]);
     },
@@ -258,11 +259,100 @@ void main() {
 
     final request = provider.requests[4];
     expect(_toolTexts(request), [
-      _cleared,
-      _cleared,
+      _shapedResult(0),
+      _shapedResult(0),
       jsonEncode(quickReplyResult),
     ]);
   });
+
+  test(
+    'results stay unshortened through ten turns under the summary threshold',
+    () async {
+      final provider = ScriptedProvider([
+        const ModelResponse(
+          toolCalls: [
+            ToolCall(id: 'call_0', name: 'lookup_record', argumentsJson: '{}'),
+            ToolCall(id: 'call_1', name: 'lookup_record', argumentsJson: '{}'),
+            ToolCall(id: 'call_2', name: 'lookup_record', argumentsJson: '{}'),
+          ],
+        ),
+        const ModelResponse(content: 'a0'),
+        for (var turn = 1; turn < 10; turn++) ModelResponse(content: 'a$turn'),
+      ]);
+      var resultIndex = 0;
+      const resultChars = 5000;
+      final conversation = _conversation(
+        provider,
+        handler: (args, ctx) => _resultText(resultIndex++, chars: resultChars),
+      );
+
+      await conversation.send('u0');
+      for (var i = 1; i < 10; i++) {
+        await conversation.send('u$i');
+      }
+
+      final request = provider.requests.last;
+      expect(_chars(request.history) ~/ 4, lessThan(4500));
+      expect(_toolTexts(request), [
+        jsonEncode(_resultText(0, chars: resultChars)),
+        jsonEncode(_resultText(1, chars: resultChars)),
+        jsonEncode(_resultText(2, chars: resultChars)),
+      ]);
+      // No summary call was started.
+      expect(provider.requests, hasLength(11));
+    },
+  );
+
+  test('over the limit the oldest results are cleared first', () async {
+    final scripted = ScriptedProvider(_turnScript(5));
+    final provider = SummaryFailingProvider(scripted);
+    var resultIndex = 0;
+    final conversation = _conversation(
+      provider,
+      handler: (args, ctx) => _resultText(resultIndex++),
+    );
+
+    for (var i = 0; i < 5; i++) {
+      await conversation.send('u$i');
+    }
+
+    final request = scripted.requests[9];
+    expect(_toolTexts(request), [
+      _cleared,
+      _cleared,
+      _shapedResult(2),
+      _shapedResult(3),
+      _shapedResult(4),
+    ]);
+  });
+
+  test(
+    'a developer policy with staleResultAfterTurns still clears by age',
+    () async {
+      final scripted = ScriptedProvider(_turnScript(5));
+      var resultIndex = 0;
+      final conversation = _conversation(
+        scripted,
+        costControls: const CostControls(
+          history: HistoryPolicy(staleResultAfterTurns: 2),
+        ),
+        handler: (args, ctx) => _resultText(resultIndex++),
+      );
+
+      for (var i = 0; i < 5; i++) {
+        await conversation.send('u$i');
+      }
+
+      final request = scripted.requests[9];
+      expect(_toolTexts(request), [
+        _cleared,
+        _cleared,
+        _cleared,
+        _shapedResult(3),
+        _shapedResult(4),
+      ]);
+    },
+  );
 }
 
 List<ModelResponse> _turnScript(int turns) {

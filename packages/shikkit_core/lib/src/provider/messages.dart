@@ -90,6 +90,7 @@ class ModelRequest {
     this.system,
     this.tools = const [],
     this.history = const [],
+    this.actionsAllowed = true,
     required this.maxTokens,
   });
 
@@ -102,7 +103,17 @@ class ModelRequest {
   /// Earlier messages. Sent after the system text and tool definitions.
   final List<Message> history;
 
-  /// Upper bound on completion tokens. Always sent as `max_tokens`.
+  /// Whether the model may call [tools].
+  ///
+  /// False means the tools are offered but the model is told not to call
+  /// them.
+  final bool actionsAllowed;
+
+  /// Upper bound on completion tokens.
+  ///
+  /// Sent as `max_tokens`, except in proxy mode for a chat request the
+  /// conversation marked as carrying no developer-set limit: then the relay's
+  /// ceiling applies and `max_tokens` is left out.
   final int maxTokens;
 
   /// System message, when present, followed by [history].

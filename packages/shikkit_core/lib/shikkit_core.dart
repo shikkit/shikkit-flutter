@@ -22,6 +22,7 @@ export 'src/provider/openai_compatible_provider.dart'
         RequestExchange,
         attachRequestExchange,
         getAllowances,
+        markMaxTokensUnset,
         postActivityReport,
         providerTakesActivityReports,
         providerTakesAllowances,
@@ -60,7 +61,7 @@ export 'src/loop/agent_conversation.dart'
 export 'src/persistence/conversation_store.dart';
 export 'src/persistence/stored_conversation.dart'
     hide validateStoredHistory, isStoredConversationId;
-export 'src/loop/agent_limits.dart';
+export 'src/loop/agent_limits.dart' hide maxResponseTokensIsSet;
 export 'src/loop/confirmation.dart';
 export 'src/loop/turn_result.dart';
 export 'src/safety/untrusted_text.dart';

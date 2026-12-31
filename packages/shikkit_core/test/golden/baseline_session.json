@@ -14,7 +14,7 @@
               "content": "Look up record rec-1."
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",
@@ -89,7 +89,7 @@
               "tool_call_id": "call_lookup"
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",
@@ -182,7 +182,7 @@
               "content": "Is there anything else to add?"
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",
@@ -283,7 +283,7 @@
               "content": "Submit the request."
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",
@@ -392,7 +392,7 @@
               "tool_call_id": "call_submit"
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",
@@ -519,7 +519,7 @@
               "content": "Did it go through?"
             }
           ],
-          "max_tokens": 1024,
+          "max_tokens": 4096,
           "tools": [
             {
               "type": "function",

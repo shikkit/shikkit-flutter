@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.11.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.11.2 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -19,7 +19,7 @@ The request and success response are OpenAI chat-completions JSON, unchanged fro
 | `Content-Type` | `application/json` |
 | Body | Chat-completions body. Fields the backend honors: `messages`, `tools`, `tool_choice`, `max_tokens`, `stream`, `temperature`. Others may be ignored or dropped. |
 | `model` | The app sends one; the backend MAY ignore it and use its own. Clients MUST NOT assume it is honored. |
-| `max_tokens` | A request. The backend MUST clamp it to its own ceiling. |
+| `max_tokens` | A request only, and optional. The relay MUST clamp it to its own ceiling, and use that ceiling when it is absent. |
 
 The backend MUST NOT forward the user's `Authorization` header to the provider.
 

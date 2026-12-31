@@ -1,4 +1,4 @@
-<!-- contract: config@1.9.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.10.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 # Contract: Reference backend configuration and extension points
 
 Defines what an operator configures and what a developer can replace. Names are the public surface of `reference_backend`.
@@ -16,7 +16,7 @@ Defines what an operator configures and what a developer can replace. Names are 
 | `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
-| `MAX_OUTPUT_TOKENS` | no | `1024` | Server-side ceiling on `max_tokens`. |
+| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on `max_tokens`, and the limit used when a request sends none. |
 | `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
 | `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
