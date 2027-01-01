@@ -176,7 +176,7 @@
         <tr><td>Bubble</td><td class="mono">h16 · v10 (wide: h18 · v12)</td></tr>
         <tr><td>Action block</td><td class="mono">start 16 · top 8 · end 16 · bottom 12 (live group, restored card) · bottom 8 (restored row)</td></tr>
         <tr><td>Action row / host frame</td><td class="mono">inside the block; row has no padding of its own · host frame 16</td></tr>
-        <tr><td>Confirmation block</td><td class="mono">padding 16/12 (cardPadding default) · header 16/16/12 · body 4/16/8 · actions 12/16/16</td></tr>
+        <tr><td>Confirmation block</td><td class="mono">padding 16/12 (default) · header 16/16/12 · body 4/16/8 · actions 12/16/16</td></tr>
         <tr><td>Status row</td><td class="mono">h12 · v6 · radius statusRowBorderRadius (0 default)</td></tr>
         <tr><td>Composer</td><td class="mono">outer 8/12/12 · field start 20, end 4</td></tr>
         <tr><td>Status strip</td><td class="mono">start 16 · end 4 · min-h 56</td></tr>
@@ -191,11 +191,11 @@
   <div class="sec-head"><span class="eyebrow">Foundations · 03b</span><h2>Two blocks and a status row</h2>
     <p class="lead">Both block settings share the same five options: background, border color (1 dp), corner radius, inner padding and “no container”. The confirmation adds per-button styles and three arrangements; the status row gets its own two surfaces, its text color and one corner radius.</p></div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Setting</th><th>Tokens</th><th>Default</th><th>Covers</th></tr></thead><tbody>
-    <tr><td class="mono">actionBlock</td><td class="mono">--ak-card · --ak-hairline · --ak-r-card · --ak-pad-action · --ak-pad-action-row</td><td>cardColor · outlineVariant · 16 · 8/16/12</td><td>live action groups, restored rows, restored cards</td></tr>
-    <tr><td class="mono">confirmationBlock</td><td class="mono">--ak-confirm-bg · --ak-r-confirm · --ak-pad-card</td><td>cardColor · 20 · 16/12 · no border</td><td>confirmation card; “no container” removes its background, border and shadow</td></tr>
+    <tr><td class="mono">actionBlock</td><td class="mono">--ak-card · --ak-hairline · --ak-r-card · --ak-pad-action · --ak-pad-action-row</td><td>surfaceContainerLow · outlineVariant · 16 · 8/16/12</td><td>live action groups, restored rows, restored cards</td></tr>
+    <tr><td class="mono">confirmationBlock</td><td class="mono">--ak-confirm-bg · --ak-r-confirm · --ak-pad-card</td><td>surfaceContainerLow · 20 · 16/12 · no border</td><td>confirmation card; “no container” removes its background, border and shadow</td></tr>
     <tr><td class="mono">confirmationButtons</td><td class="mono">--ak-accept · --ak-reject · --ak-reject-outline</td><td>today’s buttons · side by side</td><td>accept and reject ButtonStyle plus layout: sideBySide, stacked, fullWidth; builders not applied; 48×48 touch area</td></tr>
-    <tr><td class="mono">statusRunningSurface</td><td class="mono">--ak-status-running-bg</td><td>acceptColor</td><td>running status row and the held finished line</td></tr>
-    <tr><td class="mono">statusWaitingSurface / statusWaitingOn</td><td class="mono">--ak-status-waiting-bg / --ak-status-waiting-fg</td><td>rejectColor 22% over cardColor · labelStyle color</td><td>waiting status row label and dots</td></tr>
+    <tr><td class="mono">statusRunningSurface</td><td class="mono">--ak-status-running-bg</td><td>primary</td><td>running status row and the held finished line</td></tr>
+    <tr><td class="mono">statusWaitingSurface / statusWaitingOn</td><td class="mono">--ak-status-waiting-bg / --ak-status-waiting-fg</td><td>onSurface 22% over surfaceContainerLow · labelStyle color</td><td>waiting status row label and dots</td></tr>
     <tr><td class="mono">statusRowBorderRadius</td><td class="mono">--ak-r-status-row</td><td>0 (square)</td><td>thinking, responding, running and waiting rows; never the error, budget or sign-in strips</td></tr>
   </tbody></table></div>
   <div class="note"><b>Not clipped, border is 1 dp.</b> Content bigger than a block’s rounded corners is never clipped — the radius only paints the frame. A border is always 1 dp wide; a transparent border color removes it. The three button arrangements are side by side (accept first), stacked (natural width, start side) and full width (two equal shares).</div>
@@ -261,7 +261,7 @@
   <div class="sec-head"><span class="eyebrow">Engineering · tokens (b)</span><h2>Token map → Flutter theming API</h2>
   <p class="lead">Table (a) is <code>shikkit-tokens.css</code> — every <code>--ak-*</code> custom property in this page. Table (b) is below: each existing <code>AgentChatTheme</code> field, its v1 default derived from the host <code>ColorScheme</code>/<code>TextTheme</code>, and the CSS property that mirrors it. A field the host sets explicitly always wins.</p></div>
   <div class="tbl-wrap" data-od-id="token-map-table"><table class="tbl" id="map-table"><thead><tr><th>AgentChatTheme field</th><th>v1 default (derived)</th><th>CSS custom property</th><th>Used by</th></tr></thead><tbody></tbody></table></div>
-  <div class="note"><b>Assumed types</b>Field names are as given; Dart types are inferred from their use (<code>bubbleShape</code> / <code>cardShape</code> / <code>chipShape</code> as <code>ShapeBorder</code>, <code>composerDecoration</code> as <code>InputDecoration</code>, <code>padding</code> as <code>EdgeInsetsGeometry</code>). Confirm against the current class; none of the mapping depends on the exact type except the bubble tail rule below.</div>
+  <div class="note"><b>Assumed types</b>Field names are as given; Dart types are inferred from their use (<code>bubbleShape</code> / <code>chipShape</code> as <code>ShapeBorder</code>, <code>composerDecoration</code> as <code>InputDecoration</code>, <code>padding</code> as <code>EdgeInsetsGeometry</code>). Confirm against the current class; none of the mapping depends on the exact type except the bubble tail rule below.</div>
   <h3 class="sub">Deriving the theme</h3>
 <pre class="code" data-od-id="flutter-derive"><span class="c">// v1: no new required parameters. Defaults resolve from Theme.of(context).</span>
 factory AgentChatTheme.fromContext(BuildContext context) {
@@ -270,8 +270,7 @@ factory AgentChatTheme.fromContext(BuildContext context) {
   return AgentChatTheme(
     userBubbleColor:      cs.primary,               userTextColor:      cs.onPrimary,
     assistantBubbleColor: cs.surfaceContainerHigh,  assistantTextColor: cs.onSurface,
-    cardColor:            cs.surfaceContainerLow,
-    acceptColor:          cs.primary,               rejectColor:        cs.onSurface,
+    <span class="c">// buttons: accept filled primary, reject text onSurface</span>
     thinkingColor:        cs.primary,
     errorColor:           cs.error,                 budgetColor:        cs.tertiary,
     messageStyle: tt.bodyLarge!,                                  <span class="c">// 16/24</span>
@@ -279,9 +278,16 @@ factory AgentChatTheme.fromContext(BuildContext context) {
     captionStyle: tt.bodySmall!.copyWith(color: cs.onSurfaceVariant), <span class="c">// 12/16</span>
     bubbleShape: const RoundedRectangleBorder(
       borderRadius: BorderRadiusDirectional.all(Radius.circular(20))),
-    cardShape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-      side: BorderSide(color: cs.outlineVariant)),
+    actionBlock: ChatBlockStyle(
+      backgroundColor: cs.surfaceContainerLow,
+      borderColor: cs.outlineVariant,
+      borderRadius: BorderRadius.circular(16)),
+    confirmationBlock: ChatBlockStyle(
+      backgroundColor: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(20)),
+    statusRunningSurface: cs.primary,
+    statusWaitingSurface: Color.alphaBlend(
+      cs.onSurface.withValues(alpha: 0.22), cs.surfaceContainerLow),
     chipShape: StadiumBorder(side: BorderSide(color: cs.outlineVariant)),
     composerDecoration: InputDecoration(
       filled: true, fillColor: cs.surfaceContainerHigh,

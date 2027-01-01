@@ -14,9 +14,11 @@ const _reject = Color(0xFF404040);
 const _thinking = Color(0xFF505050);
 const _gap = 20.0;
 const _padding = EdgeInsetsDirectional.fromSTEB(5, 6, 7, 8);
+const _cardBorder = Color(0xFF606060);
+const _cardRadius = BorderRadius.all(Radius.circular(4));
 const _cardShape = RoundedRectangleBorder(
-  borderRadius: BorderRadius.all(Radius.circular(4)),
-  side: BorderSide(color: Color(0xFF606060), width: 3),
+  borderRadius: _cardRadius,
+  side: BorderSide(color: _cardBorder, width: 1),
 );
 const _messageStyle = TextStyle(
   fontSize: 21,
@@ -37,10 +39,25 @@ const _composer = InputDecoration(
 const _chatTheme = AgentChatTheme(
   userBubbleColor: _userBubble,
   assistantBubbleColor: _assistantBubble,
-  acceptColor: _accept,
-  rejectColor: _reject,
   thinkingColor: _thinking,
-  cardShape: _cardShape,
+  actionBlock: ChatBlockStyle(
+    borderColor: _cardBorder,
+    borderRadius: _cardRadius,
+  ),
+  confirmationBlock: ChatBlockStyle(
+    borderColor: _cardBorder,
+    borderRadius: _cardRadius,
+  ),
+  confirmationButtons: ConfirmationButtonsStyle(
+    accept: ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll<Color>(_accept),
+    ),
+    reject: ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll<Color>(_reject),
+    ),
+  ),
+  statusRunningSurface: _accept,
+  statusWaitingSurface: _reject,
   messageStyle: _messageStyle,
   labelStyle: _labelStyle,
   captionStyle: _captionStyle,
@@ -178,22 +195,26 @@ void main() {
   ) async {
     const startBubble = Color(0xFF000000);
     const endBubble = Color(0xFFFFFFFF);
-    const startShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.zero),
-    );
-    const endShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(20)),
-    );
     final light = ThemeData(
       brightness: Brightness.light,
       extensions: const [
-        AgentChatTheme(userBubbleColor: startBubble, cardShape: startShape),
+        AgentChatTheme(
+          userBubbleColor: startBubble,
+          confirmationBlock: ChatBlockStyle(
+            borderRadius: BorderRadius.all(Radius.zero),
+          ),
+        ),
       ],
     );
     final dark = ThemeData(
       brightness: Brightness.dark,
       extensions: const [
-        AgentChatTheme(userBubbleColor: endBubble, cardShape: endShape),
+        AgentChatTheme(
+          userBubbleColor: endBubble,
+          confirmationBlock: ChatBlockStyle(
+            borderRadius: BorderRadius.all(Radius.circular(20)),
+          ),
+        ),
       ],
     );
     final fixture = ChatFixture(

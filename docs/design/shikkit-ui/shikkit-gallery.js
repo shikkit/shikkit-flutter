@@ -171,7 +171,7 @@
       item('background, border, radius, padding', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-styled', style: '--ak-card: var(--md-secondary-container); --ak-hairline: var(--md-primary); --ak-r-card: 6px; --ak-pad-action: 16px 20px;' })}</div>`, 400) +
       item('transparent border', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-borderless', style: '--ak-hairline: transparent;' })}</div>`, 400) +
       item('no container', `<div class="ak-lane pad">${AK.actionBlock([A('cal', 'succeeded')], { id: 'action-block-plain', plain: true })}</div>`, 400), { fourUp: true }) +
-    AK.note('Action block', '<p><code>actionBlock</code> styles every live action group, restored row and restored card: background, borderColor (1 dp), borderRadius, padding and “no container”. The content sits at the same place with or without a container, and nothing is clipped to the rounded corners. Old <code>cardColor</code>, <code>cardShape</code> and <code>cardPadding</code> keep their look for one release.</p>') +
+    AK.note('Action block', '<p><code>actionBlock</code> styles every live action group, restored row and restored card: background, borderColor (1 dp), borderRadius, padding and “no container”. The content sits at the same place with or without a container, and nothing is clipped to the rounded corners.</p>') +
     cols(
       table(['State', 'Tile', 'Label · caption', 'End glyph', 'Motion'], [
         ['Running', 'tone tile, breathing .72↔1', 'shimmer sweep · “Running…”', 'spinner 18 dp (3/4 ring)', 'shimmer 1600 · spin 900 · breathe'],
@@ -187,7 +187,7 @@
       ])
     ) +
     AK.note('Neutral container language — for host-injected custom cards', `<p>Anything a host injects into the transcript is wrapped by the same frame, so a custom widget inherits the kit’s manners without the host styling it.</p>${AK.cols(
-      spec('Frame (AgentCardFrame)', [['Surface', 'cardColor · surfaceContainerLow'], ['Border', '1 dp outlineVariant (cardShape side)'], ['Radius · clip', '16 dp · Clip.antiAlias so media bleeds to the edge'], ['Width', 'lane width up to bubble max (560 dp), start-aligned with the assistant'], ['Height', 'unbounded — the card scrolls with the transcript'], ['Padding', '0 by default; hosts add 16 where needed']]),
+      spec('Frame (AgentCardFrame)', [['Surface', 'actionBlock.backgroundColor · surfaceContainerLow'], ['Border', '1 dp outlineVariant (actionBlock.borderColor)'], ['Radius · clip', '16 dp · Clip.antiAlias so media bleeds to the edge'], ['Width', 'lane width up to bubble max (560 dp), start-aligned with the assistant'], ['Height', 'unbounded — the card scrolls with the transcript'], ['Padding', '0 by default; hosts add 16 where needed']]),
       spec('Inherited theme inside the frame', [['Text', 'DefaultTextStyle = bodyMedium 14/20 · onSurface'], ['Icons', 'IconTheme · 20 dp · onSurfaceVariant'], ['Dividers', 'DividerTheme · outlineVariant · 1 dp'], ['Lists', 'ListTileTheme · tile colour transparent'], ['Elevation', 'none; a host card may not raise itself above the transcript']]))}`) +
     stage('host-card', 'host-injected card in the frame', () => item('custom widget · AgentCardFrame', AK.lane(AK.hostCard()), 460), { fourUp: true }));
 
@@ -224,7 +224,7 @@
     ) +
     cols(
       spec('Anatomy (dp)', [
-        ['Container', 'radius 20 · confirmationBlock (default cardColor) · no border by default (borderColor adds 1 dp) · elevation 1 while pending → flat when resolved'],
+        ['Container', 'radius 20 · confirmationBlock (default surfaceContainerLow) · no border by default (borderColor adds 1 dp) · elevation 1 while pending → flat when resolved'],
         ['Block options', 'background, borderColor, borderRadius, padding and “no container” (no background, border or shadow; content stays put)'],
         ['Header', '16/16/12 · 40 dp icon tile (shield-check; shield-alert for critical) · status chip + tier chip (28 tall) · title 18/24 w500'],
         ['Consequence', 'messageStyle w500 16/24 (critical: 18/26 w600)'],
@@ -279,8 +279,8 @@
         ['Transient toasts', 'same pill, auto-dismiss 4 s, no action — only for confirmations like “Copied”']
       ]),
       spec('Status row settings', [
-        ['Running surface', 'statusRunningSurface · default acceptColor · also the held finished line'],
-        ['Waiting surface', 'statusWaitingSurface · default rejectColor 22% over cardColor'],
+        ['Running surface', 'statusRunningSurface · default primary · also the held finished line'],
+        ['Waiting surface', 'statusWaitingSurface · default onSurface 22% over surfaceContainerLow'],
         ['Waiting text', 'statusWaitingOn · default labelStyle color, then onSurface · label and dots'],
         ['Corner radius', 'statusRowBorderRadius · one value for thinking, responding, running and waiting · default 0 (square) · content not clipped'],
         ['Not changed by', 'any actionBlock, confirmationBlock or confirmationButtons setting'],
@@ -364,7 +364,7 @@
         ['Core', '60 dp surface disc · elevation 1 · spark glyph 28 · primary'],
         ['Title', 'headlineSmall 24/32 w500 · balanced · max 20ch'],
         ['Body', 'bodyMedium · onSurfaceVariant · max 36ch'],
-        ['Starters', 'up to 4 · 56 dp min · radius 16 · cardColor + hairline · 32 dp tone tile · 2 columns ≥ 440 dp, else 1'],
+        ['Starters', 'up to 4 · 56 dp min · radius 16 · surfaceContainerLow + hairline · 32 dp tone tile · 2 columns ≥ 440 dp, else 1'],
         ['Entry', 'fade + rise 300 ms emphasizedDecelerate · blobs drift 9–14 s (static when disableAnimations)']
       ]),
       rules([

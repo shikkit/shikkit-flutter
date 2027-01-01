@@ -10,7 +10,7 @@ resolution: workspace
 
 dependencies:
   shikkit_core: ^1.15.0
-  shikkit_ui: ^0.12.0
+  shikkit_ui: ^0.13.0
   flutter:
     sdk: flutter
 

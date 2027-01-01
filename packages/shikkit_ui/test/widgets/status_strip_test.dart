@@ -213,7 +213,7 @@ void main() {
       controller: controller,
       chatTheme: AgentChatTheme(
         thinkingColor: Colors.blue.shade800,
-        acceptColor: Colors.blue.shade800,
+        statusRunningSurface: Colors.blue.shade800,
         labelStyle: const TextStyle(color: Colors.black),
         statusForegroundColor: Colors.white,
       ),
@@ -330,9 +330,9 @@ void main() {
   testWidgets('the awaiting-confirmation row ignores statusForegroundColor', (
     tester,
   ) async {
-    // US2: the awaiting row sits on a light tint (rejectColor @ 22% over
-    // cardColor), so the token must never reach it — a consumer-set white
-    // would wash out the confirmation prompt.
+    // US2: the awaiting row sits on a light tint of onSurface over
+    // surfaceContainerLow, so the token must never reach it — a consumer-set
+    // white would wash out the confirmation prompt.
     final chat = await pumpChat(
       tester,
       fixture: ChatFixture(responses: [_submit()]),

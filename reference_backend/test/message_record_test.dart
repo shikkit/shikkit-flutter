@@ -1299,11 +1299,14 @@ void main() {
           final off = await pair(streamed: streamed, loggingOn: false);
           expect(on.statusCode, off.statusCode, reason: 'streamed=$streamed');
           expect(on.body, off.body, reason: 'streamed=$streamed');
-          Map<String, String> withoutRequestId(Map<String, String> headers) =>
-              Map<String, String>.of(headers)..remove('x-shikkit-request-id');
+          Map<String, String> withoutVolatileHeaders(
+            Map<String, String> headers,
+          ) => Map<String, String>.of(headers)
+            ..remove('x-shikkit-request-id')
+            ..remove('date');
           expect(
-            withoutRequestId(on.headers),
-            withoutRequestId(off.headers),
+            withoutVolatileHeaders(on.headers),
+            withoutVolatileHeaders(off.headers),
             reason: 'streamed=$streamed',
           );
         }

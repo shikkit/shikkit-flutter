@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.12.0
+  shikkit_ui: ^0.13.0
 ```
 
 ## Create the controller
@@ -111,7 +111,7 @@ Reject does not run the handler. Leaving does not run it either: `stop()`, `disp
 
 ### Confirmation block and buttons
 
-`AgentChatTheme.confirmationBlock` (`ChatBlockStyle`) styles the confirmation card's frame: `backgroundColor`, `borderColor`, `borderRadius` and `padding`, or no container at all with `ChatBlockStyle.plain`. The border is always 1 dp wide; a transparent `borderColor` removes it. Padding defaults to `cardPadding` (16, 12); plain keeps its padding so content stays where it was, and removes the background, border and shadow. Content is not clipped to the rounded corners.
+`AgentChatTheme.confirmationBlock` (`ChatBlockStyle`) styles the confirmation card's frame: `backgroundColor`, `borderColor`, `borderRadius` and `padding`, or no container at all with `ChatBlockStyle.plain`. The border is always 1 dp wide; a transparent `borderColor` removes it. Padding defaults to (16, 12); plain keeps its padding so content stays where it was, and removes the background, border and shadow. Content is not clipped to the rounded corners.
 
 `AgentChatTheme.confirmationButtons` (`ConfirmationButtonsStyle`) takes a `ButtonStyle` for `accept`, one for `reject`, and a `ConfirmationButtonsLayout`:
 
@@ -293,27 +293,27 @@ Passing `theme:` on `AgentChatView` or `AgentChatScreen` wins over the extension
 
 `actionBlock` (`ChatBlockStyle`) styles everything belonging to an action: the live action group, a restored past-action row, and a restored result card with its caption. `confirmationBlock` (`ChatBlockStyle`) styles the confirmation card and never changes when only the action block is set. Both take `backgroundColor`, `borderColor`, `borderRadius`, `padding`, or no container at all with `ChatBlockStyle.plain`. The border is always 1 dp wide; a transparent `borderColor` removes it. Plain wins over a background, border or radius set on the same block, keeps the padding, and removes the confirmation's shadow. Content is never clipped to the rounded corners.
 
-When neither `borderColor` nor `borderRadius` is set on a block, its shape follows the old `cardShape` (actions) or `confirmationShape` (confirmation), inherited as before; when unset they default to radius 16 for actions and 20 for the confirmation, with an `outlineVariant` border on actions and none on the confirmation. Default paddings (`EdgeInsetsDirectional`, start, top, end, bottom):
+Each unset option falls back on its own, to radius 16 and an `outlineVariant` border for actions, radius 20 and no border for the confirmation; one block never follows the other. Default paddings (`EdgeInsetsDirectional`, start, top, end, bottom):
 
 | Frame | Padding |
 | --- | --- |
 | Action block, live action group | 16, 8, 16, 12 |
 | Action block, restored row | 16, 8, 16, 8 |
 | Action block, restored result card with caption | 16, 8, 16, 12 |
-| Confirmation block | `cardPadding` (default 16, 12) |
+| Confirmation block | 16, 12 |
 
 `confirmationButtons` (`ConfirmationButtonsStyle`) styles the accept and reject buttons and arranges them: see **Confirmation block and buttons** under Confirmation.
 
 The routine status row (thinking, responding, running action and waiting for confirmation) has its own settings:
 
-- `statusRunningSurface` — background of the running row and the held "action finished" line; default `acceptColor`.
-- `statusWaitingSurface` — background of the waiting row; default a light tint of `rejectColor` over `cardColor`.
+- `statusRunningSurface` — background of the running row and the held "action finished" line; default `primary`.
+- `statusWaitingSurface` — background of the waiting row; default `onSurface` at 22% over `surfaceContainerLow`.
 - `statusWaitingOn` — text and dot color of the waiting row; default `labelStyle`'s color, then `onSurface`.
 - `statusRowBorderRadius` — one corner radius for thinking, responding, running and waiting, on one or two lines; default square. It never changes the error, budget or sign-in strips.
 
 ### Moving from the old settings
 
-The old `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptColor` and `rejectColor` still work for this release and are deprecated, to be removed in a later release. Where an old and a new setting cover the same value, the new one wins, and old settings keep applying everywhere no new setting replaces them.
+The six settings in the table below were removed in 0.13.0, with no aliases: writing or reading one (on the view or the app theme) is a build error naming it.
 
 | Old setting | Replacement |
 | --- | --- |
@@ -324,7 +324,7 @@ The old `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptCol
 | `acceptColor` | `confirmationButtons.accept` or `statusRunningSurface` |
 | `rejectColor` | `confirmationButtons.reject` or `statusWaitingSurface` |
 
-Shapes that are not rounded rectangles, and borders thicker than 1 dp, cannot be reproduced with the new settings; they stay on the old option until it is removed.
+Shapes that are not rounded rectangles, and borders thicker than 1 dp, have no replacement.
 
 ## Localization
 

@@ -1,3 +1,18 @@
+## 0.13.0
+
+- **Breaking** (CR-0049): `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptColor` and `rejectColor` are removed from `AgentChatTheme` with no aliases, so writing or reading one (on the view or the app theme) is a build error naming it.
+
+  | Removed | Use |
+  |---|---|
+  | `cardColor` | `actionBlock.backgroundColor`, `confirmationBlock.backgroundColor` or `statusWaitingSurface` |
+  | `cardShape` | `actionBlock` or `confirmationBlock` `borderColor` and `borderRadius` |
+  | `cardPadding` | `confirmationBlock.padding` |
+  | `confirmationShape` | `confirmationBlock` `borderColor` and `borderRadius` |
+  | `acceptColor` | `confirmationButtons.accept` or `statusRunningSurface` |
+  | `rejectColor` | `confirmationButtons.reject` or `statusWaitingSurface` |
+
+  A shape that is not a rounded rectangle, and a border thicker than 1 dp, have no replacement. A card shape no longer reshapes the confirmation: set `confirmationBlock` too. An app that read one of these values takes the default from the ambient `ColorScheme`: card color `surfaceContainerLow`, accept `primary`, reject `onSurface`. The default shapes are radius 16 with an `outlineVariant` border (actions) and radius 20 with no border (confirmation), and the default confirmation padding is 16 / 12. Nothing changes for an app that sets none of them.
+
 ## 0.12.0
 
 - Added (CR-0048): two new banner messages, `replyUnfinished` ("The assistant couldn't finish its reply. Please try again." / "لم يتمكن المساعد من إكمال الرد. حاول مرة أخرى.") and `replyFiltered` ("The assistant can't answer this message. Try asking in a different way." / "لا يستطيع المساعد الرد على هذه الرسالة. حاول صياغتها بطريقة أخرى."), in English and Arabic and replaceable like the kit's other texts. An empty reply shows `replyUnfinished` when it was cut by the length limit or ended another way, and `replyFiltered` when the provider blocked it, with Retry; it no longer shows the general error text, even in an app that replaced only `errorGeneric`. A finished action keeps its action-done message. Two new required `ShikKitStrings` parameters, `replyUnfinished` and `replyFiltered` (50 keys in all), also in `copyWith`, `==` and `hashCode`. Breaking for hosts that call the `ShikKitStrings` constructor directly. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.

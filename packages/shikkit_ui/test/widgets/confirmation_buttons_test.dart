@@ -881,27 +881,6 @@ void main() {
       }
     });
 
-    testWidgets('old acceptColor alone keeps today\'s text colour', (
-      tester,
-    ) async {
-      final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF00695C));
-      const acceptColor = Color(0xFFD0D0D0);
-      await _pumpCard(
-        tester,
-        theme: ThemeData(colorScheme: scheme),
-        chatTheme: const AgentChatTheme(acceptColor: acceptColor),
-      );
-      expect(
-        _buttonStyle(
-          tester,
-          strings.acceptLabel,
-        ).backgroundColor?.resolve(const <WidgetState>{}),
-        acceptColor,
-      );
-      expect(_textColor(tester, strings.acceptLabel), scheme.onPrimary);
-      expect(_textColor(tester, strings.rejectLabel), scheme.onSurface);
-    });
-
     testWidgets('scaffoldBackgroundColor does not change the contrast base', (
       tester,
     ) async {

@@ -63,7 +63,7 @@ void main() {
 
         // Backgrounds of hairline-bordered surfaces must still carry AA text:
         // cards, the composer field, code blocks, and the chips' bar surface.
-        aaText(scheme.onSurface, theme.cardColor!, 'card');
+        aaText(scheme.onSurface, scheme.surfaceContainerLow, 'card');
         aaText(
           scheme.onSurface,
           theme.composerDecoration!.fillColor!,

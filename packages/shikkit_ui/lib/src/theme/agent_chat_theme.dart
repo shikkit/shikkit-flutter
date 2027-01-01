@@ -219,8 +219,7 @@ class ActionToneColors {
 class ChatBlockStyle {
   /// Creates a block style that draws its container.
   ///
-  /// Every field is optional. Unset fields resolve to today's values (the old
-  /// card settings, then the defaults).
+  /// Every field is optional. Unset fields resolve to their defaults.
   const ChatBlockStyle({
     this.backgroundColor,
     this.borderColor,
@@ -414,18 +413,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.userTextColor,
     this.assistantBubbleColor,
     this.assistantTextColor,
-    @Deprecated(
-      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
-    )
-    this.cardColor,
-    @Deprecated(
-      'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
-    )
-    this.acceptColor,
-    @Deprecated(
-      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
-    )
-    this.rejectColor,
     this.thinkingColor,
     this.statusForegroundColor,
     this.errorColor,
@@ -434,10 +421,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.labelStyle,
     this.captionStyle,
     this.bubbleShape,
-    @Deprecated(
-      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-    )
-    this.cardShape,
     this.chipShape,
     this.composerDecoration,
     this.padding,
@@ -456,17 +439,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.jumpSurface,
     this.jumpOn,
     this.tailRadius,
-    @Deprecated(
-      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-    )
-    this.confirmationShape,
     this.statusShape,
     this.actionTileShape,
     this.bubblePadding,
-    @Deprecated(
-      'Use confirmationBlock.padding instead; removed in a later release.',
-    )
-    this.cardPadding,
     this.chipPadding,
     this.composerPadding,
     this.statusPadding,
@@ -504,24 +479,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   /// Text on the assistant bubble.
   final Color? assistantTextColor;
 
-  /// Surface of action and confirmation cards.
-  @Deprecated(
-    'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
-  )
-  final Color? cardColor;
-
-  /// Color of the accept control.
-  @Deprecated(
-    'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
-  )
-  final Color? acceptColor;
-
-  /// Color of the reject control.
-  @Deprecated(
-    'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
-  )
-  final Color? rejectColor;
-
   /// Banner color while the assistant is thinking.
   final Color? thinkingColor;
 
@@ -550,12 +507,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
 
   /// Shape of message bubbles.
   final ShapeBorder? bubbleShape;
-
-  /// Shape of cards.
-  @Deprecated(
-    'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-  )
-  final ShapeBorder? cardShape;
 
   /// Shape of quick-reply chips.
   final ShapeBorder? chipShape;
@@ -611,12 +562,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   /// Radius the bubble tail corner drops to.
   final double? tailRadius;
 
-  /// Shape of the confirmation card.
-  @Deprecated(
-    'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-  )
-  final ShapeBorder? confirmationShape;
-
   /// Shape of the status strip.
   final ShapeBorder? statusShape;
 
@@ -625,12 +570,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
 
   /// Padding inside a message bubble.
   final EdgeInsetsGeometry? bubblePadding;
-
-  /// Padding inside a card.
-  @Deprecated(
-    'Use confirmationBlock.padding instead; removed in a later release.',
-  )
-  final EdgeInsetsGeometry? cardPadding;
 
   /// Padding inside a quick-reply chip.
   final EdgeInsetsGeometry? chipPadding;
@@ -725,18 +664,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? userTextColor,
     Color? assistantBubbleColor,
     Color? assistantTextColor,
-    @Deprecated(
-      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
-    )
-    Color? cardColor,
-    @Deprecated(
-      'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
-    )
-    Color? acceptColor,
-    @Deprecated(
-      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
-    )
-    Color? rejectColor,
     Color? thinkingColor,
     Color? statusForegroundColor,
     Color? errorColor,
@@ -745,10 +672,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     TextStyle? labelStyle,
     TextStyle? captionStyle,
     ShapeBorder? bubbleShape,
-    @Deprecated(
-      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-    )
-    ShapeBorder? cardShape,
     ShapeBorder? chipShape,
     InputDecoration? composerDecoration,
     EdgeInsetsGeometry? padding,
@@ -767,17 +690,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? jumpSurface,
     Color? jumpOn,
     double? tailRadius,
-    @Deprecated(
-      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
-    )
-    ShapeBorder? confirmationShape,
     ShapeBorder? statusShape,
     ShapeBorder? actionTileShape,
     EdgeInsetsGeometry? bubblePadding,
-    @Deprecated(
-      'Use confirmationBlock.padding instead; removed in a later release.',
-    )
-    EdgeInsetsGeometry? cardPadding,
     EdgeInsetsGeometry? chipPadding,
     EdgeInsetsGeometry? composerPadding,
     EdgeInsetsGeometry? statusPadding,
@@ -807,9 +722,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       userTextColor: userTextColor ?? this.userTextColor,
       assistantBubbleColor: assistantBubbleColor ?? this.assistantBubbleColor,
       assistantTextColor: assistantTextColor ?? this.assistantTextColor,
-      cardColor: cardColor ?? this.cardColor,
-      acceptColor: acceptColor ?? this.acceptColor,
-      rejectColor: rejectColor ?? this.rejectColor,
       thinkingColor: thinkingColor ?? this.thinkingColor,
       statusForegroundColor:
           statusForegroundColor ?? this.statusForegroundColor,
@@ -819,7 +731,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       labelStyle: labelStyle ?? this.labelStyle,
       captionStyle: captionStyle ?? this.captionStyle,
       bubbleShape: bubbleShape ?? this.bubbleShape,
-      cardShape: cardShape ?? this.cardShape,
       chipShape: chipShape ?? this.chipShape,
       composerDecoration: composerDecoration ?? this.composerDecoration,
       padding: padding ?? this.padding,
@@ -838,11 +749,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       jumpSurface: jumpSurface ?? this.jumpSurface,
       jumpOn: jumpOn ?? this.jumpOn,
       tailRadius: tailRadius ?? this.tailRadius,
-      confirmationShape: confirmationShape ?? this.confirmationShape,
       statusShape: statusShape ?? this.statusShape,
       actionTileShape: actionTileShape ?? this.actionTileShape,
       bubblePadding: bubblePadding ?? this.bubblePadding,
-      cardPadding: cardPadding ?? this.cardPadding,
       chipPadding: chipPadding ?? this.chipPadding,
       composerPadding: composerPadding ?? this.composerPadding,
       statusPadding: statusPadding ?? this.statusPadding,
@@ -889,9 +798,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         other.assistantTextColor,
         t,
       ),
-      cardColor: Color.lerp(cardColor, other.cardColor, t),
-      acceptColor: Color.lerp(acceptColor, other.acceptColor, t),
-      rejectColor: Color.lerp(rejectColor, other.rejectColor, t),
       thinkingColor: Color.lerp(thinkingColor, other.thinkingColor, t),
       statusForegroundColor: Color.lerp(
         statusForegroundColor,
@@ -904,7 +810,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       labelStyle: TextStyle.lerp(labelStyle, other.labelStyle, t),
       captionStyle: TextStyle.lerp(captionStyle, other.captionStyle, t),
       bubbleShape: ShapeBorder.lerp(bubbleShape, other.bubbleShape, t),
-      cardShape: ShapeBorder.lerp(cardShape, other.cardShape, t),
       chipShape: ShapeBorder.lerp(chipShape, other.chipShape, t),
       composerDecoration: t < 0.5
           ? composerDecoration
@@ -940,11 +845,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
       jumpSurface: Color.lerp(jumpSurface, other.jumpSurface, t),
       jumpOn: Color.lerp(jumpOn, other.jumpOn, t),
       tailRadius: lerpDouble(tailRadius, other.tailRadius, t),
-      confirmationShape: ShapeBorder.lerp(
-        confirmationShape,
-        other.confirmationShape,
-        t,
-      ),
       statusShape: ShapeBorder.lerp(statusShape, other.statusShape, t),
       actionTileShape: ShapeBorder.lerp(
         actionTileShape,
@@ -956,7 +856,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         other.bubblePadding,
         t,
       ),
-      cardPadding: EdgeInsetsGeometry.lerp(cardPadding, other.cardPadding, t),
       chipPadding: EdgeInsetsGeometry.lerp(chipPadding, other.chipPadding, t),
       composerPadding: EdgeInsetsGeometry.lerp(
         composerPadding,
@@ -1030,9 +929,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         userTextColor == other.userTextColor &&
         assistantBubbleColor == other.assistantBubbleColor &&
         assistantTextColor == other.assistantTextColor &&
-        cardColor == other.cardColor &&
-        acceptColor == other.acceptColor &&
-        rejectColor == other.rejectColor &&
         thinkingColor == other.thinkingColor &&
         statusForegroundColor == other.statusForegroundColor &&
         errorColor == other.errorColor &&
@@ -1041,7 +937,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         labelStyle == other.labelStyle &&
         captionStyle == other.captionStyle &&
         bubbleShape == other.bubbleShape &&
-        cardShape == other.cardShape &&
         chipShape == other.chipShape &&
         composerDecoration == other.composerDecoration &&
         padding == other.padding &&
@@ -1060,11 +955,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
         jumpSurface == other.jumpSurface &&
         jumpOn == other.jumpOn &&
         tailRadius == other.tailRadius &&
-        confirmationShape == other.confirmationShape &&
         statusShape == other.statusShape &&
         actionTileShape == other.actionTileShape &&
         bubblePadding == other.bubblePadding &&
-        cardPadding == other.cardPadding &&
         chipPadding == other.chipPadding &&
         composerPadding == other.composerPadding &&
         statusPadding == other.statusPadding &&
@@ -1096,9 +989,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     userTextColor,
     assistantBubbleColor,
     assistantTextColor,
-    cardColor,
-    acceptColor,
-    rejectColor,
     thinkingColor,
     statusForegroundColor,
     errorColor,
@@ -1107,7 +997,6 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     labelStyle,
     captionStyle,
     bubbleShape,
-    cardShape,
     chipShape,
     composerDecoration,
     padding,
@@ -1126,11 +1015,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     jumpSurface,
     jumpOn,
     tailRadius,
-    confirmationShape,
     statusShape,
     actionTileShape,
     bubblePadding,
-    cardPadding,
     chipPadding,
     composerPadding,
     statusPadding,
@@ -1170,9 +1057,6 @@ class _AgentChatThemeOverride extends InheritedWidget {
 
 const ShapeBorder _bubbleShape = RoundedRectangleBorder(
   borderRadius: BorderRadiusDirectional.all(Radius.circular(20)),
-);
-const ShapeBorder _confirmationShape = RoundedRectangleBorder(
-  borderRadius: BorderRadius.all(Radius.circular(20)),
 );
 const ShapeBorder _statusShape = RoundedRectangleBorder(
   borderRadius: BorderRadius.all(Radius.circular(16)),
@@ -1252,21 +1136,6 @@ AgentChatTheme _resolve(
       extensionTheme?.assistantTextColor,
       scheme.onSurface,
     ),
-    cardColor: _pick(
-      widgetTheme?.cardColor,
-      extensionTheme?.cardColor,
-      scheme.surfaceContainerLow,
-    ),
-    acceptColor: _pick(
-      widgetTheme?.acceptColor,
-      extensionTheme?.acceptColor,
-      scheme.primary,
-    ),
-    rejectColor: _pick(
-      widgetTheme?.rejectColor,
-      extensionTheme?.rejectColor,
-      scheme.onSurface,
-    ),
     thinkingColor: _pick(
       widgetTheme?.thinkingColor,
       extensionTheme?.thinkingColor,
@@ -1308,14 +1177,6 @@ AgentChatTheme _resolve(
       widgetTheme?.bubbleShape,
       extensionTheme?.bubbleShape,
       _bubbleShape,
-    ),
-    cardShape: _pick(
-      widgetTheme?.cardShape,
-      extensionTheme?.cardShape,
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
     ),
     chipShape: _pick(
       widgetTheme?.chipShape,
@@ -1415,15 +1276,6 @@ AgentChatTheme _resolve(
       extensionTheme?.tailRadius,
       _tailRadius,
     ),
-    // The confirmation card's radius-20 notch is a default, not an override:
-    // a host that re-shapes `cardShape` expects every card — the confirmation
-    // card included — to follow, so an unset `confirmationShape` inherits the
-    // host's card shape instead of the derived notch.
-    confirmationShape: _pick(
-      widgetTheme?.confirmationShape,
-      extensionTheme?.confirmationShape,
-      widgetTheme?.cardShape ?? extensionTheme?.cardShape ?? _confirmationShape,
-    ),
     statusShape: _pick(
       widgetTheme?.statusShape,
       extensionTheme?.statusShape,
@@ -1438,11 +1290,6 @@ AgentChatTheme _resolve(
       widgetTheme?.bubblePadding,
       extensionTheme?.bubblePadding,
       _bubblePadding,
-    ),
-    cardPadding: _pick(
-      widgetTheme?.cardPadding,
-      extensionTheme?.cardPadding,
-      _cardPadding,
     ),
     chipPadding: _pick(
       widgetTheme?.chipPadding,
@@ -1619,8 +1466,8 @@ class ResolvedChatStyles {
 
 /// Resolves every block, button and status-row value for [context].
 ///
-/// Order for every value: the new setting, then the old setting from
-/// [AgentChatTheme.of], then the default. Internal to the view layer.
+/// Order for every value: the new setting, then the default. Internal to the
+/// view layer.
 ResolvedChatStyles resolveChatStyles(BuildContext context) {
   final theme = Theme.of(context);
   final scheme = theme.colorScheme;
@@ -1631,42 +1478,37 @@ ResolvedChatStyles resolveChatStyles(BuildContext context) {
   final actionPlain = actionBlock?.isPlain ?? false;
   final confirmationPlain = confirmationBlock?.isPlain ?? false;
 
-  Color? blockBackground(ChatBlockStyle? block, bool plain, Color? fallback) {
+  Color? blockBackground(ChatBlockStyle? block, bool plain) {
     if (plain) return null;
-    return block?.backgroundColor ?? fallback;
+    return block?.backgroundColor ?? scheme.surfaceContainerLow;
   }
 
   ShapeBorder? blockShape({
     required ChatBlockStyle? block,
     required bool plain,
-    required ShapeBorder? oldShape,
     required BorderRadiusGeometry defaultRadius,
     required Color? defaultSideColor,
   }) {
     if (plain) return null;
-    if (block?.borderColor != null || block?.borderRadius != null) {
-      final sideColor = block!.borderColor ?? defaultSideColor;
-      return RoundedRectangleBorder(
-        borderRadius: block.borderRadius ?? defaultRadius,
-        side: sideColor == null
-            ? BorderSide.none
-            : BorderSide(color: sideColor, width: 1),
-      );
-    }
-    return oldShape;
+    final sideColor = block?.borderColor ?? defaultSideColor;
+    return RoundedRectangleBorder(
+      borderRadius: block?.borderRadius ?? defaultRadius,
+      side: sideColor == null
+          ? BorderSide.none
+          : BorderSide(color: sideColor, width: 1),
+    );
   }
 
   final actionPadding = actionBlock?.padding;
   final confirmationBackground = blockBackground(
     confirmationBlock,
     confirmationPlain,
-    resolved.cardColor,
   );
   final waitingSurface =
       resolved.statusWaitingSurface ??
       Color.alphaBlend(
-        resolved.rejectColor!.withValues(alpha: 0.22),
-        resolved.cardColor!,
+        scheme.onSurface.withValues(alpha: 0.22),
+        scheme.surfaceContainerLow,
       );
   final waitingOn =
       resolved.statusWaitingOn ??
@@ -1676,16 +1518,16 @@ ResolvedChatStyles resolveChatStyles(BuildContext context) {
   final behindConfirmation = confirmationBackground == null
       ? scheme.surface
       : Color.alphaBlend(confirmationBackground, scheme.surface);
-  final acceptColor = resolved.acceptColor!;
-  final rejectColor = resolved.rejectColor!;
+  final acceptDefault = scheme.primary;
+  final rejectDefault = scheme.onSurface;
   final outline = BorderSide(color: scheme.outline);
   final kitAccept = TextButton.styleFrom(
     foregroundColor: scheme.onPrimary,
-    backgroundColor: acceptColor,
+    backgroundColor: acceptDefault,
     minimumSize: const Size(48, 48),
   );
   final kitReject = TextButton.styleFrom(
-    foregroundColor: rejectColor,
+    foregroundColor: rejectDefault,
     side: outline,
     minimumSize: const Size(48, 48),
   );
@@ -1693,8 +1535,8 @@ ResolvedChatStyles resolveChatStyles(BuildContext context) {
   final appReject = buttons?.reject;
   final accept = appAccept == null
       ? TextButton.styleFrom(
-          foregroundColor: acceptColor,
-          backgroundColor: acceptColor,
+          foregroundColor: acceptDefault,
+          backgroundColor: acceptDefault,
           minimumSize: const Size(48, 48),
         )
       : _mergeButtonStyle(
@@ -1705,27 +1547,22 @@ ResolvedChatStyles resolveChatStyles(BuildContext context) {
         );
   final reject = appReject == null
       ? TextButton.styleFrom(
-          foregroundColor: rejectColor,
+          foregroundColor: rejectDefault,
           side: outline,
           minimumSize: const Size(48, 48),
         )
       : _mergeButtonStyle(
           app: appReject,
           kit: kitReject,
-          kitTextColor: rejectColor,
+          kitTextColor: rejectDefault,
           behind: behindConfirmation,
         );
 
   return ResolvedChatStyles(
-    actionBackground: blockBackground(
-      actionBlock,
-      actionPlain,
-      resolved.cardColor,
-    ),
+    actionBackground: blockBackground(actionBlock, actionPlain),
     actionShape: blockShape(
       block: actionBlock,
       plain: actionPlain,
-      oldShape: resolved.cardShape,
       defaultRadius: const BorderRadius.all(Radius.circular(16)),
       defaultSideColor: scheme.outlineVariant,
     ),
@@ -1739,17 +1576,16 @@ ResolvedChatStyles resolveChatStyles(BuildContext context) {
     confirmationFrameShape: blockShape(
       block: confirmationBlock,
       plain: confirmationPlain,
-      oldShape: resolved.confirmationShape,
       defaultRadius: const BorderRadius.all(Radius.circular(20)),
       defaultSideColor: null,
     ),
-    confirmationPadding: confirmationBlock?.padding ?? resolved.cardPadding!,
+    confirmationPadding: confirmationBlock?.padding ?? _cardPadding,
     accept: accept,
     reject: reject,
     acceptLabelColor: appAccept == null ? scheme.onPrimary : null,
     rejectLabelColor: null,
     buttonsLayout: buttons?.layout ?? ConfirmationButtonsLayout.sideBySide,
-    statusRunning: resolved.statusRunningSurface ?? acceptColor,
+    statusRunning: resolved.statusRunningSurface ?? scheme.primary,
     statusWaiting: waitingSurface,
     statusWaitingOn: waitingOn,
     statusRowRadius: resolved.statusRowBorderRadius ?? BorderRadius.zero,

@@ -10,6 +10,10 @@ import 'package:shikkit_ui/shikkit_ui.dart';
 // ignore: implementation_imports
 import 'package:shikkit_ui/src/controller/agent_chat_controller.dart'
     as controller_src;
+// Internal resolver, hidden from the package export.
+// ignore: implementation_imports
+import 'package:shikkit_ui/src/theme/agent_chat_theme.dart'
+    show ResolvedChatStyles, resolveChatStyles;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,6 +35,17 @@ const ChatBlockStyle _styledBlock = ChatBlockStyle(
   borderColor: _borderColor,
   borderRadius: _radius,
   padding: _padding,
+);
+
+const Color _newBlock = Color(0xFF132A3B);
+const Color _newBlock2 = Color(0xFF203040);
+const Color _newBorder = Color(0xFFAA5500);
+const BorderRadius _newRadius = BorderRadius.all(Radius.circular(9));
+const EdgeInsetsDirectional _newPadding = EdgeInsetsDirectional.fromSTEB(
+  2,
+  4,
+  6,
+  8,
 );
 
 class _BlockFrame {
@@ -743,18 +758,10 @@ void main() {
     _expectStyledInsets(frame);
   });
 
-  testWidgets('only a background set keeps the other old values', (
-    tester,
-  ) async {
-    const oldShape = BeveledRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(6)),
-      side: BorderSide(color: Color(0xFF707070), width: 2),
-    );
+  testWidgets('only a background set keeps the other defaults', (tester) async {
     final controller = await _pumpCustom(
       tester,
       chatTheme: const AgentChatTheme(
-        cardShape: oldShape,
-        cardPadding: EdgeInsetsDirectional.all(3),
         actionBlock: ChatBlockStyle(backgroundColor: _blockColor),
       ),
       conversation: _conversation([
@@ -765,6 +772,9 @@ void main() {
     await _send(tester, 'Check');
     await _settleIdle(tester, controller);
 
+    final scheme = Theme.of(
+      tester.element(find.byType(AgentChatView)),
+    ).colorScheme;
     final frame = _blockOf(
       tester,
       find.text(strings.actionDone('Lookup status')),
@@ -772,7 +782,12 @@ void main() {
     expect(frame.decoration, isA<ShapeDecoration>());
     final decoration = frame.decoration as ShapeDecoration;
     expect(decoration.color, _blockColor);
-    expect(decoration.shape, same(oldShape));
+    final shape = decoration.shape as RoundedRectangleBorder;
+    expect(
+      shape.borderRadius.resolve(TextDirection.ltr),
+      BorderRadius.circular(16),
+    );
+    expect(shape.side, BorderSide(color: scheme.outlineVariant, width: 1));
     _expectInsets(frame, start: 16, top: 8, end: 16, bottom: 12);
   });
 
@@ -997,6 +1012,709 @@ void main() {
       });
     }
   }
+
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    for (final direction in [TextDirection.ltr, TextDirection.rtl]) {
+      testWidgets('nothing set draws the default look '
+          '(${brightness.name}, ${direction.name})', (tester) async {
+        await _verifyDefaultLook(
+          tester,
+          strings,
+          brightness: brightness,
+          direction: direction,
+        );
+      });
+    }
+  }
+
+  group('resolved defaults for the new settings', () {
+    testWidgets(
+      'actionBlock.backgroundColor changes only the action background',
+      (tester) async {
+        final result = await _resolve(
+          tester,
+          view: const AgentChatTheme(
+            actionBlock: ChatBlockStyle(backgroundColor: _newBlock),
+          ),
+        );
+        final styles = result.styles;
+        expect(styles.actionBackground, _newBlock);
+        expect(
+          styles.confirmationBackground,
+          result.scheme.surfaceContainerLow,
+        );
+        expect(styles.statusWaiting, _defaultWaiting(result.scheme));
+        final action = styles.actionShape! as RoundedRectangleBorder;
+        expect(
+          action.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(16),
+        );
+        expect(action.side, BorderSide(color: result.scheme.outlineVariant));
+        final confirmation =
+            styles.confirmationFrameShape! as RoundedRectangleBorder;
+        expect(
+          confirmation.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(20),
+        );
+        expect(confirmation.side, BorderSide.none);
+      },
+    );
+
+    testWidgets(
+      'confirmationBlock.backgroundColor changes only the confirmation '
+      'background',
+      (tester) async {
+        final result = await _resolve(
+          tester,
+          view: const AgentChatTheme(
+            confirmationBlock: ChatBlockStyle(backgroundColor: _newBlock2),
+          ),
+        );
+        final styles = result.styles;
+        expect(styles.actionBackground, result.scheme.surfaceContainerLow);
+        expect(styles.confirmationBackground, _newBlock2);
+        expect(styles.statusWaiting, _defaultWaiting(result.scheme));
+        final action = styles.actionShape! as RoundedRectangleBorder;
+        expect(
+          action.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(16),
+        );
+        expect(action.side, BorderSide(color: result.scheme.outlineVariant));
+        final confirmation =
+            styles.confirmationFrameShape! as RoundedRectangleBorder;
+        expect(
+          confirmation.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(20),
+        );
+        expect(confirmation.side, BorderSide.none);
+      },
+    );
+
+    for (final block in const [
+      ChatBlockStyle(borderColor: _newBorder),
+      ChatBlockStyle(borderRadius: _newRadius),
+    ]) {
+      final isColor = block.borderColor != null;
+      final name = isColor ? 'borderColor' : 'borderRadius';
+
+      testWidgets(
+        'actionBlock.$name alone keeps the action default and leaves the '
+        'confirmation alone',
+        (tester) async {
+          final result = await _resolve(
+            tester,
+            view: AgentChatTheme(actionBlock: block),
+          );
+          final action = result.styles.actionShape! as RoundedRectangleBorder;
+          expect(
+            action.borderRadius.resolve(TextDirection.ltr),
+            isColor ? BorderRadius.circular(16) : _newRadius,
+          );
+          expect(
+            action.side,
+            BorderSide(
+              color: isColor ? _newBorder : result.scheme.outlineVariant,
+              width: 1,
+            ),
+          );
+          final confirmation =
+              result.styles.confirmationFrameShape! as RoundedRectangleBorder;
+          expect(
+            confirmation.borderRadius.resolve(TextDirection.ltr),
+            BorderRadius.circular(20),
+          );
+          expect(confirmation.side, BorderSide.none);
+        },
+      );
+
+      testWidgets(
+        'confirmationBlock.$name alone keeps the confirmation default and '
+        'leaves the action alone',
+        (tester) async {
+          final result = await _resolve(
+            tester,
+            view: AgentChatTheme(confirmationBlock: block),
+          );
+          final confirmation =
+              result.styles.confirmationFrameShape! as RoundedRectangleBorder;
+          expect(
+            confirmation.borderRadius.resolve(TextDirection.ltr),
+            isColor ? BorderRadius.circular(20) : _newRadius,
+          );
+          expect(
+            confirmation.side,
+            isColor
+                ? const BorderSide(color: _newBorder, width: 1)
+                : BorderSide.none,
+          );
+          final action = result.styles.actionShape! as RoundedRectangleBorder;
+          expect(
+            action.borderRadius.resolve(TextDirection.ltr),
+            BorderRadius.circular(16),
+          );
+          expect(action.side, BorderSide(color: result.scheme.outlineVariant));
+        },
+      );
+    }
+
+    testWidgets(
+      'an action block radius leaves the confirmation corners and side alone',
+      (tester) async {
+        final result = await _resolve(
+          tester,
+          view: const AgentChatTheme(
+            actionBlock: ChatBlockStyle(borderRadius: _newRadius),
+          ),
+        );
+        final action = result.styles.actionShape! as RoundedRectangleBorder;
+        expect(action.borderRadius.resolve(TextDirection.ltr), _newRadius);
+        final confirmation =
+            result.styles.confirmationFrameShape! as RoundedRectangleBorder;
+        expect(
+          confirmation.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(20),
+        );
+        expect(confirmation.side, BorderSide.none);
+      },
+    );
+
+    testWidgets(
+      'confirmationBlock.padding leaves the action paddings at default',
+      (tester) async {
+        final result = await _resolve(
+          tester,
+          view: const AgentChatTheme(
+            confirmationBlock: ChatBlockStyle(padding: _newPadding),
+          ),
+        );
+        expect(result.styles.confirmationPadding, _newPadding);
+        _expectDefaultActionPaddings(result.styles);
+      },
+    );
+
+    testWidgets(
+      'actionBlock.padding leaves the confirmation padding at default',
+      (tester) async {
+        final result = await _resolve(
+          tester,
+          view: const AgentChatTheme(
+            actionBlock: ChatBlockStyle(padding: _newPadding),
+          ),
+        );
+        expect(result.styles.actionLivePadding, _newPadding);
+        expect(result.styles.actionRowPadding, _newPadding);
+        expect(result.styles.actionCardPadding, _newPadding);
+        expect(
+          result.styles.confirmationPadding,
+          const EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 12),
+        );
+      },
+    );
+  });
+}
+
+Future<void> _verifyDefaultLook(
+  WidgetTester tester,
+  ShikKitStrings strings, {
+  required Brightness brightness,
+  required TextDirection direction,
+}) async {
+  final now = DateTime.now();
+  controller_src.chatRestoreClock = () => now;
+  final iso = now.toUtc().toIso8601String();
+  final stored = StoredConversation(
+    savedAt: now,
+    lastActivityAt: now,
+    rows: [
+      {
+        'kind': 'action',
+        'name': 'lookup_status',
+        'label': 'WRONG STORED LABEL',
+        'arguments': {'id': 'a'},
+        'status': 'succeeded',
+        'at': iso,
+      },
+      {
+        'kind': 'action',
+        'name': 'update_note',
+        'label': 'WRONG STORED LABEL',
+        'arguments': {'id': 'a'},
+        'status': 'succeeded',
+        'at': iso,
+        'result': {'id': 'a', 'status': 'ready'},
+      },
+    ],
+  );
+  final gate = Completer<void>();
+  addTearDown(() {
+    if (!gate.isCompleted) gate.complete();
+  });
+  final provider = ScriptedStreamingProvider([
+    const ScriptedStreamResponse(
+      response: ModelResponse(
+        toolCalls: [
+          ToolCall(
+            id: 'call-lookup',
+            name: 'lookup_status',
+            argumentsJson: '{"id":"1"}',
+          ),
+        ],
+        finishReason: 'tool_calls',
+      ),
+    ),
+    const ScriptedStreamResponse(
+      chunks: ['Done'],
+      response: ModelResponse(content: 'Done', finishReason: 'stop'),
+    ),
+    const ScriptedStreamResponse(
+      response: ModelResponse(
+        toolCalls: [
+          ToolCall(
+            id: 'call-submit',
+            name: 'submit_request',
+            argumentsJson: '{"id":"1","note":"hi"}',
+          ),
+        ],
+        finishReason: 'tool_calls',
+      ),
+    ),
+  ]);
+  final conversation = AgentConversation(
+    provider: provider,
+    tools: AgentToolRegistry()
+      ..add(
+        AgentTool(
+          name: 'lookup_status',
+          description: 'Look up the status of one item.',
+          params: [ParamSpec.string('id', 'Item id.')],
+          risk: Risk.read,
+          handler: (args, _) async {
+            await gate.future;
+            return {'id': args['id'], 'status': 'ready'};
+          },
+        ),
+      )
+      ..add(
+        AgentTool(
+          name: 'submit_request',
+          description: 'Submit a request for one item.',
+          params: [
+            ParamSpec.string('id', 'Item id.'),
+            ParamSpec.string('note', 'Note to attach.'),
+          ],
+          risk: Risk.critical,
+          handler: (args, _) => {'submitted': true},
+        ),
+      ),
+    isAuthenticated: () => true,
+  );
+  final actions = <String, ActionPresentation>{
+    'update_note': ActionPresentation(
+      resultCodec: ResultCodec(
+        toJson: (result) => result,
+        fromJson: (json) => json,
+      ),
+      resultCard: (_, view) => Text('CARD ${(view.result as Map)['status']}'),
+    ),
+  };
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF00695C),
+    brightness: brightness,
+  );
+  final controller = await _pumpCustom(
+    tester,
+    conversation: conversation,
+    theme: ThemeData(colorScheme: scheme),
+    actions: actions,
+    stored: stored,
+    direction: direction,
+  );
+
+  await _send(tester, 'Check');
+  await _untilPhase(tester, controller, ChatPhase.runningAction);
+  await tester.pump();
+
+  final runningLabel = strings.runningAction('Lookup status');
+  expect(find.text(runningLabel), findsOneWidget);
+  final runningBackground = _statusBackground(tester, runningLabel);
+  final runningText = _statusTextColor(tester, runningLabel);
+
+  gate.complete();
+  final liveDone = strings.actionDone('Lookup status');
+  await _settleIdle(tester, controller);
+  expect(find.text(liveDone), findsOneWidget);
+  await tester.pump();
+
+  await _send(tester, 'Submit');
+  await _untilPhase(tester, controller, ChatPhase.awaitingConfirmation);
+  await tester.pump();
+
+  final viewContext = tester.element(find.byType(AgentChatView));
+  final resolved = AgentChatTheme.of(viewContext);
+  final gap = resolved.gap!;
+  final labelColor = resolved.labelStyle?.color ?? scheme.onSurface;
+  const confirmPadding = EdgeInsetsDirectional.symmetric(
+    horizontal: 16,
+    vertical: 12,
+  );
+  final confirmInsets = confirmPadding.resolve(direction);
+  final startPadding = direction == TextDirection.ltr
+      ? confirmInsets.left
+      : confirmInsets.right;
+  final endPadding = direction == TextDirection.ltr
+      ? confirmInsets.right
+      : confirmInsets.left;
+
+  expect(runningBackground, scheme.primary);
+  expect(runningText, labelColor);
+
+  final waitingLabel = strings.waitingForConfirmation;
+  expect(find.text(waitingLabel), findsOneWidget);
+  expect(
+    _statusBackground(tester, waitingLabel),
+    Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: 0.22),
+      scheme.surfaceContainerLow,
+    ),
+  );
+  expect(_statusTextColor(tester, waitingLabel), labelColor);
+
+  final liveFrame = _frameOf(tester, find.text(liveDone));
+  expect(liveFrame.decoration.color, scheme.surfaceContainerLow);
+  _expectDefaultActionShape(liveFrame.decoration.shape, scheme, direction);
+  _expectLookInsets(
+    liveFrame.widestRow!,
+    liveFrame.rect,
+    direction: direction,
+    start: 16,
+    top: 8,
+    end: 16,
+    bottom: 12,
+    reason: 'live action group',
+  );
+
+  final restoredRowText = find.textContaining('Lookup status · ');
+  expect(restoredRowText, findsOneWidget);
+  final rowFrame = _frameOf(tester, restoredRowText);
+  expect(rowFrame.decoration.color, scheme.surfaceContainerLow);
+  _expectDefaultActionShape(rowFrame.decoration.shape, scheme, direction);
+  _expectLookInsets(
+    rowFrame.widestRow!,
+    rowFrame.rect,
+    direction: direction,
+    start: 16,
+    top: 8,
+    end: 16,
+    bottom: 8,
+    reason: 'restored row',
+  );
+
+  final captionText = find.textContaining('Update note · ');
+  final cardBody = find.text('CARD ready');
+  expect(captionText, findsOneWidget);
+  expect(cardBody, findsOneWidget);
+  final cardFrame = _frameOf(tester, captionText);
+  expect(cardFrame.decoration.color, scheme.surfaceContainerLow);
+  _expectDefaultActionShape(cardFrame.decoration.shape, scheme, direction);
+  final captionRow = cardFrame.widestRow!;
+  expect(
+    captionRow.top - cardFrame.rect.top,
+    closeTo(8, 0.5),
+    reason: 'restored card top inset',
+  );
+  expect(
+    _startInset(captionRow, cardFrame.rect, direction),
+    closeTo(16, 0.5),
+    reason: 'restored card start inset',
+  );
+  expect(
+    _endInset(captionRow, cardFrame.rect, direction),
+    closeTo(16, 0.5),
+    reason: 'restored card end inset',
+  );
+  final bodyRect = tester.getRect(cardBody);
+  expect(
+    bodyRect.top - captionRow.bottom,
+    closeTo(8, 0.5),
+    reason: 'gap between restored caption and card',
+  );
+  expect(
+    cardFrame.rect.bottom - bodyRect.bottom,
+    closeTo(12, 0.5),
+    reason: 'restored card bottom inset',
+  );
+
+  final title = find.text(strings.confirmationTitle('Submit request'));
+  expect(title, findsOneWidget);
+  final confirmFrame = _frameOf(tester, title);
+  expect(confirmFrame.decoration.color, scheme.surfaceContainerLow);
+  _expectDefaultConfirmationShape(confirmFrame.decoration.shape, direction);
+  final confirmContent = confirmFrame.widestColumn!;
+  expect(
+    _startInset(confirmContent, confirmFrame.rect, direction),
+    closeTo(startPadding, 0.5),
+    reason: 'confirmation start inset',
+  );
+  expect(
+    confirmContent.top - confirmFrame.rect.top,
+    closeTo(confirmInsets.top, 0.5),
+    reason: 'confirmation top inset',
+  );
+  expect(
+    _endInset(confirmContent, confirmFrame.rect, direction),
+    closeTo(endPadding, 0.5),
+    reason: 'confirmation end inset',
+  );
+  expect(
+    confirmFrame.rect.bottom - confirmContent.bottom,
+    closeTo(confirmInsets.bottom, 0.5),
+    reason: 'confirmation bottom inset',
+  );
+
+  final acceptFinder = find.widgetWithText(TextButton, strings.acceptLabel);
+  final rejectFinder = find.widgetWithText(TextButton, strings.rejectLabel);
+  expect(acceptFinder, findsOneWidget);
+  expect(rejectFinder, findsOneWidget);
+  final acceptButton = tester.widget<TextButton>(acceptFinder);
+  final rejectButton = tester.widget<TextButton>(rejectFinder);
+  expect(
+    acceptButton.style?.backgroundColor?.resolve(const <WidgetState>{}),
+    scheme.primary,
+  );
+  expect(
+    _effectiveTextColor(tester, find.text(strings.acceptLabel)),
+    scheme.onPrimary,
+  );
+  expect(
+    rejectButton.style?.backgroundColor?.resolve(const <WidgetState>{}),
+    isNull,
+  );
+  expect(
+    rejectButton.style?.side?.resolve(const <WidgetState>{}),
+    BorderSide(color: scheme.outline),
+  );
+  expect(
+    _effectiveTextColor(tester, find.text(strings.rejectLabel)),
+    scheme.onSurface,
+  );
+
+  for (final finder in [acceptFinder, rejectFinder]) {
+    final size = tester.getSize(finder);
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, 48);
+  }
+  final acceptRect = tester.getRect(acceptFinder);
+  final rejectRect = tester.getRect(rejectFinder);
+  expect(acceptRect.top, closeTo(rejectRect.top, 0.5));
+  if (direction == TextDirection.ltr) {
+    expect(acceptRect.right, lessThanOrEqualTo(rejectRect.left + 0.5));
+    expect(rejectRect.left - acceptRect.right, closeTo(gap, 0.5));
+    expect(
+      acceptRect.left - confirmFrame.rect.left,
+      closeTo(startPadding, 0.5),
+      reason: 'accept button starts at the confirmation content start',
+    );
+  } else {
+    expect(rejectRect.right, lessThanOrEqualTo(acceptRect.left + 0.5));
+    expect(acceptRect.left - rejectRect.right, closeTo(gap, 0.5));
+    expect(
+      confirmFrame.rect.right - acceptRect.right,
+      closeTo(startPadding, 0.5),
+      reason: 'accept button starts at the confirmation content start',
+    );
+  }
+}
+
+void _expectDefaultActionShape(
+  ShapeBorder? shape,
+  ColorScheme scheme,
+  TextDirection direction,
+) {
+  final rounded = shape! as RoundedRectangleBorder;
+  expect(rounded.borderRadius.resolve(direction), BorderRadius.circular(16));
+  expect(rounded.side, BorderSide(color: scheme.outlineVariant));
+}
+
+void _expectDefaultConfirmationShape(
+  ShapeBorder? shape,
+  TextDirection direction,
+) {
+  final rounded = shape! as RoundedRectangleBorder;
+  expect(rounded.borderRadius.resolve(direction), BorderRadius.circular(20));
+  expect(rounded.side, BorderSide.none);
+}
+
+double _startInset(Rect inner, Rect outer, TextDirection direction) =>
+    direction == TextDirection.ltr
+    ? inner.left - outer.left
+    : outer.right - inner.right;
+
+double _endInset(Rect inner, Rect outer, TextDirection direction) =>
+    direction == TextDirection.ltr
+    ? outer.right - inner.right
+    : inner.left - outer.left;
+
+void _expectLookInsets(
+  Rect content,
+  Rect frame, {
+  required TextDirection direction,
+  required double start,
+  required double top,
+  required double end,
+  required double bottom,
+  required String reason,
+}) {
+  expect(
+    _startInset(content, frame, direction),
+    closeTo(start, 0.5),
+    reason: '$reason start',
+  );
+  expect(content.top - frame.top, closeTo(top, 0.5), reason: '$reason top');
+  expect(
+    _endInset(content, frame, direction),
+    closeTo(end, 0.5),
+    reason: '$reason end',
+  );
+  expect(
+    frame.bottom - content.bottom,
+    closeTo(bottom, 0.5),
+    reason: '$reason bottom',
+  );
+}
+
+class _FrameInfo {
+  const _FrameInfo(this.decoration, this.rect, this.rows, this.columns);
+
+  final ShapeDecoration decoration;
+  final Rect rect;
+  final List<Rect> rows;
+  final List<Rect> columns;
+
+  Rect? get widestRow => _widest(rows);
+  Rect? get widestColumn => _widest(columns);
+
+  static Rect? _widest(List<Rect> rects) {
+    if (rects.isEmpty) return null;
+    return rects.reduce((a, b) => b.width > a.width ? b : a);
+  }
+}
+
+_FrameInfo _frameOf(WidgetTester tester, Finder content) {
+  final rows = <Rect>[];
+  final columns = <Rect>[];
+  ShapeDecoration? decoration;
+  Rect? frameRect;
+  tester.element(content).visitAncestorElements((ancestor) {
+    final widget = ancestor.widget;
+    if (widget is DecoratedBox && widget.decoration is ShapeDecoration) {
+      final box = ancestor.renderObject as RenderBox?;
+      if (box != null && box.hasSize && box.size.width > 100) {
+        decoration = widget.decoration as ShapeDecoration;
+        frameRect = box.localToGlobal(Offset.zero) & box.size;
+        return false;
+      }
+    }
+    final box = ancestor.renderObject as RenderBox?;
+    if (box != null && box.hasSize) {
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (widget is Row) rows.add(rect);
+      if (widget is Column) columns.add(rect);
+    }
+    return true;
+  });
+  expect(decoration, isNotNull, reason: 'No block frame found for $content.');
+  expect(frameRect, isNotNull);
+  return _FrameInfo(decoration!, frameRect!, rows, columns);
+}
+
+Color _statusBackground(WidgetTester tester, String label) {
+  final finder = find.text(label);
+  Color? color;
+  tester.element(finder).visitAncestorElements((ancestor) {
+    final widget = ancestor.widget;
+    if (widget is ColoredBox) {
+      color = widget.color;
+      return false;
+    }
+    if (widget is DecoratedBox && widget.decoration is BoxDecoration) {
+      final boxColor = (widget.decoration as BoxDecoration).color;
+      if (boxColor != null) {
+        color = boxColor;
+        return false;
+      }
+    }
+    return true;
+  });
+  expect(color, isNotNull, reason: 'No status row background for "$label".');
+  return color!;
+}
+
+Color _statusTextColor(WidgetTester tester, String label) {
+  final style = tester.widget<Text>(find.text(label)).style;
+  expect(style?.color, isNotNull, reason: 'No status text color for "$label".');
+  return style!.color!;
+}
+
+Color? _effectiveTextColor(WidgetTester tester, Finder finder) {
+  final text = tester.widget<Text>(finder);
+  return text.style?.color ??
+      DefaultTextStyle.of(tester.element(finder)).style.color;
+}
+
+class _Resolved {
+  const _Resolved(this.styles, this.scheme);
+
+  final ResolvedChatStyles styles;
+  final ColorScheme scheme;
+}
+
+Future<_Resolved> _resolve(
+  WidgetTester tester, {
+  AgentChatTheme? view,
+  AgentChatTheme? extension,
+}) async {
+  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF00695C));
+  late _Resolved result;
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(colorScheme: scheme, extensions: [?extension]),
+      home: Builder(
+        builder: (outer) {
+          Widget capture = Builder(
+            builder: (context) {
+              result = _Resolved(resolveChatStyles(context), scheme);
+              return const SizedBox.shrink();
+            },
+          );
+          if (view != null) {
+            capture = AgentChatTheme.wrap(theme: view, child: capture);
+          }
+          return capture;
+        },
+      ),
+    ),
+  );
+  return result;
+}
+
+Color _defaultWaiting(ColorScheme scheme) => Color.alphaBlend(
+  scheme.onSurface.withValues(alpha: 0.22),
+  scheme.surfaceContainerLow,
+);
+
+void _expectDefaultActionPaddings(ResolvedChatStyles styles) {
+  expect(
+    styles.actionLivePadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+  );
+  expect(
+    styles.actionRowPadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+  );
+  expect(
+    styles.actionCardPadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+  );
 }
 
 class _StatefulCard extends StatefulWidget {

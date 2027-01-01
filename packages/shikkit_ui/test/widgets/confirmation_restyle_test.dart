@@ -29,14 +29,15 @@ void main() {
       expect(
         shape.borderRadius.resolve(TextDirection.ltr).topLeft,
         const Radius.circular(20),
-        reason: 'confirmationShape (radius 20) drives the card.',
+        reason: 'the default confirmation radius (20) drives the card.',
       );
       expect(
         decoration.shadows,
         isNotNull,
         reason: 'The pending confirmation floats at elevation 1.',
       );
-      // The card's inner rhythm is cardPadding, not the transcript padding.
+      // The card's inner rhythm is the confirmation block padding, not the
+      // transcript padding.
       final title = find.text(strings.confirmationTitle('Submit request'));
       final padding = tester.widget<Padding>(
         find.ancestor(of: title, matching: find.byType(Padding)).first,
@@ -61,31 +62,44 @@ void main() {
       );
     });
 
-    testWidgets('a host confirmationShape override wins over the notch', (
-      tester,
-    ) async {
-      const host = AgentChatTheme(confirmationShape: StadiumBorder());
-      final chat = await _pumpPending(tester, chatTheme: host);
-      addTearDown(chat.controller!.dispose);
+    testWidgets(
+      'a host confirmationBlock borderRadius override wins over the default',
+      (tester) async {
+        const host = AgentChatTheme(
+          confirmationBlock: ChatBlockStyle(
+            borderRadius: BorderRadius.all(Radius.circular(28)),
+          ),
+        );
+        final chat = await _pumpPending(tester, chatTheme: host);
+        addTearDown(chat.controller!.dispose);
 
-      expect(cardDecorationOf(tester).shape, same(host.confirmationShape));
-    });
+        final shape = cardDecorationOf(tester).shape as RoundedRectangleBorder;
+        expect(
+          shape.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(28),
+        );
+      },
+    );
 
-    testWidgets('a host cardShape override re-shapes the confirmation card', (
-      tester,
-    ) async {
-      // The radius-20 notch is a default: a host that re-shapes `cardShape`
-      // expects every card, this one included, to follow.
-      const host = AgentChatTheme(
-        cardShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(4)),
-        ),
-      );
-      final chat = await _pumpPending(tester, chatTheme: host);
-      addTearDown(chat.controller!.dispose);
+    testWidgets(
+      'an action block radius leaves the confirmation at the default shape',
+      (tester) async {
+        const host = AgentChatTheme(
+          actionBlock: ChatBlockStyle(
+            borderRadius: BorderRadius.all(Radius.circular(4)),
+          ),
+        );
+        final chat = await _pumpPending(tester, chatTheme: host);
+        addTearDown(chat.controller!.dispose);
 
-      expect(cardDecorationOf(tester).shape, host.cardShape);
-    });
+        final shape = cardDecorationOf(tester).shape as RoundedRectangleBorder;
+        expect(
+          shape.borderRadius.resolve(TextDirection.ltr),
+          BorderRadius.circular(20),
+        );
+        expect(shape.side, BorderSide.none);
+      },
+    );
   });
 
   group('decision controls', () {
@@ -128,7 +142,7 @@ void main() {
         button.style?.side?.resolve(const <WidgetState>{}),
         BorderSide(color: scheme.outline),
       );
-      // The reject ink is the re-pointed rejectColor (onSurface), not error.
+      // The reject ink is the scheme onSurface, not error.
       expect(
         DefaultTextStyle.of(
           tester.element(find.text(strings.rejectLabel)),

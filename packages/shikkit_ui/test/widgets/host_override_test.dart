@@ -2,6 +2,10 @@ import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+// Internal resolver, hidden from the package export.
+// ignore: implementation_imports
+import 'package:shikkit_ui/src/theme/agent_chat_theme.dart'
+    show ResolvedChatStyles, resolveChatStyles;
 
 import '../support/chat_harness.dart';
 
@@ -50,14 +54,14 @@ void main() {
       userBubbleColor: Color(0xFF111111),
       userTextColor: Color(0xFF121212),
       assistantBubbleColor: Color(0xFF131313),
-      cardColor: Color(0xFF141414),
-      rejectColor: Color(0xFF151515),
+      actionBlock: ChatBlockStyle(
+        backgroundColor: Color(0xFF141414),
+        borderRadius: BorderRadius.all(Radius.circular(3)),
+      ),
+      statusWaitingSurface: Color(0xFF151515),
       thinkingColor: Color(0xFF161616),
       bubbleShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(8)),
-      ),
-      cardShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(3)),
       ),
       chipShape: StadiumBorder(),
       composerDecoration: InputDecoration(fillColor: Color(0xFF171717)),
@@ -69,11 +73,10 @@ void main() {
     expect(resolved.userBubbleColor, host.userBubbleColor);
     expect(resolved.userTextColor, host.userTextColor);
     expect(resolved.assistantBubbleColor, host.assistantBubbleColor);
-    expect(resolved.cardColor, host.cardColor);
-    expect(resolved.rejectColor, host.rejectColor);
+    expect(resolved.actionBlock, host.actionBlock);
+    expect(resolved.statusWaitingSurface, host.statusWaitingSurface);
     expect(resolved.thinkingColor, host.thinkingColor);
     expect(resolved.bubbleShape, host.bubbleShape);
-    expect(resolved.cardShape, host.cardShape);
     expect(resolved.chipShape, host.chipShape);
     expect(resolved.composerDecoration, host.composerDecoration);
     expect(resolved.padding, host.padding);
@@ -108,8 +111,9 @@ void main() {
       jumpOn: Color(0xFF423333),
       // Shapes.
       tailRadius: 3,
-      confirmationShape: RoundedRectangleBorder(
+      confirmationBlock: ChatBlockStyle(
         borderRadius: BorderRadius.all(Radius.circular(21)),
+        padding: EdgeInsets.symmetric(horizontal: 25, vertical: 13),
       ),
       statusShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(22)),
@@ -119,7 +123,6 @@ void main() {
       ),
       // Spacing.
       bubblePadding: EdgeInsets.symmetric(horizontal: 24, vertical: 11),
-      cardPadding: EdgeInsets.symmetric(horizontal: 25, vertical: 13),
       chipPadding: EdgeInsets.symmetric(horizontal: 26),
       composerPadding: EdgeInsets.symmetric(horizontal: 27, vertical: 9),
       statusPadding: EdgeInsets.symmetric(horizontal: 28, vertical: 10),
@@ -156,11 +159,10 @@ void main() {
     expect(resolved.jumpSurface, host.jumpSurface);
     expect(resolved.jumpOn, host.jumpOn);
     expect(resolved.tailRadius, host.tailRadius);
-    expect(resolved.confirmationShape, host.confirmationShape);
+    expect(resolved.confirmationBlock, host.confirmationBlock);
     expect(resolved.statusShape, host.statusShape);
     expect(resolved.actionTileShape, host.actionTileShape);
     expect(resolved.bubblePadding, host.bubblePadding);
-    expect(resolved.cardPadding, host.cardPadding);
     expect(resolved.chipPadding, host.chipPadding);
     expect(resolved.composerPadding, host.composerPadding);
     expect(resolved.statusPadding, host.statusPadding);
@@ -189,12 +191,16 @@ void main() {
       scheme,
     );
 
+    final styles = await _resolveHostStyles(
+      tester,
+      const AgentChatTheme(),
+      scheme,
+    );
+
     // Re-pointed fields all derive from the host scheme.
     expect(resolved.userBubbleColor, scheme.primary);
     expect(resolved.userTextColor, scheme.onPrimary);
     expect(resolved.assistantBubbleColor, scheme.surfaceContainerHigh);
-    expect(resolved.cardColor, scheme.surfaceContainerLow);
-    expect(resolved.rejectColor, scheme.onSurface);
     expect(resolved.thinkingColor, scheme.primary);
     expect(
       resolved.bubbleShape,
@@ -202,13 +208,18 @@ void main() {
         borderRadius: BorderRadiusDirectional.all(Radius.circular(20)),
       ),
     );
+    expect(styles.actionBackground, scheme.surfaceContainerLow);
+    expect(styles.confirmationBackground, scheme.surfaceContainerLow);
     expect(
-      resolved.cardShape,
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
+      styles.reject!.foregroundColor!.resolve(const <WidgetState>{}),
+      scheme.onSurface,
     );
+    final actionShape = styles.actionShape! as RoundedRectangleBorder;
+    expect(
+      actionShape.borderRadius.resolve(TextDirection.ltr),
+      BorderRadius.circular(16),
+    );
+    expect(actionShape.side, BorderSide(color: scheme.outlineVariant));
     expect(
       resolved.chipShape,
       StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
@@ -284,6 +295,32 @@ Future<AgentChatTheme> _resolveHostTheme(
         child: Builder(
           builder: (context) {
             resolved = AgentChatTheme.of(context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    ),
+  );
+  return resolved;
+}
+
+Future<ResolvedChatStyles> _resolveHostStyles(
+  WidgetTester tester,
+  AgentChatTheme host, [
+  ColorScheme? scheme,
+]) async {
+  late ResolvedChatStyles resolved;
+  await tester.pumpWidget(
+    Theme(
+      data: ThemeData(
+        colorScheme:
+            scheme ?? ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4)),
+      ),
+      child: AgentChatTheme.wrap(
+        theme: host,
+        child: Builder(
+          builder: (context) {
+            resolved = resolveChatStyles(context);
             return const SizedBox.shrink();
           },
         ),
