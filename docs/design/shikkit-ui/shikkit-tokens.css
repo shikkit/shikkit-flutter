@@ -12,10 +12,10 @@
   --ak-user-text:         var(--md-on-primary);              /* userTextColor */
   --ak-assistant-bubble:  var(--md-surface-container-high);  /* assistantBubbleColor */
   --ak-assistant-text:    var(--md-on-surface);              /* assistantTextColor */
-  --ak-card:              var(--md-surface-container-low);   /* cardColor (old); actionBlock / confirmationBlock backgroundColor fallback */
-  --ak-accept:            var(--md-primary);                 /* acceptColor (old); confirmationButtons.accept + statusRunningSurface fallback */
+  --ak-card:              var(--md-surface-container-low);   /* actionBlock.backgroundColor / confirmationBlock.backgroundColor */
+  --ak-accept:            var(--md-primary);                 /* confirmationButtons.accept / statusRunningSurface */
   --ak-on-accept:         var(--md-on-primary);
-  --ak-reject:            var(--md-on-surface);              /* rejectColor (old, fg + outline); confirmationButtons.reject + statusWaitingSurface fallback */
+  --ak-reject:            var(--md-on-surface);              /* confirmationButtons.reject / statusWaitingSurface */
   --ak-reject-outline:    var(--md-outline);
   --ak-thinking:          var(--md-primary);                 /* thinkingColor */
   --ak-error:             var(--md-error);                   /* errorColor */
@@ -79,8 +79,8 @@
   /* ---- shape: radius per surface (dp) -------------------------------- */
   --ak-r-bubble:   20px;    /* bubbleShape */
   --ak-r-tail:      6px;    /* spine / tail corner, aligned side */
-  --ak-r-card:     16px;    /* cardShape (old) · actionBlock borderRadius default */
-  --ak-r-confirm:  20px;    /* confirmationShape (old) · confirmationBlock borderRadius default */
+  --ak-r-card:     16px;    /* actionBlock.borderRadius */
+  --ak-r-confirm:  20px;    /* confirmationBlock.borderRadius */
   --ak-r-chip:    999px;    /* chipShape (stadium) */
   --ak-r-field:    28px;    /* composerDecoration */
   --ak-r-strip:    16px;    /* (new) statusShape */
@@ -95,7 +95,7 @@
   --ak-gap-tight:   2px;   /* (new) inside a time-group */
   --ak-pad-transcript: 16px;                /* padding (phone). 24 at >= 600dp */
   --ak-pad-bubble:     10px 16px;           /* (new) bubblePadding */
-  --ak-pad-card:       12px 16px;           /* (new) cardPadding */
+  --ak-pad-card:       12px 16px;           /* confirmationBlock.padding */
   --ak-pad-action:      8px 16px 12px;      /* actionBlock.padding · live group / restored card */
   --ak-pad-action-row:  8px 16px;           /* actionBlock.padding · restored row */
   --ak-pad-composer:    8px 12px 12px;      /* (new) composerPadding */

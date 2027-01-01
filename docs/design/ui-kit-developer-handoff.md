@@ -27,7 +27,7 @@ Design section → current file (under `packages/shikkit_ui/lib/src/`).
 | 2 | Bubbles | `view/message_bubble.dart` | Role-differentiated geometry via the **tail rule** (below), `createdAt`-based time-grouping with tight gap inside a group, bubble max width 560, timestamps as caption row. Text stays `SelectableText` with per-message BiDi detection. |
 | 3 | Streaming affordances | `view/message_bubble.dart` | Typing dots while `thinking` (before first delta), blended caret while streaming, token-chunk fade-in. Terminal markers ("Stopped"/"Incomplete"/"Truncated") become a distinct caption+icon meta row inside the bubble, not appended body text. |
 | 4 | Action cards | `view/action_card.dart` | Status icon + tone from an icon-derived container pair (3 pairs rotating by action — breaks the "identical gray rows" problem), running state = spinner/shimmer, succeeded/failed/declined glyph+color, radius 10 tiles. Adjacent action entries may render as one visually grouped "chain" container (grouping of consecutive `ActionEntry` rows is presentation only — entry order untouched). |
-| 5 | Confirmation card | `view/confirmation_card.dart` | One radius notch above `cardShape` (radius 20), header/body/actions rhythm per the design's padding table, **filled primary Approve** (48 dp) + tonal secondary Reject, status chip as a live region after resolution, disabled controls dim (not hidden), argument values bidi-isolated (wrap in U+2068…U+2069). All current copy sources and gating rules unchanged (§8). |
+| 5 | Confirmation card | `view/confirmation_card.dart` | One radius notch above the action block (radius 20), header/body/actions rhythm per the design's padding table, **filled primary Approve** (48 dp) + tonal secondary Reject, status chip as a live region after resolution, disabled controls dim (not hidden), argument values bidi-isolated (wrap in U+2068…U+2069). All current copy sources and gating rules unchanged (§8). |
 | 6 | Status banner → status strip | `view/status_banner.dart`, `view/agent_chat_view.dart` | Remove the full-width solid slab. Replace with a slim elevated strip using container pairs (`errorContainer`, `tertiaryContainer`, `secondaryContainer`) that appears only for **error (with Retry) / budget exceeded / signed out**, plus inline presence in the transcript (typing dots) for thinking/responding/runningAction/awaitingConfirmation. The strip inherits the banner's `Semantics(liveRegion)` role and the Retry action. |
 | 7 | Composer | `view/composer.dart` | Filled field, radius 28, no border at rest, 2 dp primary focus ring, 48 dp circular send button (icon, not text), Send⇄Stop as a crossfade inside the same fixed-size slot (no layout shift), send disabled for empty/whitespace, hidden when budget exhausted — all current semantics. |
 | 8 | Quick replies | `view/quick_reply_bar.dart` | `StadiumBorder` with hairline, 40 dp chips + 4 dp invisible inset (48 dp target), disabled during runs, horizontally scrollable. |
@@ -53,11 +53,11 @@ All optional fields, so this is API-non-breaking (it is a **visual** breaking ch
 |---|---|---|
 | `userBubbleColor` / `userTextColor` | `primaryContainer` / `onPrimaryContainer` | `primary` / `onPrimary` |
 | `assistantBubbleColor` | `surfaceContainerHighest` | `surfaceContainerHigh` |
-| `cardColor` | `surface` | `surfaceContainerLow` |
-| `rejectColor` | `error` | `onSurface` (Reject is tonal-secondary, not alarm-red) |
+| `actionBlock.backgroundColor` / `confirmationBlock.backgroundColor` | `surface` | `surfaceContainerLow` |
+| `confirmationButtons.reject` | `error` | `onSurface` (Reject is tonal-secondary, not alarm-red) |
 | `thinkingColor` | `secondary` | `primary` |
 | `bubbleShape` | radius 16 uniform | radius 20 directional (tail derived) |
-| `cardShape` | radius 12 | radius 16 + `outlineVariant` hairline side |
+| `actionBlock.borderColor` / `actionBlock.borderRadius` | radius 12 | radius 16 + `outlineVariant` hairline side |
 | `chipShape` | `StadiumBorder()` | `StadiumBorder(side: outlineVariant)` |
 | `composerDecoration` | filled `surfaceContainerHighest`, `OutlineInputBorder` | filled `surfaceContainerHigh`, radius 28 borderless, 2 dp primary focus border |
 | `padding` | `EdgeInsets.all(16)` | `EdgeInsetsDirectional.symmetric(h16, v8)` (transcript) |
@@ -70,8 +70,8 @@ Design principles to preserve: **solid primary only ever appears on the user's b
 Add to `AgentChatTheme` (plus `copyWith`, `lerp`, `==`, `hashCode`), each with a derived default so nothing is required:
 
 - **Colour:** `statusErrorSurface/On` (`errorContainer/onErrorContainer`), `statusBudgetSurface/On` (`tertiaryContainer/onTertiaryContainer`), `statusAuthSurface/On` (`secondaryContainer/onSecondaryContainer`), `hairlineColor` (`outlineVariant`), `actionToneColors` (primary/secondary/tertiary container pairs), `avatarBackground/Foreground` (`surfaceContainerHighest`/`primary`), `codeBackground` (`surfaceContainer`), `jumpSurface/On` (`surfaceContainerHighest`/`onSurface`)
-- **Shape:** `tailRadius` (6), `confirmationShape` (radius 20), `statusShape` (16), `actionTileShape` (10)
-- **Spacing:** `bubblePadding` (h16 v10), `cardPadding` (h16 v12), `chipPadding` (h16), `composerPadding`, `statusPadding`, `tightGap` (2), `maxContentWidth` (720), `bubbleMaxWidth` (560)
+- **Shape:** `tailRadius` (6), `confirmationBlock.borderRadius` (20), `statusShape` (16), `actionTileShape` (10)
+- **Spacing:** `bubblePadding` (h16 v10), `confirmationBlock.padding` (h16 v12), `chipPadding` (h16), `composerPadding`, `statusPadding`, `tightGap` (2), `maxContentWidth` (720), `bubbleMaxWidth` (560)
 - **Elevation:** `confirmationElevation` (1), `statusElevation` (1), `jumpElevation` (2), `shadowColor` (`colorScheme.shadow`)
 - **Typography:** `titleStyle` (`titleMedium`), `bodyStyle` (`bodyMedium`), `codeStyle` (monospace 13/20), `emptyTitleStyle` (`headlineSmall`)
 - **Motion:** `motion` (`AgentChatMotion`: fast 150 ms / base 200 ms / emphasis 300 ms; `Easing.emphasizedDecelerate` enter, `Easing.emphasizedAccelerate` exit, `Easing.standard`), `respectDisableAnimations` (true)
@@ -166,16 +166,16 @@ Default paddings (`EdgeInsetsDirectional`, start/top/end/bottom):
 | Action block, live action group | 16, 8, 16, 12 |
 | Action block, restored row | 16, 8, 16, 8 |
 | Action block, restored result card with caption | 16, 8, 16, 12 |
-| Confirmation block | `cardPadding` (default 16, 12) |
+| Confirmation block | 16, 12 |
 
 The 8 dp above and below a divider between consecutive actions does not change when the block padding changes.
 
 ### 10.2 Shape rule
 
-For each block, resolution order is new setting → old setting → default:
+For each block, resolution order is new setting → default:
 
-- **Background:** block `backgroundColor`, else the old `cardColor`.
-- **Shape:** if the block sets `borderColor` or `borderRadius`, the shape is a `RoundedRectangleBorder` with the new radius (or 16 for actions / 20 for the confirmation) and a 1 dp side in the new `borderColor` if set; otherwise the default side (`outlineVariant` for actions, no side for the confirmation). If neither is set, the resolved old `cardShape` (actions) or `confirmationShape` (confirmation) is used as the same instance.
+- **Background:** block `backgroundColor`, else `surfaceContainerLow`.
+- **Shape:** if the block sets `borderColor` or `borderRadius`, the shape is a `RoundedRectangleBorder` with the new radius (or 16 for actions / 20 for the confirmation) and a 1 dp side in the new `borderColor` if set; otherwise the default side (`outlineVariant` for actions, no side for the confirmation). When neither is set, the block keeps its default shape (radius 16 with an `outlineVariant` side for actions; radius 20 with no side for the confirmation).
 - **“No container”:** `backgroundColor` and shape are both null; padding still applies.
 
 ### 10.3 Confirmation buttons
@@ -183,7 +183,7 @@ For each block, resolution order is new setting → old setting → default:
 `AgentChatTheme.confirmationButtons` (`ConfirmationButtonsStyle`) takes a `ButtonStyle?` for `accept`, one for `reject`, and a `ConfirmationButtonsLayout`: `sideBySide` (default), `stacked`, or `fullWidth`.
 
 - The kit keeps drawing the `TextButton`s and owns their text, their order (accept first in the reading direction, or on top when stacked) and the decision. A style's `backgroundBuilder` and `foregroundBuilder` are not applied, so a style cannot replace the label.
-- With no app style the buttons look exactly as before: accept is filled with the accept color and an `onPrimary` label; reject is outlined in `outline` with `rejectColor` text; minimum 48×48. The old `acceptColor` keeps today's label color.
+- With no app style the buttons look exactly as before: accept is filled with `primary` and an `onPrimary` label; reject is outlined in `outline` with `onSurface` text; minimum 48×48.
 - With an app style, every visual state property resolves as app (states without `disabled`) → kit (states without `disabled`). The app's disabled-state values are never read, so after a decision both buttons keep their enabled look dimmed to 55% opacity, ignore taps and are announced as disabled by screen readers. `mouseCursor` resolves with the real states.
 - When the app gives a background and no foreground for a state, the text color keeps the kit color if its contrast against the composited background reaches 4.5:1, otherwise black or white (whichever is higher). The background is composited over the confirmation block background, if any, over `colorScheme.surface`. A foreground the developer sets is used as given.
 - Each button sits in a `MergeSemantics` → touch target → `TextButton` wrapper whose accessible and layout area is at least 48×48 under any style, including a 20×20 `fixedSize`, compact density and `shrinkWrap`. Taps in the margin around the drawn button go to that button. On compact-density or shrink-wrapped platforms the button row grows from 40 to 48 dp high; the drawn buttons do not change.
@@ -193,22 +193,7 @@ For each block, resolution order is new setting → old setting → default:
 
 The routine status row (thinking, responding, running action, waiting for confirmation) has its own settings:
 
-- `statusRunningSurface` — background of the running row and the held “action finished” line; default `acceptColor`.
-- `statusWaitingSurface` — background of the waiting row; default `alphaBlend(rejectColor 22%, cardColor)`.
+- `statusRunningSurface` — background of the running row and the held “action finished” line; default `primary`.
+- `statusWaitingSurface` — background of the waiting row; default `alphaBlend(onSurface 22%, surfaceContainerLow)`.
 - `statusWaitingOn` — text and dot color of the waiting row; default `labelStyle.color`, then `onSurface`.
 - `statusRowBorderRadius` — one corner radius for thinking, responding, running and waiting, on one or two lines; default zero (square). It never changes the error, budget or sign-in strips. The row's content is not clipped to the radius.
-
-### 10.5 Moving from the old settings
-
-Each old setting below is deprecated and removed in a later release:
-
-| Old setting | Replacement |
-|---|---|
-| `cardColor` | `actionBlock.backgroundColor`, `confirmationBlock.backgroundColor`, `statusWaitingSurface` |
-| `cardShape` | `borderColor` and `borderRadius` of `actionBlock` and `confirmationBlock` |
-| `cardPadding` | `confirmationBlock.padding` |
-| `confirmationShape` | `confirmationBlock.borderColor` and `confirmationBlock.borderRadius` |
-| `acceptColor` | `confirmationButtons.accept`, `statusRunningSurface` |
-| `rejectColor` | `confirmationButtons.reject`, `statusWaitingSurface` |
-
-Shapes that are not rounded rectangles, and borders thicker than 1 dp, cannot be reproduced with the new settings and stay on the old option until it is removed. `confirmationElevation`, `shadowColor`, `hairlineColor` and `titleStyle` are not deprecated. When both an old and a new setting cover the same value, the new setting wins; old settings keep applying where no new one replaces them.
