@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.17.0
+  shikkit_core: ^1.18.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
@@ -416,7 +416,7 @@ All savings token figures are estimates (characters ÷ 4), including `prefixReus
 
 `AgentLimits` caps each turn: `maxSteps` model calls at most (5 by default), and `maxResponseTokens` as the completion cap.
 
-- **Empty reply.** A reply with no action call and no text, or only white space, is a failure: the turn ends with `TurnStopReason.providerError`, `failure.kind` `ProviderFailureKind.unavailable`, and the message `The assistant service is unavailable right now. Please try again later.`, which the chat UI shows with Retry. The history is unchanged, the call is counted in usage, and `failure.relayRequestId` carries the relay's request id when there is one. White space alone produces no text events. Calling `continueTurn` after a finished action asks the model again without running the action a second time. A reply cut at the output limit keeps its text and ends with `[Response truncated: the model hit its output token limit.]`.
+- **Empty reply.** A reply with no action call and no text, or only white space, is a failure: the turn ends with `TurnStopReason.providerError`, `failure.kind` `ProviderFailureKind.unavailable`, and `failure.emptyReply` saying why. `EmptyReplyReason.cut` means the reply ended by the length limit, `EmptyReplyReason.filtered` means the provider blocked it, and `EmptyReplyReason.other` is any other end or none given. The message is `The assistant can't answer this message. Try asking in a different way.` for `filtered`, and `The assistant couldn't finish its reply. Please try again.` for `cut` and `other`; the chat UI shows it with Retry. Every other failure has `failure.emptyReply` null and the same message as before. A developer who often sees `cut` can raise `MAX_OUTPUT_TOKENS` at the relay or lower the model's thinking with `REASONING_EFFORT`. The history is unchanged, the call is counted in usage, and `failure.relayRequestId` carries the relay's request id when there is one. White space alone produces no text events. Calling `continueTurn` after a finished action asks the model again without running the action a second time. A reply cut at the output limit keeps its text and ends with `[Response truncated: the model hit its output token limit.]`.
 - **Last step.** When `maxSteps` is more than 1, the last allowed call still offers the same tools but with `tool_choice: none` (`ModelRequest.actionsAllowed: false`), so the model answers instead of asking for another action. An action asked for in that call is not run, needs no confirmation, emits no action events, and the turn ends with `TurnStopReason.maxSteps`. Text in that reply stays in the chat and history. With `maxSteps: 1` the only call may ask for an action.
 - **Reply limit.** `AgentLimits.maxResponseTokens` defaults to 4096. In direct mode `max_tokens` is sent with every chat request, the limit or 4096 when none was set. In proxy mode with `OpenAiCompatibleProvider`, `max_tokens` is sent only when the developer set `maxResponseTokens` (even to 4096); otherwise it is left out and the relay's ceiling (`MAX_OUTPUT_TOKENS`, 4096 by default) applies. The background summary request always asks for 1024. When no limit is set, `ConversationBudgetGuard` projects the reply at 4096 tokens; set `maxResponseTokens` to project a different figure.
 

@@ -30,6 +30,7 @@ export 'src/provider/openai_compatible_provider.dart'
 export 'src/provider/provider_config.dart';
 export 'src/provider/provider_failure.dart'
     show
+        EmptyReplyReason,
         ProviderFailure,
         ProviderFailureKind,
         classifyHttpFailure,

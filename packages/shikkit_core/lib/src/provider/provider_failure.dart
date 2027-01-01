@@ -14,6 +14,18 @@ enum ProviderFailureKind {
   unavailable,
 }
 
+/// Why a turn that ended on an empty reply ended empty.
+enum EmptyReplyReason {
+  /// The reply ended by the length limit.
+  cut,
+
+  /// The reply was blocked by the provider.
+  filtered,
+
+  /// Any other end, or none given.
+  other,
+}
+
 /// Classified provider failure. Safe fields for the host; [detail] is not.
 final class ProviderFailure {
   /// Creates a classified failure.
@@ -24,6 +36,7 @@ final class ProviderFailure {
   /// [relayRequestId] is set by the kit's own provider, on a failure that
   /// came after the relay had begun to answer. [noAnswer] is set by the
   /// kit's own provider when the call failed before any answer began.
+  /// [emptyReply] is set by the kit on a turn that ended on an empty reply.
   const ProviderFailure(
     this.kind, {
     this.resetAt,
@@ -31,6 +44,7 @@ final class ProviderFailure {
     this.detail = '',
     this.relayRequestId,
     this.noAnswer = false,
+    this.emptyReply,
   });
 
   /// Which failure the host should handle.
@@ -59,6 +73,13 @@ final class ProviderFailure {
   /// unreadable answer, a failure while reading the body or stream, and
   /// for any other provider.
   final bool noAnswer;
+
+  /// Why the turn ended on an empty reply.
+  ///
+  /// Set only by the kit on a turn that ended on an empty reply, with no
+  /// action call and no content. Null otherwise, including every other
+  /// failure.
+  final EmptyReplyReason? emptyReply;
 }
 
 /// Maps an HTTP error to a [ProviderFailure].

@@ -124,6 +124,7 @@ void main() {
       );
       final error = await failedComplete(providerFor(client));
       expect(error.failure.noAnswer, isTrue);
+      expect(error.failure.emptyReply, isNull);
 
       final streamed = await failedStream(
         providerFor(
@@ -133,6 +134,7 @@ void main() {
         ),
       );
       expect(streamed.failure.noAnswer, isTrue);
+      expect(streamed.failure.emptyReply, isNull);
     });
 
     test('true for a TLS handshake failure before response headers', () async {
@@ -144,6 +146,7 @@ void main() {
       );
       expect(error.failure.kind, ProviderFailureKind.unavailable);
       expect(error.failure.noAnswer, isTrue);
+      expect(error.failure.emptyReply, isNull);
       expect(error.cause, same(failure));
 
       final streamed = await failedStream(
@@ -151,6 +154,7 @@ void main() {
       );
       expect(streamed.failure.kind, ProviderFailureKind.unavailable);
       expect(streamed.failure.noAnswer, isTrue);
+      expect(streamed.failure.emptyReply, isNull);
       expect(streamed.cause, same(failure));
     });
 
@@ -163,6 +167,7 @@ void main() {
         ),
       );
       expect(error.failure.noAnswer, isTrue);
+      expect(error.failure.emptyReply, isNull);
 
       final pendingStream = Completer<http.StreamedResponse>();
       final streamed = await failedStream(
@@ -172,6 +177,7 @@ void main() {
         ),
       );
       expect(streamed.failure.noAnswer, isTrue);
+      expect(streamed.failure.emptyReply, isNull);
     });
 
     test('false for a token failure', () async {
@@ -187,6 +193,7 @@ void main() {
       final error = await failedComplete(provider);
       expect(error.failure.kind, ProviderFailureKind.unauthenticated);
       expect(error.failure.noAnswer, isFalse);
+      expect(error.failure.emptyReply, isNull);
     });
 
     test('false for HTTP errors and unreadable answers', () async {
@@ -195,6 +202,7 @@ void main() {
       );
       expect(httpError.failure.statusCode, 500);
       expect(httpError.failure.noAnswer, isFalse);
+      expect(httpError.failure.emptyReply, isNull);
 
       final streamError = await failedStream(
         providerFor(
@@ -208,12 +216,14 @@ void main() {
       );
       expect(streamError.failure.statusCode, 503);
       expect(streamError.failure.noAnswer, isFalse);
+      expect(streamError.failure.emptyReply, isNull);
 
       final unreadable = await failedComplete(
         providerFor(MockClient((_) async => http.Response('not json', 200))),
       );
       expect(unreadable.failure.kind, ProviderFailureKind.unavailable);
       expect(unreadable.failure.noAnswer, isFalse);
+      expect(unreadable.failure.emptyReply, isNull);
 
       final unreadableStream = await failedStream(
         providerFor(
@@ -226,6 +236,7 @@ void main() {
         ),
       );
       expect(unreadableStream.failure.noAnswer, isFalse);
+      expect(unreadableStream.failure.emptyReply, isNull);
     });
 
     test('false for an error-body timeout after headers', () async {
@@ -240,6 +251,7 @@ void main() {
       expect(error.message, 'Provider request timed out.');
       expect(error.failure.kind, ProviderFailureKind.unavailable);
       expect(error.failure.noAnswer, isFalse);
+      expect(error.failure.emptyReply, isNull);
       await stalledBody.close();
     });
 
@@ -264,6 +276,7 @@ void main() {
         );
         final error = await failedStream(provider);
         expect(error.failure.noAnswer, isFalse);
+        expect(error.failure.emptyReply, isNull);
         expect(error.failure.relayRequestId, 'relay-1');
       },
     );
@@ -301,6 +314,75 @@ void main() {
       await subscription.cancel();
 
       expect(events, isEmpty);
+    });
+  });
+
+  group('ProviderFailure.emptyReply', () {
+    test('EmptyReplyReason has exactly cut, filtered and other', () {
+      expect(EmptyReplyReason.values, [
+        EmptyReplyReason.cut,
+        EmptyReplyReason.filtered,
+        EmptyReplyReason.other,
+      ]);
+    });
+
+    test('defaults to null and is carried when set', () {
+      const plain = ProviderFailure(ProviderFailureKind.unavailable);
+      expect(plain.emptyReply, isNull);
+
+      for (final reason in EmptyReplyReason.values) {
+        final failure = ProviderFailure(
+          ProviderFailureKind.unavailable,
+          emptyReply: reason,
+        );
+        expect(failure.emptyReply, reason);
+      }
+    });
+
+    test('is null on HTTP failures, including sign-in and usage limit', () {
+      final signIn = classifyHttpFailure(
+        statusCode: 401,
+        body: '{"error":{"message":"sign in"}}',
+        headers: const {},
+        mode: ProviderMode.proxy,
+      );
+      expect(signIn.kind, ProviderFailureKind.unauthenticated);
+      expect(signIn.emptyReply, isNull);
+
+      final limit = classifyHttpFailure(
+        statusCode: 429,
+        body: '{"error":{"code":"usage_limit_reached"}}',
+        headers: const {'Retry-After': '60'},
+        mode: ProviderMode.proxy,
+      );
+      expect(limit.kind, ProviderFailureKind.limitReached);
+      expect(limit.emptyReply, isNull);
+
+      final serverError = classifyHttpFailure(
+        statusCode: 500,
+        body: 'down',
+        headers: const {},
+        mode: ProviderMode.direct,
+      );
+      expect(serverError.kind, ProviderFailureKind.unavailable);
+      expect(serverError.emptyReply, isNull);
+    });
+
+    test('is null on error frames', () {
+      final limit = classifyErrorFrame({
+        'error': {
+          'code': 'usage_limit_reached',
+          'reset_at': '2026-10-19T00:00:00Z',
+        },
+      });
+      expect(limit.kind, ProviderFailureKind.limitReached);
+      expect(limit.emptyReply, isNull);
+
+      final other = classifyErrorFrame({
+        'error': {'message': 'bad'},
+      });
+      expect(other.kind, ProviderFailureKind.unavailable);
+      expect(other.emptyReply, isNull);
     });
   });
 }

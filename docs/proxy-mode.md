@@ -28,12 +28,12 @@ Use `ProviderConfig.proxy` for a shipped app. The app sends the signed-in user's
 | Limit | Direct | Proxy |
 |---|---|---|
 | `AgentLimits.maxSteps` | Advisory. A modified client, or anyone who extracted the key, calls the provider without this cap. | Still applied in the app, on top of the backend limits. |
-| `AgentLimits.maxResponseTokens` | Advisory. It is the `max_tokens` the app asks for (4096 when unset). A caller with the key can ask for more. | Still applied in the app. With the kit's own provider it is sent as `max_tokens` only when the developer set it; when unset the request carries no `max_tokens` and the relay's ceiling applies. The backend also clamps `max_tokens` to its own ceiling. |
+| `AgentLimits.maxResponseTokens` | Advisory. It is the reply limit the app asks for (`max_tokens`, 4096 when unset). A caller with the key can ask for more. | Still applied in the app. With the kit's own provider it is sent as `max_tokens` only when the developer set it; when unset the request carries no `max_tokens` and the relay's ceiling applies. The backend also clamps the reply limit to its own ceiling. |
 | `ConversationBudgetGuard` | Advisory. It stops this process. It does not stop another client that has the key. | Still applied in the app. The backend's per-user window is the limit that survives a reinstall. |
 | Per-user limit across sessions and devices | Not available. The key is the account. | Enforced. The allowance is keyed on the verified user id, so a second device shares the same window. |
 | Kill switch | Not available. | Enforced. `KILL_SWITCH` or `KILL_SWITCH_FILE` refuses new chat requests before any provider call. |
 | Model | The app's `model` is what the provider sees. | The reference backend ignores the client's `model` and uses `MODEL`. |
-| `max_tokens` clamp | Whatever the app sends. | The backend clamps the value to `MAX_OUTPUT_TOKENS`, and uses that ceiling when the request sends no `max_tokens`. |
+| `max_tokens` clamp | Whatever the app sends. | The backend clamps the reply limit to `MAX_OUTPUT_TOKENS`, and uses that ceiling when the request sends no `max_tokens`. |
 | Concurrency | Not available. | Enforced. Over `MAX_CONCURRENT_PER_USER`, the backend returns `too_many_requests`, which the app treats as unavailable. |
 
 ## Reference backend
@@ -56,13 +56,13 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 | `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
-| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on `max_tokens`, and the limit used when a request sends none. |
+| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on the reply limit, and the limit used when a request sends none. |
 | `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
 | `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
-| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. |
+| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. Set it to at least the largest `AgentLimits.maxSteps` of your apps minus one. |
 | `TURN_GRACE_SECONDS` | no | `120` | How long after that message they are accepted. |
 | `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
 | `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
@@ -232,6 +232,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 | `TurnStopReason.limitReached` | `failure.kind` is `ProviderFailureKind.limitReached`. This user is at or over the backend window. `failure.resetAt` is the UTC end of that window when the backend sent one. | Show `userMessage`. Do not retry until `resetAt`. Do not treat this as a transport error. |
 | `TurnStopReason.unauthenticated` | The backend rejected the token after the one refresh, `tokenProvider` or `refreshToken` failed, or (on a stream) the user is signed out. `send` throws `AgentUnauthenticatedException` when `isAuthenticated` is false, instead of returning this reason. | Send the user to sign in. A new token is required. Retrying with the same token will fail again. |
 | `TurnStopReason.providerError` with `failure.kind` of `ProviderFailureKind.unavailable` | The backend or the provider cannot complete the call: kill switch, concurrency cap, upstream failure, a body the backend refused, or a status the app does not recognize. `failure` can be null when the failure had no HTTP classification; the stop reason is still `providerError`. | Show `userMessage`. Retry later. This is not a usage limit. A `429` that is not `usage_limit_reached` lands here. |
+| `TurnStopReason.providerError` with `failure.kind` of `ProviderFailureKind.unavailable` and `failure.emptyReply` set | The model returned no text and no action. `failure.emptyReply` is `cut` (ended by the reply limit), `filtered` (blocked by the provider), or `other`. | Show `userMessage`. A developer who often sees `cut` can raise `MAX_OUTPUT_TOKENS` at the relay or lower the model's thinking with `REASONING_EFFORT`. |
 
 ## Security checklist
 

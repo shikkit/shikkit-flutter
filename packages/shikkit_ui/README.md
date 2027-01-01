@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.11.0
+  shikkit_ui: ^0.12.0
 ```
 
 ## Create the controller
@@ -313,7 +313,7 @@ The routine status row (thinking, responding, running action and waiting for con
 
 ### Moving from the old settings
 
-The old `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptColor` and `rejectColor` still work for this release and are deprecated, to be removed in 0.12.0. Where an old and a new setting cover the same value, the new one wins, and old settings keep applying everywhere no new setting replaces them.
+The old `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptColor` and `rejectColor` still work for this release and are deprecated, to be removed in a later release. Where an old and a new setting cover the same value, the new one wins, and old settings keep applying everywhere no new setting replaces them.
 
 | Old setting | Replacement |
 | --- | --- |
@@ -354,7 +354,7 @@ supportedLocales: const [
 
 Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, the limit and action-done notices, and the other action lines) take the pattern, including `{label}`, `{status}`, or `{time}`, not a sentence that is already filled in.
 
-`connectionFailed` and `noReply` are required fields of `ShikKitStrings` (also in `copyWith`). Hosts that call the `ShikKitStrings` constructor directly must pass both; build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
+`connectionFailed`, `noReply`, `replyUnfinished` and `replyFiltered` are required fields of `ShikKitStrings` (also in `copyWith`). Hosts that call the `ShikKitStrings` constructor directly must pass all four (50 keys in all); build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
 
 ```dart
 localizationsDelegates: [
@@ -401,7 +401,7 @@ A turn stopped by the usage limit is not retryable — a retry could only hit th
 
 When an action succeeded in the turn and the follow-up reply then fails for a reason other than the limit, the banner says the action is done and the assistant cannot reply right now (`actionDoneNoReply` with the action's label) instead of showing the generic error. Retry continues from the action's result without running it again, and the action's card stays done. A declined or failed action alone keeps the generic error, and so does a failed quick reply. The new banner texts are announced with the status-change prefix.
 
-When a provider call fails before any answer arrives — no network, the server is down, or no answer arrives in time — the banner shows `connectionFailed` ("Couldn't reach the assistant. Check your internet connection and try again.") with Retry. Once any answer has begun, an HTTP error, an unreadable answer or a reply that broke off keeps the general error (`errorGeneric`). Limit reached, an unavailable action and a finished action keep precedence, and `connectionFailed` has its own text, so a host that replaces `errorGeneric` still shows the connection message unless it replaces `connectionFailed` too. `connectionFailed` is a required field of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts.
+When an empty reply ended the turn, the banner shows `replyUnfinished` ("The assistant couldn't finish its reply. Please try again.") for a reply cut by the length limit or ended another way, and `replyFiltered` ("The assistant can't answer this message. Try asking in a different way.") when the provider blocked it, both with Retry. A host that replaced only `errorGeneric` still gets these two messages; replace `replyUnfinished` and `replyFiltered` to change them. When a provider call fails before any answer arrives — no network, the server is down, or no answer arrives in time — the banner shows `connectionFailed` ("Couldn't reach the assistant. Check your internet connection and try again.") with Retry. Once any answer has begun, an HTTP error, an unreadable answer or a reply that broke off keeps the general error (`errorGeneric`). Limit reached, an unavailable action and a finished action keep precedence, and `connectionFailed` has its own text, so a host that replaces `errorGeneric` still shows the connection message unless it replaces `connectionFailed` too. `connectionFailed`, `replyUnfinished` and `replyFiltered` are required fields of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts.
 
 A quick reply refused because its action is unavailable — by the relay's list or by the app's own `availableWhen` — shows `actionUnavailable` ("This service isn't available right now.", or "هذه الخدمة غير متاحة الآن." in Arabic) in place of the general error, with no Retry button. This also applies with `relaySwitchesActions` off. `actionUnavailable` is a required field of `ShikKitStrings` (also in `copyWith`), replaceable like the kit's other texts; the banner message is cleared by the next accepted message or tap and by a new chat. While a tapped quick reply waits for its check (at most 3 seconds), its chip shows an 18 dp progress ring in the primary colour in place of its icon (a static three-quarter ring under reduced motion) with the screen-reader label `runningAction(label)`, and no chip is tappable.
 

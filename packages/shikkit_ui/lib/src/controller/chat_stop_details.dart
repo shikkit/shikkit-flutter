@@ -38,7 +38,8 @@ final class ChatStopDetails {
         other.failure?.resetAt == failure?.resetAt &&
         other.failure?.statusCode == failure?.statusCode &&
         other.failure?.detail == failure?.detail &&
-        other.failure?.noAnswer == failure?.noAnswer;
+        other.failure?.noAnswer == failure?.noAnswer &&
+        other.failure?.emptyReply == failure?.emptyReply;
   }
 
   @override
@@ -49,5 +50,6 @@ final class ChatStopDetails {
     failure?.statusCode,
     failure?.detail,
     failure?.noAnswer,
+    failure?.emptyReply,
   );
 }

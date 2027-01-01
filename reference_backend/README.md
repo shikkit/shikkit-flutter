@@ -18,13 +18,13 @@ Settings and extension points are specified in [backend-config.md](../docs/contr
 | `JWT_HS256_SECRET` | with `hs256` | | Shared secret. At least 32 bytes; a shorter value is refused at start-up. |
 | `LIMIT_TOKENS` | yes | | Tokens per user per window. |
 | `LIMIT_WINDOW_HOURS` | no | `24` | Window length; windows align to UTC. |
-| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on `max_tokens`, and the limit used when a request sends none. |
+| `MAX_OUTPUT_TOKENS` | no | `4096` | Server-side ceiling on the reply limit, and the limit used when a request sends none. |
 | `REASONING_EFFORT` | no | not sent | How much the model thinks, sent to the provider as `reasoning_effort` with every request. One of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any other value stops the start-up. A client's own value is ignored. |
 | `OUTPUT_LIMIT_FIELD` | no | `max_tokens` | The name under which the clamped reply limit is sent to the provider: `max_tokens` or `max_completion_tokens`; any other value stops the start-up. |
 | `MAX_INPUT_TOKENS` | no | `16000` | Estimated input ceiling (chars ÷ 4); over it returns `413`. |
 | `MAX_REQUEST_BYTES` | no | `262144` | Body size cap. |
 | `MAX_CONCURRENT_PER_USER` | no | `2` | In-flight requests per user. |
-| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. |
+| `TURN_GRACE_CALLS` | no | `4` | Follow-up requests accepted past the limit after an accepted user message; `0` turns it off. Set it to at least the largest `AgentLimits.maxSteps` of your apps minus one. |
 | `TURN_GRACE_SECONDS` | no | `120` | How long after that message they are accepted. |
 | `UPSTREAM_TIMEOUT_SECONDS` | no | `45` | Shorter than the app's timeout so the backend reports first. |
 | `STREAM_IDLE_TIMEOUT_SECONDS` | no | `30` | Gap between upstream frames before aborting. |
@@ -254,6 +254,8 @@ Both signed-token modes (`jwks` and `hs256`) read claims the same way. A token w
 A request is admitted while the user's recorded usage is below `LIMIT_TOKENS` and fewer than `MAX_CONCURRENT_PER_USER` requests are in flight. Tokens are counted when the call finishes, so calls already admitted can complete past the cap. The next admission is then refused.
 
 A turn is not cut by that refusal. When a request whose last message has role `user` is admitted under the limit, the same user's next requests whose last message is a tool result (`role` `tool`) are admitted even once the user is over the limit: up to `TURN_GRACE_CALLS` of them within `TURN_GRACE_SECONDS` of that admission. A follow-up exactly at the end of that time is still accepted, and a follow-up never extends the time. Each new user message that is admitted — under the limit, or after the window has rolled over — starts a new allowance of `TURN_GRACE_CALLS` calls and `TURN_GRACE_SECONDS`; a user message that is refused changes nothing. A follow-up accepted this way still has to pass the kill switch, the token check, the allow-list, the size limits, the concurrency limit and the `max_tokens` check, and its usage is recorded as usual. With `TURN_GRACE_CALLS=0` every request is checked against the limit, as before.
+
+Set `TURN_GRACE_CALLS` to at least the largest `AgentLimits.maxSteps` of your apps minus one: the first call of a turn carries the user's message and each later call follows an action result. The defaults (4 and 5) agree. With a lower value, a turn in which the user passes the limit can stop after its actions ran and before the reply. A higher value raises the maximum overshoot.
 
 The documented maximum overshoot is `(MAX_CONCURRENT_PER_USER + TURN_GRACE_CALLS) × (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS)`, so it grows with `MAX_OUTPUT_TOKENS`. With the defaults it is 120,576 tokens per user.
 

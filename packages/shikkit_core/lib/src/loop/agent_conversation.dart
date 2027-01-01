@@ -37,6 +37,14 @@ import 'turn_result.dart';
 const String _providerUnavailable =
     'The assistant service is unavailable right now. Please try again later.';
 
+/// Shown when a turn ends on an empty reply that was cut or ended otherwise.
+const String _replyUnfinished =
+    'The assistant couldn\'t finish its reply. Please try again.';
+
+/// Shown when a turn ends on an empty reply the provider filtered.
+const String _replyFiltered =
+    'The assistant can\'t answer this message. Try asking in a different way.';
+
 /// Shown when the backend reports the usage limit.
 const String _usageLimitReached =
     'You have reached the usage limit for the assistant.';
@@ -1559,15 +1567,23 @@ class AgentConversation {
 
       if (response.toolCalls.isEmpty &&
           (response.content == null || response.content!.trim().isEmpty)) {
+        final emptyReply = switch (response.finishReason) {
+          'length' => EmptyReplyReason.cut,
+          'content_filter' => EmptyReplyReason.filtered,
+          _ => EmptyReplyReason.other,
+        };
         return finish(
           TurnStopReason.providerError,
-          userMessage: _providerUnavailable,
+          userMessage: emptyReply == EmptyReplyReason.filtered
+              ? _replyFiltered
+              : _replyUnfinished,
           failure: ProviderFailure(
             ProviderFailureKind.unavailable,
             detail:
                 'The model returned an empty reply '
                 '(finish reason: ${response.finishReason ?? 'none'}).',
             relayRequestId: response.relayRequestId,
+            emptyReply: emptyReply,
           ),
         );
       }

@@ -213,7 +213,8 @@ class _StatusBannerState extends State<StatusBanner> {
   /// (limit reached, action done) that carry the status-prefix semantics
   /// label. First match wins: a limit with a future reset time, the bare
   /// limit, an unavailable action, a succeeded action whose reply failed,
-  /// a failure before any answer began, then the generic failure.
+  /// a failure before any answer began, an empty reply cause, then the
+  /// generic failure.
   (String, bool) _errorNotice(
     BuildContext context,
     ShikKitStrings strings,
@@ -244,6 +245,14 @@ class _StatusBannerState extends State<StatusBanner> {
     }
     if (stop?.failure?.noAnswer == true) {
       return (strings.connectionFailed, false);
+    }
+    switch (stop?.failure?.emptyReply) {
+      case EmptyReplyReason.filtered:
+        return (strings.replyFiltered, false);
+      case EmptyReplyReason.cut || EmptyReplyReason.other:
+        return (strings.replyUnfinished, false);
+      case null:
+        break;
     }
     return (strings.errorGeneric, false);
   }
