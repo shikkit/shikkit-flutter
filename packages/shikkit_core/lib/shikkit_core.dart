@@ -36,6 +36,7 @@ export 'src/provider/provider_failure.dart'
         classifyHttpFailure,
         classifyErrorFrame;
 export 'src/activity/activity_reports.dart';
+export 'src/allowances/relay_usage.dart';
 export 'src/budget/budget_guard.dart';
 export 'src/budget/pricing.dart';
 export 'src/budget/usage.dart';

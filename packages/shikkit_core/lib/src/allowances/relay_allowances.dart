@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../cost/cost_controls.dart';
 import '../provider/openai_compatible_provider.dart';
+import 'relay_usage.dart';
 
 /// How long one usable allowance answer stays fresh: 5 minutes.
 Duration relayAllowancesFreshFor = const Duration(minutes: 5);
@@ -42,6 +43,8 @@ class RelayAllowanceState {
   /// Diagnostic causes already reported for this state.
   final Set<String> reported = <String>{};
 
+  int _lastAppliedSeq = 0;
+
   /// Whether [name] is allowed by the cached list.
   bool allows(String name) => !allOff && !off.contains(name);
 }
@@ -49,7 +52,14 @@ class RelayAllowanceState {
 /// Reads and caches the relay's switched-off action list for one conversation.
 class RelayAllowances {
   /// Creates a reader over [provider], reporting causes to [onDiagnostic].
-  RelayAllowances({required this.provider, this.onDiagnostic});
+  ///
+  /// [switchesActions] controls whether an answer also updates the
+  /// switched-off action list and reports diagnostics for it.
+  RelayAllowances({
+    required this.provider,
+    this.onDiagnostic,
+    this.switchesActions = true,
+  });
 
   /// Provider that sends the request.
   final OpenAiCompatibleProvider provider;
@@ -57,9 +67,14 @@ class RelayAllowances {
   /// Diagnostics sink, taken from [CostControls.onDiagnostic].
   final void Function(CostDiagnostic diagnostic)? onDiagnostic;
 
+  /// Whether an answer updates the switched-off action list.
+  final bool switchesActions;
+
   RelayAllowanceState _state = RelayAllowanceState();
 
   final StreamController<void> _changes = StreamController<void>.broadcast();
+
+  var _nextSeq = 0;
 
   /// The current chat state.
   RelayAllowanceState get state => _state;
@@ -78,20 +93,59 @@ class RelayAllowances {
     if (state.notOffered) return null;
     final inFlight = state.inFlight;
     if (inFlight != null) return inFlight;
+    if (!_isDue(state)) return null;
+    final completer = Completer<void>();
+    state.inFlight = completer.future;
+    unawaited(_readList(state, completer));
+    return completer.future;
+  }
+
+  bool _isDue(RelayAllowanceState state) {
     final now = relayAllowancesClock();
     final failedAt = state.failedAt;
     if (failedAt != null) {
-      if (!_reached(now, failedAt, relayAllowancesFailureWait)) return null;
+      if (!_reached(now, failedAt, relayAllowancesFailureWait)) return false;
     } else {
       final readAt = state.readAt;
       if (readAt != null && !_reached(now, readAt, relayAllowancesFreshFor)) {
-        return null;
+        return false;
       }
     }
-    final completer = Completer<void>();
-    state.inFlight = completer.future;
-    unawaited(_read(state, completer));
-    return completer.future;
+    return true;
+  }
+
+  /// Reads the relay's usage share with one new request.
+  ///
+  /// Null for every answer that is not usable. Never throws.
+  Future<RelayUsage?> readUsage() async {
+    final state = _state;
+    if (state.notOffered) return null;
+    final seq = ++_nextSeq;
+    Completer<void>? completer;
+    if (state.inFlight == null && _isDue(state)) {
+      completer = Completer<void>();
+      state.inFlight = completer.future;
+    }
+    try {
+      final outcome = await _fetch();
+      if (!identical(state, _state)) return null;
+      if (switchesActions) {
+        _applyOutcome(state, outcome, seq);
+      } else if (outcome.kind == _ReadKind.notOffered) {
+        state.notOffered = true;
+      }
+      if (outcome.kind != _ReadKind.usable || state.notOffered) return null;
+      return outcome.usage;
+    } catch (_) {
+      return null;
+    } finally {
+      if (completer != null) {
+        if (identical(state.inFlight, completer.future)) {
+          state.inFlight = null;
+        }
+        if (!completer.isCompleted) completer.complete();
+      }
+    }
   }
 
   /// Replaces the chat state and tells listeners.
@@ -105,10 +159,18 @@ class RelayAllowances {
     if (!_changes.isClosed) _changes.close();
   }
 
-  Future<void> _read(
+  Future<void> _readList(
     RelayAllowanceState state,
     Completer<void> completer,
   ) async {
+    final seq = ++_nextSeq;
+    final outcome = await _fetch();
+    _applyOutcome(state, outcome, seq);
+    if (identical(state.inFlight, completer.future)) state.inFlight = null;
+    if (!completer.isCompleted) completer.complete();
+  }
+
+  Future<_ReadOutcome> _fetch() async {
     final abort = Completer<void>();
     final deadline = Completer<void>();
     final timer = Timer(relayAllowancesReadBudget, () {
@@ -133,9 +195,19 @@ class RelayAllowances {
       timer.cancel();
       if (!abort.isCompleted) abort.complete();
     }
+    return outcome;
+  }
+
+  void _applyOutcome(RelayAllowanceState state, _ReadOutcome outcome, int seq) {
+    if (state.notOffered) return;
+    if (outcome.kind == _ReadKind.notOffered) {
+      state._lastAppliedSeq = seq;
+      _apply(state, outcome);
+      return;
+    }
+    if (seq <= state._lastAppliedSeq) return;
+    state._lastAppliedSeq = seq;
     _apply(state, outcome);
-    if (identical(state.inFlight, completer.future)) state.inFlight = null;
-    if (!completer.isCompleted) completer.complete();
   }
 
   Future<_ReadOutcome> _performRead(Future<void> abort) async {
@@ -205,7 +277,30 @@ class RelayAllowances {
       }
       names.add(item);
     }
-    return _ReadOutcome.usable(names);
+    return _ReadOutcome.usable(names, usage: _parseUsage(decoded['usage']));
+  }
+
+  RelayUsage? _parseUsage(Object? raw) {
+    if (raw is! Map) return null;
+    final percent = raw['used_percent'];
+    final int usedPercent;
+    if (percent is int) {
+      usedPercent = percent;
+    } else if (percent is double) {
+      if (!percent.isFinite || percent != percent.truncateToDouble()) {
+        return null;
+      }
+      usedPercent = percent.toInt();
+    } else {
+      return null;
+    }
+    if (usedPercent < 0 || usedPercent > 100) return null;
+    final resetsRaw = raw['resets_at'];
+    if (resetsRaw is! String) return null;
+    final resetsAt = DateTime.tryParse(resetsRaw);
+    if (resetsAt == null || !resetsAt.isUtc) return null;
+    if (!resetsAt.isAfter(relayAllowancesClock())) return null;
+    return RelayUsage(usedPercent: usedPercent, resetsAt: resetsAt);
   }
 
   bool _isAssistantDisabled(String body) {
@@ -229,8 +324,7 @@ class RelayAllowances {
           ..off = Set<String>.from(outcome.off!)
           ..allOff = false
           ..readAt = now
-          ..failedAt = null
-          ..notOffered = false;
+          ..failedAt = null;
         if (oldAllOff || !_sameSet(oldOff, state.off)) _notifyIfCurrent(state);
       case _ReadKind.disabled:
         final oldAllOff = state.allOff;
@@ -296,10 +390,16 @@ bool _reached(DateTime now, DateTime at, Duration wait) {
 enum _ReadKind { usable, disabled, notOffered, unusable }
 
 class _ReadOutcome {
-  const _ReadOutcome._(this.kind, {this.off, this.cause, this.message});
+  const _ReadOutcome._(
+    this.kind, {
+    this.off,
+    this.usage,
+    this.cause,
+    this.message,
+  });
 
-  const _ReadOutcome.usable(Set<String> off)
-    : this._(_ReadKind.usable, off: off);
+  const _ReadOutcome.usable(Set<String> off, {RelayUsage? usage})
+    : this._(_ReadKind.usable, off: off, usage: usage);
 
   const _ReadOutcome.disabled() : this._(_ReadKind.disabled);
 
@@ -317,6 +417,7 @@ class _ReadOutcome {
 
   final _ReadKind kind;
   final Set<String>? off;
+  final RelayUsage? usage;
   final String? cause;
   final String? message;
 }
