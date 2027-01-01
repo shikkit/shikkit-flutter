@@ -4,6 +4,10 @@ import 'package:shikkit_core/shikkit_core.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+// Internal resolver, hidden from the package export.
+// ignore: implementation_imports
+import 'package:shikkit_ui/src/theme/agent_chat_theme.dart'
+    show ResolvedChatStyles, resolveChatStyles;
 
 import '../support/chat_harness.dart';
 
@@ -13,6 +17,7 @@ void main() {
   ) async {
     for (final brightness in [Brightness.light, Brightness.dark]) {
       late AgentChatTheme chat;
+      late ResolvedChatStyles styles;
       late ColorScheme scheme;
       late TextTheme textTheme;
       await tester.pumpWidget(
@@ -21,6 +26,7 @@ void main() {
           home: Builder(
             builder: (context) {
               chat = AgentChatTheme.of(context);
+              styles = resolveChatStyles(context);
               scheme = Theme.of(context).colorScheme;
               textTheme = Theme.of(context).textTheme;
               return const SizedBox.shrink();
@@ -33,22 +39,25 @@ void main() {
       expect(chat.userTextColor, scheme.onPrimary);
       expect(chat.assistantBubbleColor, scheme.surfaceContainerHigh);
       expect(chat.assistantTextColor, scheme.onSurface);
-      expect(chat.cardColor, scheme.surfaceContainerLow);
-      expect(chat.acceptColor, scheme.primary);
-      expect(chat.rejectColor, scheme.onSurface);
       expect(chat.thinkingColor, scheme.primary);
       expect(chat.errorColor, scheme.error);
       expect(chat.budgetColor, scheme.tertiary);
       expect(chat.messageStyle, textTheme.bodyLarge);
       expect(chat.labelStyle, textTheme.labelLarge);
       expect(chat.captionStyle, textTheme.bodySmall);
+      expect(styles.actionBackground, scheme.surfaceContainerLow);
+      expect(styles.confirmationBackground, scheme.surfaceContainerLow);
+      expect(styles.statusRunning, scheme.primary);
       expect(
-        chat.cardShape,
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
+        styles.reject!.foregroundColor!.resolve(const <WidgetState>{}),
+        scheme.onSurface,
       );
+      final actionShape = styles.actionShape! as RoundedRectangleBorder;
+      expect(
+        actionShape.borderRadius.resolve(TextDirection.ltr),
+        BorderRadius.circular(16),
+      );
+      expect(actionShape.side, BorderSide(color: scheme.outlineVariant));
       expect(
         chat.chipShape,
         StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
@@ -68,7 +77,7 @@ void main() {
       const widgetTheme = AgentChatTheme(userBubbleColor: Color(0xFF112233));
       const extensionTheme = AgentChatTheme(
         userBubbleColor: Color(0xFFAABBCC),
-        cardColor: Color(0xFF445566),
+        actionBlock: ChatBlockStyle(backgroundColor: Color(0xFF445566)),
       );
 
       late AgentChatTheme withExtension;
@@ -91,7 +100,10 @@ void main() {
         ),
       );
       expect(withExtension.userBubbleColor, const Color(0xFFAABBCC));
-      expect(withExtension.cardColor, const Color(0xFF445566));
+      expect(
+        withExtension.actionBlock?.backgroundColor,
+        const Color(0xFF445566),
+      );
       expect(withExtension.assistantBubbleColor, scheme.surfaceContainerHigh);
       expect(withExtension.errorColor, scheme.error);
 
@@ -119,7 +131,7 @@ void main() {
         ),
       );
       expect(withWidget.userBubbleColor, const Color(0xFF112233));
-      expect(withWidget.cardColor, const Color(0xFF445566));
+      expect(withWidget.actionBlock?.backgroundColor, const Color(0xFF445566));
       expect(withWidget.assistantBubbleColor, scheme.surfaceContainerHigh);
       expect(withWidget.messageStyle, textTheme.bodyLarge);
     },
@@ -131,19 +143,19 @@ void main() {
     expect(copied.userBubbleColor, const Color(0xFF222222));
     expect(copied.gap, 4);
     expect(copied.assistantBubbleColor, isNull);
-    expect(copied.cardColor, isNull);
+    expect(copied.actionBlock, isNull);
     expect(copied.messageStyle, isNull);
   });
 
   test('lerp interpolates colors and returns this or other for null', () {
     const start = AgentChatTheme(
       userBubbleColor: Color(0xFF000000),
-      acceptColor: Color(0xFFFF0000),
+      statusRunningSurface: Color(0xFFFF0000),
       gap: 0,
     );
     const end = AgentChatTheme(
       userBubbleColor: Color(0xFFFFFFFF),
-      acceptColor: Color(0xFF0000FF),
+      statusRunningSurface: Color(0xFF0000FF),
       gap: 10,
     );
 
@@ -153,8 +165,8 @@ void main() {
       Color.lerp(start.userBubbleColor, end.userBubbleColor, 0.5),
     );
     expect(
-      mid.acceptColor,
-      Color.lerp(start.acceptColor, end.acceptColor, 0.5),
+      mid.statusRunningSurface,
+      Color.lerp(start.statusRunningSurface, end.statusRunningSurface, 0.5),
     );
     expect(mid.gap, 5);
 

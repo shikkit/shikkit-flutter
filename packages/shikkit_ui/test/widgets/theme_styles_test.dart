@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shikkit_ui/shikkit_ui.dart';
+// Internal resolver, hidden from the package export.
+// ignore: implementation_imports
+import 'package:shikkit_ui/src/theme/agent_chat_theme.dart'
+    show ResolvedChatStyles, resolveChatStyles;
 
 void main() {
   group('ChatBlockStyle', () {
@@ -446,6 +450,8 @@ void main() {
 
     testWidgets('of leaves all seven fields null when unset', (tester) async {
       late AgentChatTheme resolved;
+      late ResolvedChatStyles styles;
+      late ColorScheme scheme;
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(
@@ -456,6 +462,8 @@ void main() {
           home: Builder(
             builder: (context) {
               resolved = AgentChatTheme.of(context);
+              styles = resolveChatStyles(context);
+              scheme = Theme.of(context).colorScheme;
               return const SizedBox.shrink();
             },
           ),
@@ -468,9 +476,14 @@ void main() {
       expect(resolved.statusWaitingSurface, isNull);
       expect(resolved.statusWaitingOn, isNull);
       expect(resolved.statusRowBorderRadius, isNull);
-      // Old fields keep their resolved defaults.
-      expect(resolved.cardColor, isNotNull);
-      expect(resolved.cardShape, isNotNull);
+      expect(styles.actionBackground, scheme.surfaceContainerLow);
+      expect(styles.confirmationBackground, scheme.surfaceContainerLow);
+      final actionShape = styles.actionShape! as RoundedRectangleBorder;
+      expect(
+        actionShape.borderRadius.resolve(TextDirection.ltr),
+        BorderRadius.circular(16),
+      );
+      expect(actionShape.side, BorderSide(color: scheme.outlineVariant));
     });
 
     testWidgets('of prefers the view value over the extension value', (
@@ -590,4 +603,266 @@ void main() {
       },
     );
   });
+
+  group('resolved styles from new settings', () {
+    const newBlock = Color(0xFF132A3B);
+    const newBlock2 = Color(0xFF203040);
+    const newBorder = Color(0xFFAA5500);
+    const newBorder2 = Color(0xFFB07030);
+    const newRadius = BorderRadius.all(Radius.circular(9));
+    const newRadius2 = BorderRadius.all(Radius.circular(13));
+    const newPadding = EdgeInsetsDirectional.fromSTEB(2, 4, 6, 8);
+    const newPadding2 = EdgeInsetsDirectional.fromSTEB(3, 5, 7, 9);
+    const newAccept = Color(0xFF118844);
+    const newReject = Color(0xFF884411);
+    const newRunning = Color(0xFF123456);
+    const newWaiting = Color(0xFFABCDEF);
+    const newWaitingOn = Color(0xFF102030);
+    const newRowRadius = BorderRadius.all(Radius.circular(14));
+
+    testWidgets('statusWaitingSurface changes only the waiting row', (
+      tester,
+    ) async {
+      final result = await _resolve(
+        tester,
+        view: const AgentChatTheme(statusWaitingSurface: newWaiting),
+      );
+      expect(result.styles.statusWaiting, newWaiting);
+      _expectDefaultStyles(
+        result.styles,
+        result.scheme,
+        skipStatusWaiting: true,
+      );
+    });
+
+    testWidgets('statusRunningSurface changes only the running row', (
+      tester,
+    ) async {
+      final result = await _resolve(
+        tester,
+        view: const AgentChatTheme(statusRunningSurface: newRunning),
+      );
+      expect(result.styles.statusRunning, newRunning);
+      _expectDefaultStyles(
+        result.styles,
+        result.scheme,
+        skipStatusRunning: true,
+      );
+    });
+
+    testWidgets('confirmationButtons.accept changes only the accept button', (
+      tester,
+    ) async {
+      final result = await _resolve(
+        tester,
+        view: const AgentChatTheme(
+          confirmationButtons: ConfirmationButtonsStyle(
+            accept: ButtonStyle(
+              backgroundColor: WidgetStatePropertyAll<Color>(newAccept),
+            ),
+          ),
+        ),
+      );
+      expect(
+        result.styles.accept!.backgroundColor!.resolve(const <WidgetState>{}),
+        newAccept,
+      );
+      expect(result.styles.acceptLabelColor, isNull);
+      _expectDefaultStyles(result.styles, result.scheme, skipAccept: true);
+    });
+
+    testWidgets('confirmationButtons.reject changes only the reject button', (
+      tester,
+    ) async {
+      final result = await _resolve(
+        tester,
+        view: const AgentChatTheme(
+          confirmationButtons: ConfirmationButtonsStyle(
+            reject: ButtonStyle(
+              foregroundColor: WidgetStatePropertyAll<Color>(newReject),
+            ),
+          ),
+        ),
+      );
+      expect(
+        result.styles.reject!.foregroundColor!.resolve(const <WidgetState>{}),
+        newReject,
+      );
+      _expectDefaultStyles(result.styles, result.scheme, skipReject: true);
+    });
+
+    testWidgets('all new settings on the app theme apply', (tester) async {
+      const extension = AgentChatTheme(
+        actionBlock: ChatBlockStyle(
+          backgroundColor: newBlock,
+          borderColor: newBorder,
+          borderRadius: newRadius,
+          padding: newPadding,
+        ),
+        confirmationBlock: ChatBlockStyle(
+          backgroundColor: newBlock2,
+          borderColor: newBorder2,
+          borderRadius: newRadius2,
+          padding: newPadding2,
+        ),
+        confirmationButtons: ConfirmationButtonsStyle(
+          accept: ButtonStyle(
+            backgroundColor: WidgetStatePropertyAll<Color>(newAccept),
+          ),
+          reject: ButtonStyle(
+            foregroundColor: WidgetStatePropertyAll<Color>(newReject),
+          ),
+          layout: ConfirmationButtonsLayout.fullWidth,
+        ),
+        statusRunningSurface: newRunning,
+        statusWaitingSurface: newWaiting,
+        statusWaitingOn: newWaitingOn,
+        statusRowBorderRadius: newRowRadius,
+      );
+      final result = await _resolve(tester, extension: extension);
+      final styles = result.styles;
+      expect(styles.actionBackground, newBlock);
+      final action = styles.actionShape! as RoundedRectangleBorder;
+      expect(action.borderRadius.resolve(TextDirection.ltr), newRadius);
+      expect(action.side, const BorderSide(color: newBorder, width: 1));
+      expect(styles.actionLivePadding, newPadding);
+      expect(styles.actionRowPadding, newPadding);
+      expect(styles.actionCardPadding, newPadding);
+
+      expect(styles.confirmationBackground, newBlock2);
+      final confirmation =
+          styles.confirmationFrameShape! as RoundedRectangleBorder;
+      expect(confirmation.borderRadius.resolve(TextDirection.ltr), newRadius2);
+      expect(confirmation.side, const BorderSide(color: newBorder2, width: 1));
+      expect(styles.confirmationPadding, newPadding2);
+
+      expect(
+        styles.accept!.backgroundColor!.resolve(const <WidgetState>{}),
+        newAccept,
+      );
+      expect(
+        styles.reject!.foregroundColor!.resolve(const <WidgetState>{}),
+        newReject,
+      );
+      expect(styles.acceptLabelColor, isNull);
+      expect(styles.buttonsLayout, ConfirmationButtonsLayout.fullWidth);
+      expect(styles.statusRunning, newRunning);
+      expect(styles.statusWaiting, newWaiting);
+      expect(styles.statusWaitingOn, newWaitingOn);
+      expect(styles.statusRowRadius, newRowRadius);
+    });
+  });
+}
+
+class _Resolved {
+  const _Resolved(this.styles, this.scheme);
+
+  final ResolvedChatStyles styles;
+  final ColorScheme scheme;
+}
+
+Future<_Resolved> _resolve(
+  WidgetTester tester, {
+  AgentChatTheme? view,
+  AgentChatTheme? extension,
+}) async {
+  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF00695C));
+  late _Resolved result;
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(colorScheme: scheme, extensions: [?extension]),
+      home: Builder(
+        builder: (outer) {
+          Widget capture = Builder(
+            builder: (context) {
+              result = _Resolved(resolveChatStyles(context), scheme);
+              return const SizedBox.shrink();
+            },
+          );
+          if (view != null) {
+            capture = AgentChatTheme.wrap(theme: view, child: capture);
+          }
+          return capture;
+        },
+      ),
+    ),
+  );
+  return result;
+}
+
+void _expectDefaultStyles(
+  ResolvedChatStyles styles,
+  ColorScheme scheme, {
+  bool skipStatusWaiting = false,
+  bool skipStatusRunning = false,
+  bool skipAccept = false,
+  bool skipReject = false,
+}) {
+  expect(styles.actionBackground, scheme.surfaceContainerLow);
+  final action = styles.actionShape! as RoundedRectangleBorder;
+  expect(
+    action.borderRadius.resolve(TextDirection.ltr),
+    BorderRadius.circular(16),
+  );
+  expect(action.side, BorderSide(color: scheme.outlineVariant));
+  expect(
+    styles.actionLivePadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+  );
+  expect(
+    styles.actionRowPadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+  );
+  expect(
+    styles.actionCardPadding,
+    const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+  );
+  expect(styles.confirmationBackground, scheme.surfaceContainerLow);
+  final confirmation = styles.confirmationFrameShape! as RoundedRectangleBorder;
+  expect(
+    confirmation.borderRadius.resolve(TextDirection.ltr),
+    BorderRadius.circular(20),
+  );
+  expect(confirmation.side, BorderSide.none);
+  expect(
+    styles.confirmationPadding,
+    const EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 12),
+  );
+  if (!skipAccept) {
+    expect(
+      styles.accept!.backgroundColor!.resolve(const <WidgetState>{}),
+      scheme.primary,
+    );
+    expect(
+      styles.accept!.foregroundColor!.resolve(const <WidgetState>{}),
+      scheme.primary,
+    );
+    expect(styles.acceptLabelColor, scheme.onPrimary);
+  }
+  if (!skipReject) {
+    expect(styles.reject!.backgroundColor, isNull);
+    expect(
+      styles.reject!.foregroundColor!.resolve(const <WidgetState>{}),
+      scheme.onSurface,
+    );
+    expect(
+      styles.reject!.side!.resolve(const <WidgetState>{}),
+      BorderSide(color: scheme.outline),
+    );
+  }
+  expect(styles.rejectLabelColor, isNull);
+  expect(styles.buttonsLayout, ConfirmationButtonsLayout.sideBySide);
+  if (!skipStatusRunning) {
+    expect(styles.statusRunning, scheme.primary);
+  }
+  if (!skipStatusWaiting) {
+    expect(
+      styles.statusWaiting,
+      Color.alphaBlend(
+        scheme.onSurface.withValues(alpha: 0.22),
+        scheme.surfaceContainerLow,
+      ),
+    );
+  }
+  expect(styles.statusRowRadius, BorderRadius.zero);
 }

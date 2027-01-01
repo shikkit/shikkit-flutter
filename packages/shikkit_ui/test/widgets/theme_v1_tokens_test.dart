@@ -8,6 +8,7 @@ void main() {
   ) async {
     for (final brightness in [Brightness.light, Brightness.dark]) {
       late AgentChatTheme chat;
+      late ResolvedChatStyles styles;
       late ColorScheme scheme;
       late TextTheme text;
       await tester.pumpWidget(
@@ -16,6 +17,7 @@ void main() {
           home: Builder(
             builder: (context) {
               chat = AgentChatTheme.of(context);
+              styles = resolveChatStyles(context);
               scheme = Theme.of(context).colorScheme;
               text = Theme.of(context).textTheme;
               return const SizedBox.shrink();
@@ -52,11 +54,16 @@ void main() {
 
       // Shape and geometry tokens.
       expect(chat.tailRadius, 6);
+      final confirmation =
+          styles.confirmationFrameShape! as RoundedRectangleBorder;
       expect(
-        chat.confirmationShape,
-        const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
-        ),
+        confirmation.borderRadius.resolve(TextDirection.ltr),
+        BorderRadius.circular(20),
+      );
+      expect(confirmation.side, BorderSide.none);
+      expect(
+        styles.confirmationPadding,
+        const EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 12),
       );
       expect(
         chat.statusShape,
@@ -75,10 +82,6 @@ void main() {
       expect(
         chat.bubblePadding,
         const EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 10),
-      );
-      expect(
-        chat.cardPadding,
-        const EdgeInsetsDirectional.symmetric(horizontal: 16, vertical: 12),
       );
       expect(
         chat.chipPadding,
@@ -127,14 +130,14 @@ void main() {
       userBubbleColor: Color(0xFFEADDFF),
       userTextColor: Color(0xFF21005D),
       assistantBubbleColor: Color(0xFFE6E0E9),
-      cardColor: Color(0xFFFDF8FF),
-      rejectColor: Color(0xFFB3261E),
+      actionBlock: ChatBlockStyle(
+        backgroundColor: Color(0xFFFDF8FF),
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
+      statusWaitingSurface: Color(0xFFB3261E),
       thinkingColor: Color(0xFF625B71),
       bubbleShape: RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(16)),
-      ),
-      cardShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(12)),
       ),
       chipShape: StadiumBorder(),
       padding: EdgeInsets.all(16),
@@ -173,7 +176,9 @@ void main() {
       codeBackground: const Color(0xFFFFFFFF),
       jumpSurface: const Color(0xFF999999),
       tailRadius: 3,
-      confirmationShape: const StadiumBorder(),
+      confirmationBlock: const ChatBlockStyle(
+        borderRadius: BorderRadius.all(Radius.circular(30)),
+      ),
       bubblePadding: const EdgeInsets.all(4),
       tightGap: 5,
       maxContentWidth: 400,
@@ -250,7 +255,7 @@ void main() {
       statusShape: StadiumBorder(),
       actionTileShape: StadiumBorder(),
       bubblePadding: EdgeInsets.all(2),
-      cardPadding: EdgeInsets.all(3),
+      confirmationBlock: ChatBlockStyle(padding: EdgeInsets.all(3)),
       chipPadding: EdgeInsets.all(4),
       composerPadding: EdgeInsets.all(5),
       statusPadding: EdgeInsets.all(6),
@@ -301,7 +306,7 @@ void main() {
     expect(chat.statusShape, StadiumBorder());
     expect(chat.actionTileShape, StadiumBorder());
     expect(chat.bubblePadding, const EdgeInsets.all(2));
-    expect(chat.cardPadding, const EdgeInsets.all(3));
+    expect(chat.confirmationBlock?.padding, const EdgeInsets.all(3));
     expect(chat.chipPadding, const EdgeInsets.all(4));
     expect(chat.composerPadding, const EdgeInsets.all(5));
     expect(chat.statusPadding, const EdgeInsets.all(6));

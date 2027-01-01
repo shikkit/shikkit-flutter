@@ -241,7 +241,7 @@ void main() {
           final theme = await _resolveTheme(tester, scheme);
           final label = '${seed.name}/${brightness.name}';
 
-          final card = relativeLuminance(theme.cardColor!);
+          final card = relativeLuminance(scheme.surfaceContainerLow);
           final bubble = relativeLuminance(theme.assistantBubbleColor!);
           final composer = relativeLuminance(
             theme.composerDecoration!.fillColor!,

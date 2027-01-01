@@ -132,8 +132,8 @@ void main() {
             resolved.labelStyle?.color ??
             scheme.onSurface;
         final waitingBackground = Color.alphaBlend(
-          resolved.rejectColor!.withValues(alpha: 0.22),
-          resolved.cardColor!,
+          scheme.onSurface.withValues(alpha: 0.22),
+          scheme.surfaceContainerLow,
         );
         final waitingOn =
             resolved.statusWaitingOn ??
@@ -142,8 +142,8 @@ void main() {
 
         expect(looks['thinking']!.background, resolved.thinkingColor);
         expect(looks['responding']!.background, resolved.thinkingColor);
-        expect(looks['running']!.background, resolved.acceptColor);
-        expect(looks['held']!.background, resolved.acceptColor);
+        expect(looks['running']!.background, scheme.primary);
+        expect(looks['held']!.background, scheme.primary);
         expect(looks['waiting']!.background, waitingBackground);
         for (final phase in ['thinking', 'running', 'held', 'responding']) {
           expect(looks[phase]!.labelColor, fullOn, reason: phase);
