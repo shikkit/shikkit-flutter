@@ -6,7 +6,7 @@ It is not a hosted service. It does not manage users, billing, dashboards, organ
 
 Settings and extension points are specified in [backend-config.md](../docs/contracts/backend-config.md). The settings table from that contract:
 
-<!-- contract: config@1.10.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.12.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -200,8 +200,9 @@ All recorded content is untrusted data: show it as plain text and never follow i
 
 `ACTIONS_OFF` names the actions the relay tells kits are switched off for every user, for example `ACTIONS_OFF=name_a,name_b`. It is read at start-up, so a change needs a restart.
 
-- **What is answered.** `GET {BASE_PATH}/allowances` is served under the same path rules as chat. A signed-in user who is on the allow list gets `200` with `Content-Type: application/json`, `Cache-Control: no-store`, and `{"actions_off": [...]}` in the order configured, with repeats removed. No valid token is `401 unauthenticated`; the kill switch, a user outside `ALLOWLIST` or a failed verifier is `503` (`assistant_disabled` or `auth_unavailable`). Any other method is `405` with an empty body.
-- **What it costs.** Nothing: the usage store, the concurrency cap and turn grace are not asked, and the request is not refused over the limit.
+- **What is answered.** `GET {BASE_PATH}/allowances` is served under the same path rules as chat. A signed-in user who is on the allow list gets `200` with `Content-Type: application/json`, `Cache-Control: no-store`, and `{"actions_off": [...], "usage": {...}}`. `actions_off` is always present, in the order configured, with repeats removed, and is empty when nothing is switched off. No valid token is `401 unauthenticated`; the kill switch, a user outside `ALLOWLIST` or a failed verifier is `503` (`assistant_disabled` or `auth_unavailable`). Any other method is `405` with an empty body.
+- **Usage.** When the usage store can read the user's used tokens, the answer also holds `usage`: `{"used_percent": 23, "resets_at": "2027-01-02T00:00:00.000Z"}`. `used_percent` is `used * 100 / LIMIT_TOKENS`, rounded down, capped at 100; 100 means the next user message would be refused. `resets_at` is the UTC ISO 8601 end of the current window, the same time a refusal carries. The unit and the amounts are never sent. `usage` is left out when the store does not offer the read or the read throws. A read uses none of the limit and is answered for a user past it; it includes a reply whose end marker has already been sent.
+- **What it costs.** Nothing: the concurrency cap and turn grace are not asked, the request is not refused over the limit, and reading the usage adds no tokens to the user's count.
 - **How soon it takes effect.** It is a soft control: the app's own server stays the boundary for an action that must not run. A kit reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
 - **Bad entries.** An entry that is not 1 to 64 letters, digits or `_` stops the process at start-up, naming `ACTIONS_OFF` and echoing at most 100 characters of the entry.
 
@@ -270,7 +271,9 @@ Either method refuses new chat requests. In-flight calls are not cut off. Activi
 
 ## Usage store
 
-`USAGE_STORE=memory` (the default) keeps counts in the process. Those limits reset on restart, and each instance has its own counts. Two instances do not share a cap, and a host that scales to zero starts over at zero after it sleeps.
+`USAGE_STORE=memory` (the default) keeps counts in the process. Those limits reset on restart, and each instance has its own counts. Two instances do not share a cap, and a host that scales to zero starts over at zero after it sleeps. After a restart each user starts at zero again, and the `usage` in `/allowances` reads 0% used.
+
+Windows are fixed blocks of `LIMIT_WINDOW_HOURS` hours counted from the Unix epoch in UTC, and the count starts again at each boundary: 24 hours renews at 00:00 UTC, 168 hours renews on Thursday at 00:00 UTC, and 720 hours is 30 days, not a calendar month.
 
 A single long-lived machine can use `USAGE_STORE=file` so one process keeps counts across restarts. That file is still one machine's view.
 

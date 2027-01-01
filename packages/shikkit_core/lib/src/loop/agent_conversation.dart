@@ -8,6 +8,7 @@ import 'package:shikkit_annotations/shikkit_annotations.dart';
 import '../activity/activity_reporter.dart';
 import '../activity/activity_reports.dart';
 import '../allowances/relay_allowances.dart';
+import '../allowances/relay_usage.dart';
 import '../budget/budget_guard.dart';
 import '../budget/usage.dart';
 import '../cost/cost_controls.dart';
@@ -269,10 +270,11 @@ class AgentConversation {
        _isAuthenticated = isAuthenticated {
     _checkAppStateName();
     _reporter = _newReporter();
-    _relayAllowances = relaySwitchesActions && providerTakesAllowances(provider)
+    _relayReader = providerTakesAllowances(provider)
         ? RelayAllowances(
             provider: provider as OpenAiCompatibleProvider,
             onDiagnostic: costControls?.onDiagnostic,
+            switchesActions: relaySwitchesActions,
           )
         : null;
   }
@@ -285,9 +287,14 @@ class AgentConversation {
   /// conversation. A soft control: the app's own server stays the boundary.
   final bool relaySwitchesActions;
 
+  /// Reader of the relay's answers, or null when the provider is not the
+  /// kit's own in proxy mode.
+  late final RelayAllowances? _relayReader;
+
   /// Reader of the relay's switched-off list, or null when the setting is
   /// off or the provider is not the kit's own in proxy mode.
-  late final RelayAllowances? _relayAllowances;
+  RelayAllowances? get _relayAllowances =>
+      relaySwitchesActions ? _relayReader : null;
 
   /// Sends this conversation's reports. Null while reports are off, and also
   /// for a provider the app wrote itself or a direct connection: then nothing
@@ -683,7 +690,7 @@ class AgentConversation {
         ? conversationId
         : randomHexId(16);
     _reporter?.restart(_conversationId);
-    _relayAllowances?.drop();
+    _relayReader?.drop();
   }
 
   /// The form of an outcome name, which is the form of an action name.
@@ -727,6 +734,23 @@ class AgentConversation {
       reporter.outcomeEnded(name, details: details, toolCallId: toolCallId);
     } catch (_) {
       // A report never disturbs the chat, whatever went wrong.
+    }
+  }
+
+  /// Reads the relay's usage share for the signed-in user.
+  ///
+  /// One new request each call. Null for every answer that is not usable: no
+  /// relay (direct mode or an app's own provider), no token, no answer in
+  /// time, an oversized answer, a status other than 200 (a second 401
+  /// included), a missing or misshapen `usage` share, a percent that is not
+  /// whole 0 to 100, a renewal time that is unreadable or not after the
+  /// clock, or the chat replaced while in flight. After a 404 no request is
+  /// sent until the next conversation. Never throws.
+  Future<RelayUsage?> readUsage() async {
+    try {
+      return await _relayReader?.readUsage();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -3138,7 +3162,7 @@ class AgentConversation {
 @internal
 void endConversationActivityReports(AgentConversation conversation) {
   conversation._reporter?.endReports();
-  conversation._relayAllowances?.drop();
+  conversation._relayReader?.drop();
 }
 
 /// Whether [conversation] must ask [AgentConversation.isActionAvailable]

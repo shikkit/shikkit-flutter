@@ -643,6 +643,24 @@ final conversation = AgentConversation(
 - **A changed user.** A new chat, a restored history and the call the chat UI makes at sign-out drop the list, and an answer that arrives later for the chat before is ignored.
 - **A soft control.** The app's own server stays the boundary for an action that must not run. A diagnostic of `AvailabilityFailed` for `allowances` is reported once per cause through `CostControls.onDiagnostic`; it holds no token, body or exception text.
 
+## Reading the usage share
+
+A host can read the signed-in user's usage share and renewal time on its own, whether or not the built-in chat indicator is on. It needs `OpenAiCompatibleProvider` in proxy mode and a relay that sends `usage` in `GET {base}/allowances`.
+
+```dart
+final usage = await conversation.readUsage();
+if (usage != null) {
+  // 0 to 100, rounded down. 100 means the next message would be refused.
+  final usedPercent = usage.usedPercent;
+  // UTC end of the current window, the same time a refusal carries.
+  final resetsAt = usage.resetsAt;
+}
+```
+
+Each call sends one new request and never throws. `null` means there is no usable answer: no relay (direct mode or an app's own provider), no token, no answer within 3 seconds, an answer over 64 KB, a status other than `200` (a second `401` included), `usage` missing or malformed, a share that is not a whole number from 0 to 100, a renewal time that cannot be read or has already passed, or a chat replaced while the request was in flight. After a `404` no request is sent until the next conversation.
+
+The read uses none of the limit and never delays a message, an action or a reply. It works with `relaySwitchesActions` on or off.
+
 ## Conversation store
 
 A conversation can be kept between visits, one record per key (typically the signed-in user's id). The chat-UI side — restore levels, the New chat button, Refresh on a past read-only action — is in the `shikkit_ui` README. The pieces here are the store, the record, and history export and import.

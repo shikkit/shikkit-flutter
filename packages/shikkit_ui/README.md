@@ -80,6 +80,23 @@ Navigator.of(context).push(
 
 `actions` maps an action name to an `ActionPresentation` (label, argument labels, result card). `quickReplies` is the chip row above the composer. `emptyState` replaces the default empty transcript. `showStopButton: false` keeps the send control; the composer never swaps in Stop.
 
+## Usage indicator
+
+The chat can show how much of the user's usage limit is left next to the send control. It reads the share from your relay's `/allowances` answer, so it needs proxy mode and a relay that sends `usage`. There are three choices:
+
+- `UsageIndicator.hidden` (the default): no ring and no request. An app that sets nothing is unchanged.
+- `UsageIndicator.always`: after each turn, a small ring inside the writing field shows the share left. Tap, hover or focus it to see the share left and when it renews.
+- `UsageIndicator.nearLimit()`: the same ring, only when the share left is 25% or lower. Pass `percentLeft:` to change the threshold, for example `UsageIndicator.nearLimit(percentLeft: 10)`.
+
+```dart
+AgentChatView(
+  controller: controller,
+  usageIndicator: UsageIndicator.nearLimit(),
+)
+```
+
+The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` simply shows no indicator.
+
 ## Formatted replies
 
 Assistant replies are drawn as formatted text: bold (`**` or `__`), italics (`*` or `_`), headings (`#` to `######`), numbered and bulleted lists, inline code and fenced code blocks. Formatting is always on and applies to assistant replies only.
@@ -352,9 +369,9 @@ supportedLocales: const [
 ],
 ```
 
-Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, the limit and action-done notices, and the other action lines) take the pattern, including `{label}`, `{status}`, or `{time}`, not a sentence that is already filled in.
+Add a language with `withOverrides`. A code in the map replaces the built-in strings for that language. A code in neither the map nor the built-in table resolves to English. `copyWith` starts from a complete set. Parameterized strings (`runningAction`, `confirmationTitle`, `semanticsStatusChanged`, the limit and action-done notices, the usage notices and the other action lines) take the pattern, including `{label}`, `{status}`, `{time}`, `{percent}`, `{hours}` or `{minutes}`, not a sentence that is already filled in.
 
-`connectionFailed`, `noReply`, `replyUnfinished` and `replyFiltered` are required fields of `ShikKitStrings` (also in `copyWith`). Hosts that call the `ShikKitStrings` constructor directly must pass all four (50 keys in all); build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
+`connectionFailed`, `noReply`, `replyUnfinished`, `replyFiltered`, `usageLeftIn`, `usageLeftUntil`, `durationHoursMinutes` and `durationMinutes` are required fields of `ShikKitStrings` (also in `copyWith`). Hosts that call the `ShikKitStrings` constructor directly must pass all eight (54 keys in all); build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
 
 ```dart
 localizationsDelegates: [

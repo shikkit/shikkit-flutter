@@ -66,6 +66,7 @@ final class RelaySession {
     Map<String, String> extraEnv = const {},
     TokenVerifier? verifier,
     UsageStore? store,
+    DateTime Function()? clock,
   }) {
     return _open(
       useJwt: false,
@@ -78,6 +79,7 @@ final class RelaySession {
       extraEnv: extraEnv,
       verifier: verifier,
       store: store,
+      clock: clock,
     );
   }
 
@@ -91,6 +93,7 @@ final class RelaySession {
     bool killActive = false,
     Map<String, String> extraEnv = const {},
     TokenVerifier? verifier,
+    DateTime Function()? clock,
   }) {
     return _open(
       useJwt: true,
@@ -103,6 +106,7 @@ final class RelaySession {
       extraEnv: extraEnv,
       verifier: verifier,
       store: null,
+      clock: clock,
     );
   }
 
@@ -117,6 +121,7 @@ final class RelaySession {
     required Map<String, String> extraEnv,
     required TokenVerifier? verifier,
     required UsageStore? store,
+    required DateTime Function()? clock,
   }) async {
     final upstream = await FakeUpstream.start(
       script: script.isEmpty
@@ -172,6 +177,7 @@ final class RelaySession {
       store: spy,
       killSwitch: killSwitch,
       logger: logs.add,
+      clock: clock,
     );
     return RelaySession._(
       upstream: upstream,
@@ -310,7 +316,7 @@ final class KillSwitchProbe implements KillSwitch {
 }
 
 /// Usage store spy counting `admit`, `record` and `release`.
-final class SpyUsageStore implements UsageStore {
+final class SpyUsageStore implements UsageStore, UsageReader {
   SpyUsageStore(this.inner);
 
   final UsageStore inner;
@@ -354,5 +360,18 @@ final class SpyUsageStore implements UsageStore {
   Future<void> release(String userId) async {
     releaseCalls += 1;
     await inner.release(userId);
+  }
+
+  @override
+  Future<int> usedTokens(
+    String userId,
+    DateTime now, {
+    required Duration window,
+  }) {
+    final target = inner;
+    if (target is UsageReader) {
+      return (target as UsageReader).usedTokens(userId, now, window: window);
+    }
+    return Future<int>.error(UnsupportedError('store cannot read usage'));
   }
 }

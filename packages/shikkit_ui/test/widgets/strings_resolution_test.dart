@@ -151,8 +151,8 @@ void main() {
   });
 
   test('every English and Arabic member is non-empty', () {
-    expect(_resolved(ShikKitStrings.en), hasLength(50));
-    expect(_resolved(ShikKitStrings.ar), hasLength(50));
+    expect(_resolved(ShikKitStrings.en), hasLength(54));
+    expect(_resolved(ShikKitStrings.ar), hasLength(54));
 
     for (final strings in [ShikKitStrings.en, ShikKitStrings.ar]) {
       for (final member in _resolved(strings)) {
@@ -292,6 +292,13 @@ List<({String name, String value})> _resolved(ShikKitStrings strings) {
     (name: 'budgetExceeded', value: strings.budgetExceeded),
     (name: 'limitReached', value: strings.limitReached),
     (name: 'limitReachedUntil', value: strings.limitReachedUntil('3:05 PM')),
+    (name: 'usageLeftIn', value: strings.usageLeftIn(62, '1h 20m')),
+    (
+      name: 'usageLeftUntil',
+      value: strings.usageLeftUntil(62, 'Jan 2, 3:00 PM'),
+    ),
+    (name: 'durationHoursMinutes', value: strings.durationHoursMinutes(1, 20)),
+    (name: 'durationMinutes', value: strings.durationMinutes(45)),
     (
       name: 'actionDoneNoReply',
       value: strings.actionDoneNoReply('Lookup status'),

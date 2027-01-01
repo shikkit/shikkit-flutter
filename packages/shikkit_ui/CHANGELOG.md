@@ -1,3 +1,10 @@
+## 0.14.0
+
+- Added (CR-0054): `UsageIndicator` with `UsageIndicator.hidden` (the default), `UsageIndicator.always` and `UsageIndicator.nearLimit({int percentLeft = 25})`, plus `usageIndicator` on `AgentChatView` and `AgentChatScreen`. When shown, a small ring inside the writing field shows the share of the usage limit left after each turn. Tapping, hovering or focusing the ring shows the share left and when it renews. With the default `hidden`, no ring appears and no usage request is sent.
+- Added (CR-0054): four new required `ShikKitStrings` parameters — `usageLeftIn`, `usageLeftUntil`, `durationHoursMinutes` and `durationMinutes` (54 keys in all), also in `copyWith`, `==` and `hashCode`, in English and Arabic. Breaking for hosts that call the `ShikKitStrings` constructor directly. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
+- For own relays (CR-0054): `usage` in the `/allowances` answer is optional. Without it there is no indicator.
+- Requires `shikkit_core: ^1.19.0`.
+
 ## 0.13.0
 
 - **Breaking** (CR-0049): `cardColor`, `cardShape`, `cardPadding`, `confirmationShape`, `acceptColor` and `rejectColor` are removed from `AgentChatTheme` with no aliases, so writing or reading one (on the view or the app theme) is a build error naming it.

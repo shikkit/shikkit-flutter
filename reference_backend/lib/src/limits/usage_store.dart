@@ -52,6 +52,35 @@ abstract interface class UsageStore {
   Future<void> release(String userId);
 }
 
+/// Reads the tokens a user has used in one window.
+///
+/// Stores that can tell what a user has used implement this beside
+/// [UsageStore]. Stores written before it do not have to.
+abstract interface class UsageReader {
+  /// Tokens [userId] used in the window containing [now], or 0 when unknown.
+  Future<int> usedTokens(
+    String userId,
+    DateTime now, {
+    required Duration window,
+  });
+}
+
+/// Tokens [userId] used in the UTC window containing [now], from [ledger].
+///
+/// Returns 0 for an unknown user or an empty window. Adds nothing to the
+/// counters and takes no slot.
+int usedTokensInLedger(
+  UsageLedger ledger,
+  String userId,
+  DateTime now, {
+  required Duration window,
+}) {
+  final user = ledger._users[userId];
+  if (user == null) return 0;
+  final start = windowStart(now, window);
+  return user.used[_key(window, start)] ?? 0;
+}
+
 /// UTC window start. A timestamp exactly on a boundary belongs to the new
 /// window.
 DateTime windowStart(DateTime now, Duration window) {

@@ -15,6 +15,10 @@ export 'src/controller/agent_chat_controller.dart'
         chatRestoreNow,
         chatRestoredEntryIds,
         chatSendSignal,
+        chatUsageTurnEnded,
+        chatUsageDropped,
+        chatConversationOf,
+        chatUsageAwaitsHistory,
         chatRestoredNoReplyIds,
         chatRestoreMode,
         registerChatPresentations;
@@ -39,3 +43,4 @@ export 'src/theme/agent_chat_theme.dart'
 export 'src/view/quick_reply_bar.dart' show UnavailableQuickReply;
 export 'src/view/agent_chat_screen.dart';
 export 'src/view/agent_chat_view.dart';
+export 'src/view/usage_indicator.dart' hide usageIndicatorShows;

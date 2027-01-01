@@ -303,7 +303,24 @@
       item('running · Stop (same slot)', comp({ state: 'running', value: '' }), 400) +
       item('budget exhausted · Send hidden', comp({ locked: 'budget' }), 400) +
       item('signed out · locked', comp({ locked: 'auth' }), 400) +
-      item('desktop · keyboard affordance', comp({ value: t('u2'), kbd: true }), 400), {
+      item('desktop · keyboard affordance', comp({ value: t('u2'), kbd: true }), 400) +
+      item('usage · 62% left', comp({ usage: { left: 62, label: t('usageLeftUntil', { percent: 62, time: t('t2') }) } }), 400) +
+      item('usage · near the limit', comp({ usage: { left: 18, label: t('usageLeftUntil', { percent: 18, time: t('t2') }) } }), 400) +
+      item('usage · 0% left', comp({ usage: { left: 0, label: t('usageLeftUntil', { percent: 0, time: t('t2') }) } }), 400) +
+      item('usage · bubble under 24 h (open)', comp({ usage: { left: 62, label: t('usageLeftUntil', { percent: 62, time: t('t2') }), text: t('usageLeftIn', { percent: 62, time: t('durationHoursMinutes', { hours: 1, minutes: 20 }) }), open: true } }), 400) +
+      item('usage · bubble from 24 h (open)', comp({ usage: { left: 38, label: t('usageLeftUntil', { percent: 38, time: 'Jan 2, 3:00 PM' }), text: t('usageLeftUntil', { percent: 38, time: 'Jan 2, 3:00 PM' }), open: true } }), 400) +
+      item('usage · RTL (open)', AK.withLocale('ar', () => AK.themeWrap(
+        comp({
+          value: t('u2'),
+          usage: {
+            left: 62,
+            label: t('usageLeftUntil', { percent: 62, time: t('t2') }),
+            text: t('usageLeftIn', { percent: 62, time: t('durationMinutes', { minutes: 45 }) }),
+            open: true
+          }
+        }),
+        { scheme: AK.state.scheme, mode: AK.state.mode, label: 'RTL · العربية' }
+      )), 400), {
       fourUp: true,
       actions: [{ label: 'Toggle Send ⇄ Stop', fn: (st) => st.querySelectorAll('.ak-send').forEach((b) => { if (b.dataset.state === 'hidden') return; const run = b.dataset.state !== 'running'; b.dataset.state = run ? 'running' : 'ready'; b.disabled = false; b.setAttribute('aria-label', run ? t('stop') : t('send')); b.title = b.getAttribute('aria-label'); }) }],
       after: (st) => st.querySelectorAll('.ak-send').forEach((b) => { b.title = b.getAttribute('aria-label'); })
@@ -316,7 +333,9 @@
         ['Send slot', '48 × 48 hit, 40 dp disc, 4 dp inset · primary / onPrimary · arrow-up 22'],
         ['Stop', 'inverseSurface disc / onInverseSurface · filled square 16 · same slot'],
         ['Swap', 'AnimatedSwitcher 150 ms, opacity + scale .8 + 30° twist; both children are Positioned inside a fixed 40 × 40 SizedBox'],
-        ['Disabled Send', 'onSurface 12% fill · 38% glyph · not focusable']
+        ['Disabled Send', 'onSurface 12% fill · 38% glyph · not focusable'],
+        ['Usage ring', 'optional · ~20 dp ring in a 48 dp target at the end side level with Send, beside any end icon · share left from the top clockwise, mirrored in RTL · fill primary 3 dp · track outline 1.5 dp · no number inside · field height unchanged'],
+        ['Usage bubble', 'tap, hover or keyboard · above the field · moves nothing, field keeps focus · closes after 5 s or on a tap elsewhere · under 24 h shows usageLeftIn with rounded-up minutes, from 24 h usageLeftUntil with a date and time']
       ]),
       table(['State', 'Field', 'Send slot', 'Placeholder'], [
         ['Empty', 'enabled', 'disabled disc', '“Message”'],

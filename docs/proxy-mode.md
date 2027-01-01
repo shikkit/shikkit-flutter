@@ -44,7 +44,7 @@ The process holds the provider key, checks the caller's token, clamps each chat 
 
 ### Environment
 
-<!-- contract: config@1.10.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
+<!-- contract: config@1.12.0 | canonical: agent-kit-workspace/contracts/config/configuration.md -->
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `PROVIDER_API_KEY` | yes | | Provider key. Held server-side only. |
@@ -85,7 +85,9 @@ A provider may end the lines of its stream with LF or CRLF, also mixed; a lone C
 
 For a turn-grace request the relay asks the usage store to admit with a token limit of 2^53 - 1, which a custom store treats as an ordinary limit while it still enforces concurrency.
 
-`ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...]}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
+`ACTIONS_OFF` is a soft control: the app's own server stays the boundary for an action that must not run. The relay serves it at `GET {BASE_PATH}/allowances` as `{"actions_off": [...], "usage": {...}}` with `Cache-Control: no-store`, and reads it at start-up, so a change needs a restart. A kit with relay switching on reads the list when it needs it and keeps it for 5 minutes, so a switch takes effect at the first action needed after the list is 5 minutes old, or at the next action for a chat that has no list yet.
+
+The `usage` field in that answer is how much of the signed-in user's own limit is used: `used_percent` (a whole number from 0 to 100, rounded down, where 100 means the next user message would be refused) and `resets_at` (the UTC ISO 8601 end of the current window, the same time a refusal carries). The unit and the amounts are never sent. `actions_off` is always present, empty when nothing is switched off. `usage` is left out when the store cannot read it. The read uses none of the limit, adds nothing to the user's count and is answered for a user past the limit.
 
 Missing or invalid required settings make the process exit non-zero. The message names the setting and never prints a secret. `LOG_MESSAGES` and `LOG_ACTION_CONTENT` accept only `on` or `off`; any other value stops start-up. `UPSTREAM_BASE_URL` defaults to `https://api.openai.com/v1`.
 
@@ -134,7 +136,9 @@ Do not write the provider key into the image. A file usage store needs a directo
 
 ### Usage store
 
-`USAGE_STORE=memory` is the default. Counts live in the process. They reset on restart, and they are per instance: two instances do not share a cap, and a host that scales to zero starts over after it sleeps. `USAGE_STORE=file` keeps one machine's counts across restarts. It is still one machine's view. Several instances, or a scale-to-zero host, need a shared store you implement and pass to `startServer`.
+`USAGE_STORE=memory` is the default. Counts live in the process. They reset on restart, and they are per instance: two instances do not share a cap, and a host that scales to zero starts over after it sleeps. After a restart each user starts at zero again, and the `usage` in `/allowances` reads 0% used. `USAGE_STORE=file` keeps one machine's counts across restarts. It is still one machine's view. Several instances, or a scale-to-zero host, need a shared store you implement and pass to `startServer`.
+
+Windows are fixed blocks of `LIMIT_WINDOW_HOURS` hours counted from the Unix epoch in UTC, and the count starts again at each boundary: 24 hours renews at 00:00 UTC, 168 hours renews on Thursday at 00:00 UTC, and 720 hours is 30 days, not a calendar month.
 
 ### Behind a gateway
 
@@ -242,7 +246,7 @@ A direct-mode `401` or `403` is a bad provider key. It is `TurnStopReason.provid
 - Keep the kill switch reachable without a code change. `KILL_SWITCH=on` takes effect on the next start. `KILL_SWITCH_FILE` takes effect when the file appears, including on a mounted path in a container. In-flight calls are not cut off. While it is on, activity reports on `/events` and the health check `/healthz` are still answered.
 
 ## Appendix: wire contract
-<!-- contract: wire.relay@1.11.2 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.13.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 
 The text below is [contracts/proxy-wire.md](contracts/proxy-wire.md), copied in full without its stamp line. A backend on any stack that follows it works with `OpenAiCompatibleProvider`. The Dart reference backend is one implementation.
 # Contract: Proxy wire protocol
@@ -392,6 +396,14 @@ A relay can tell a kit which actions are switched off for the signed-in user. Bo
 4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
 5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
 6. It is a soft control. The app's own server stays the boundary for an action that must not run.
+7. The answer may also hold `usage`, how much of the signed-in user's own limit is used: `{"used_percent": 0..100, "resets_at": "<ISO 8601 UTC>"}`.
+   - `used_percent` is a whole number, rounded down. 100 means that the next user message would be refused.
+   - `resets_at` is the end of the current window, the same time a refusal carries.
+   - The unit and the amounts are never sent, so a client does not depend on them or on the length of a window.
+   - A user without a limit gets no `usage`, and so does everyone at a relay that does not offer it or cannot read it now. A tenant-level limit is never told here.
+   - A read sent after the end of an answer includes the usage of that answer.
+   - A relay that offers `usage` and switches no action off sends an empty `actions_off`.
+   - The read uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it; it is answered for a user past the limit.
 
 ## The record of a request
 

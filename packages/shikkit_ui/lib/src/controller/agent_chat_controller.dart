@@ -197,6 +197,9 @@ class AgentChatController extends ChangeNotifier {
   bool get _quickReplyInFlight => _quickReply?.isCancelled == false;
 
   final _SendSignal _sendSignal = _SendSignal();
+  final _SendSignal _usageTurnEndedSignal = _SendSignal();
+  final _SendSignal _usageDroppedSignal = _SendSignal();
+  var _usageEpoch = 0;
 
   var _id = 0;
   var _releaseOutcomesAfterRun = false;
@@ -713,6 +716,8 @@ class AgentChatController extends ChangeNotifier {
       unawaited(_cancelOutcomes());
     }
     _sendSignal.dispose();
+    _usageTurnEndedSignal.dispose();
+    _usageDroppedSignal.dispose();
     super.dispose();
   }
 
@@ -738,6 +743,7 @@ class AgentChatController extends ChangeNotifier {
   Future<void> startNewChat() async {
     // Before the disposed check: an app may make this call at sign-out after
     // the chat screen closed.
+    _dropUsage();
     // ignore: invalid_use_of_internal_member
     endConversationActivityReports(_conversation);
     if (_disposed) return;
@@ -850,6 +856,7 @@ class AgentChatController extends ChangeNotifier {
   /// this, or [startNewChat], before the next user signs in. The reports
   /// start again with the next new chat or restored chat.
   Future<void> forgetConversation() {
+    _dropUsage();
     // ignore: invalid_use_of_internal_member
     endConversationActivityReports(_conversation);
     final persistence = _persistence;
@@ -996,6 +1003,7 @@ class AgentChatController extends ChangeNotifier {
           // new conversation, and so is a new chat: both get a new id.
           conversationId: resumed ? record.conversationId : null,
         );
+        _dropUsage();
         _historyHolders[_conversation] = _identity;
         if (_barActions.isNotEmpty) _readRelayListIfDue();
         return record;
@@ -1339,6 +1347,7 @@ class AgentChatController extends ChangeNotifier {
     void Function(Object error, StackTrace stackTrace)? onOpenError,
   }) async {
     final generation = _chatGeneration;
+    final usageEpoch = _usageEpoch;
     final previous = _runSettled;
     final settled = _runSettled = Completer<void>();
     var opened = false;
@@ -1387,6 +1396,9 @@ class AgentChatController extends ChangeNotifier {
       settled.complete();
       _releaseHeldOutcomes();
       if (!_disposed && opened) {
+        if (!stale && _usageEpoch == usageEpoch) {
+          _usageTurnEndedSignal.fire();
+        }
         _rereadBarActions();
         _readRelayListIfDue();
         if (!stale) {
@@ -1719,6 +1731,12 @@ class AgentChatController extends ChangeNotifier {
     _notify();
   }
 
+  /// Drops any held usage number after the chat changes.
+  void _dropUsage() {
+    _usageEpoch++;
+    if (!_disposed) _usageDroppedSignal.fire();
+  }
+
   void _reportDiagnostic(Object error, StackTrace stackTrace) {
     final report = onDiagnostic;
     if (report == null) return;
@@ -1997,6 +2015,34 @@ Set<String> chatRestoredEntryIds(AgentChatController controller) {
 /// newest content after a send from a scrolled-up list.
 Listenable chatSendSignal(AgentChatController controller) {
   return controller._sendSignal;
+}
+
+/// Fires when a turn ends and a usage read may start.
+///
+/// Hidden from the package export: [UsageTracker] listens to it.
+Listenable chatUsageTurnEnded(AgentChatController controller) {
+  return controller._usageTurnEndedSignal;
+}
+
+/// Fires when the chat changed and a held usage number must be dropped.
+///
+/// Hidden from the package export: [UsageTracker] listens to it.
+Listenable chatUsageDropped(AgentChatController controller) {
+  return controller._usageDroppedSignal;
+}
+
+/// The conversation behind [controller].
+///
+/// Hidden from the package export: the view and tracker read the usage from it.
+AgentConversation chatConversationOf(AgentChatController controller) {
+  return controller._conversation;
+}
+
+/// Whether [controller] is loading a saved chat or clearing for a new one.
+///
+/// Hidden from the package export: a first usage read waits while true.
+bool chatUsageAwaitsHistory(AgentChatController controller) {
+  return controller._restoreLoading || controller._newChatDrain != null;
 }
 
 /// Ids of restored user messages with no reply or action after them.

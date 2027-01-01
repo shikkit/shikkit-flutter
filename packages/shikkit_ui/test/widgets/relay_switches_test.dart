@@ -7,11 +7,18 @@ import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
+// The allowance clock is an internal test seam.
+// ignore: implementation_imports
+import 'package:shikkit_core/src/allowances/relay_allowances.dart'
+    as allowances_src;
 import 'package:shikkit_ui/shikkit_ui.dart';
 // Hidden controller seams used by the view and tests.
 // ignore: implementation_imports
 import 'package:shikkit_ui/src/controller/agent_chat_controller.dart'
     as controller_src;
+// The usage clock is an internal test seam.
+// ignore: implementation_imports
+import 'package:shikkit_ui/src/view/usage_tracker.dart' as usage_src;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -244,6 +251,74 @@ void main() {
     });
   });
 
+  group('usage indicator with switched-off actions', () {
+    testWidgets(
+      'one turn end causes one /allowances request that serves both',
+      (tester) async {
+        final now = DateTime.utc(2026, 12, 26, 12);
+        final originalClock = allowances_src.relayAllowancesClock;
+        final originalUsageClock = usage_src.usageClock;
+        allowances_src.relayAllowancesClock = () => now;
+        usage_src.usageClock = () => now;
+        addTearDown(() {
+          allowances_src.relayAllowancesClock = originalClock;
+          usage_src.usageClock = originalUsageClock;
+        });
+
+        final relay = FakeRelay();
+        relay.usage = {
+          'used_percent': 38,
+          'resets_at': now.add(const Duration(hours: 1)).toIso8601String(),
+        };
+        final controller = AgentChatController(
+          conversation: _conversation(relay, [_tool('lookup_status')]),
+        );
+        addTearDown(controller.dispose);
+
+        await pumpChat(
+          tester,
+          controller: controller,
+          usageIndicator: UsageIndicator.always,
+          quickReplies: [_reply('Look up', 'lookup_status')],
+        );
+        await _waitUntil(
+          tester,
+          () => relay.allowanceReads >= 2 && controller.phase == ChatPhase.idle,
+          'startup reads',
+        );
+        await _settle(tester);
+        expect(find.text('Look up'), findsOneWidget);
+
+        relay.actionsOff = ['lookup_status'];
+        relay.usage = {
+          'used_percent': 75,
+          'resets_at': now.add(const Duration(hours: 1)).toIso8601String(),
+        };
+        final before = relay.allowanceReads;
+        await tester.showKeyboard(find.byType(TextField));
+        tester.testTextInput.enterText('Hello');
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel(ShikKitStrings.en.sendLabel));
+        await _waitReal(
+          tester,
+          () => controller.phase == ChatPhase.idle,
+          'turn ends',
+        );
+        await _waitReal(
+          tester,
+          () => relay.allowanceReads == before + 1,
+          'one request on turn end',
+        );
+        await _settle(tester);
+
+        expect(relay.allowanceReads, before + 1);
+        expect(relay.chatRequests, hasLength(1));
+        expect(find.text('Look up'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('25% .* left')), findsOneWidget);
+      },
+    );
+  });
+
   group('refusal banner', () {
     for (final arabic in [false, true]) {
       testWidgets(
@@ -392,6 +467,21 @@ Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 8; i++) {
     await tester.pump();
   }
+}
+
+Future<void> _waitReal(
+  WidgetTester tester,
+  bool Function() predicate,
+  String reason,
+) async {
+  for (var i = 0; i < 100 && !predicate(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 1)),
+    );
+    await tester.pump(const Duration(milliseconds: 10));
+  }
+  expect(predicate(), isTrue, reason: reason);
+  await tester.pump();
 }
 
 Future<void> _waitUntil(

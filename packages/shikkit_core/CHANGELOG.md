@@ -1,3 +1,9 @@
+## 1.19.0
+
+- Added (CR-0054): `RelayUsage` (`usedPercent`, `resetsAt`) and `AgentConversation.readUsage()`, which reads the signed-in user's usage share from the relay. `usedPercent` is a whole number from 0 to 100, rounded down, where 100 means the next user message would be refused; `resetsAt` is the UTC end of the current window. Each call sends one new `GET {base}/allowances` request. It works with `relaySwitchesActions` on or off, uses none of the limit, and never delays a message, an action or a reply.
+- `readUsage()` returns null for every answer it cannot use — no relay (direct mode or an app's own provider), no token, no answer in 3 seconds, an answer over 64 KB, a status other than `200` (a second `401` included), missing or malformed `usage`, a share that is not a whole number from 0 to 100, a renewal time that cannot be read or has passed, or a chat replaced while the request was in flight — and never throws. After a `404` it sends no further request in that conversation.
+- For own relays (CR-0054): `usage` is optional in the `/allowances` answer. Without it `readUsage()` returns null and the chat shows no usage indicator.
+
 ## 1.18.0
 
 - Added (CR-0048): `ProviderFailure.emptyReply` (`EmptyReplyReason?`, null by default) and `EmptyReplyReason` (`cut`, `filtered`, `other`). On a turn that ended on an empty reply, `cut` means the reply ended by the length limit, `filtered` means the provider blocked it, and `other` is any other end or none given. Every other failure leaves it null.

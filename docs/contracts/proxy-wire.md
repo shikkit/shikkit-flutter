@@ -1,4 +1,4 @@
-<!-- contract: wire.relay@1.11.2 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
+<!-- contract: wire.relay@1.13.0 | canonical: agent-kit-workspace/contracts/wire/relay-wire.md -->
 # Contract: Proxy wire protocol
 
 What any backend must do to work with proxy mode. The reference backend implements it; `OpenAiCompatibleProvider` is the reference client. Language- and stack-neutral.
@@ -146,6 +146,14 @@ A relay can tell a kit which actions are switched off for the signed-in user. Bo
 4. While the kill switch is active, or for a user the relay does not admit, the answer is `503` with `error.code` `assistant_disabled`, as for a chat request. It means that every action is off.
 5. The request uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it. The token rules (Auth retry) hold. A relay MAY limit how often it is called, and answers `429` above it.
 6. It is a soft control. The app's own server stays the boundary for an action that must not run.
+7. The answer may also hold `usage`, how much of the signed-in user's own limit is used: `{"used_percent": 0..100, "resets_at": "<ISO 8601 UTC>"}`.
+   - `used_percent` is a whole number, rounded down. 100 means that the next user message would be refused.
+   - `resets_at` is the end of the current window, the same time a refusal carries.
+   - The unit and the amounts are never sent, so a client does not depend on them or on the length of a window.
+   - A user without a limit gets no `usage`, and so does everyone at a relay that does not offer it or cannot read it now. A tenant-level limit is never told here.
+   - A read sent after the end of an answer includes the usage of that answer.
+   - A relay that offers `usage` and switches no action off sends an empty `actions_off`.
+   - The read uses none of the user's allowance and no concurrency slot, and the per-user limit does not refuse it; it is answered for a user past the limit.
 
 ## The record of a request
 

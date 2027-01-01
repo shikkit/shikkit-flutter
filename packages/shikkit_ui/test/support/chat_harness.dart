@@ -334,6 +334,8 @@ Future<ChatFixture> pumpChat(
   Map<String, ActionPresentation> actions = const {},
   List<QuickReply> quickReplies = const [],
   UnavailableQuickReply unavailableQuickReplies = UnavailableQuickReply.hide,
+  ShikKitStrings? strings,
+  UsageIndicator usageIndicator = UsageIndicator.hidden,
 }) async {
   final chat = fixture ?? ChatFixture();
   final viewController =
@@ -364,7 +366,9 @@ Future<ChatFixture> pumpChat(
                 actions: actions,
                 quickReplies: quickReplies,
                 theme: chatTheme,
+                strings: strings,
                 unavailableQuickReplies: unavailableQuickReplies,
+                usageIndicator: usageIndicator,
               ),
             ),
           );

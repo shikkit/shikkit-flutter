@@ -434,12 +434,31 @@ A tap calls `AgentChatController.runQuickReply`, which listens to `AgentConversa
 
 The cost of a quick reply is the handler plus that small history record on the next model turn, not an extra provider round trip. A failed quick reply, or one refused for an unknown action or invalid arguments, shows the generic error; one refused because its action is unavailable shows `actionUnavailable` with no Retry; both clear an action-done notice from an earlier turn. A rejected confirmation is not an error, and a tap while signed out goes to the signed-out state instead. A quick reply recorded in the history counts as a turn of its own, so under the default history policy it counts toward the size limit like any other turn's.
 
+### Usage indicator
+
+The chat can show how much of the user's usage limit is left beside the send control. It reads the share from the relay's `/allowances` answer, so it needs proxy mode and a relay that sends `usage`. Pass `usageIndicator` on `AgentChatView` or `AgentChatScreen`:
+
+```dart
+AgentChatView(
+  controller: controller,
+  usageIndicator: UsageIndicator.nearLimit(),
+)
+```
+
+There are three choices:
+
+- `UsageIndicator.hidden` (the default): no ring and no request. An app that sets nothing is unchanged.
+- `UsageIndicator.always`: after each turn, a small ring inside the writing field shows the share of the limit left. Tap, hover or focus it to see the share left and when it renews.
+- `UsageIndicator.nearLimit({int percentLeft = 25})`: the same ring, shown only when the share left is at or below `percentLeft` percent (25 by default). The value must be from 0 to 100.
+
+The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` shows no indicator.
+
 ### Arabic and right-to-left layout
 
 Built-in copy is `ShikKitStrings.en` and `ShikKitStrings.ar`. `ShikKitLocalizations.of` resolves strings in this order: the view's `strings:` argument, then a delegate registered with `ShikKitLocalizations.delegate` or `ShikKitLocalizations.withOverrides`, then the built-in table for the ambient language code, then English.
 
 `withOverrides` takes a map of language code to `ShikKitStrings`. A code in the map replaces the built-in strings for that language. A code missing from both the map and the built-in table (`en`, `ar`) resolves to English. `ShikKitStrings.copyWith` is the practical way to start from English or Arabic and replace the lines you translate. Parameterized members take the pattern (`{label}` or `{status}`), not a sentence that is already filled in.
 
-`connectionFailed`, `noReply`, `replyUnfinished` and `replyFiltered` are required fields of `ShikKitStrings` (also in `copyWith`), like the kit's other strings. Hosts that call the `ShikKitStrings` constructor directly must pass them (50 keys in all); build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
+`connectionFailed`, `noReply`, `replyUnfinished`, `replyFiltered`, `usageLeftIn`, `usageLeftUntil`, `durationHoursMinutes` and `durationMinutes` are required fields of `ShikKitStrings` (also in `copyWith`), like the kit's other strings. Hosts that call the `ShikKitStrings` constructor directly must pass them (54 keys in all); build on `ShikKitStrings.en` or `ShikKitStrings.ar` with `copyWith`, or pass your own translations, to migrate.
 
 The widgets follow the ambient `Directionality`. They do not set it. An `ar` locale, with Flutter's localization delegates registered, lays the chat out right-to-left: the quick-reply row starts on the end side, and alignment uses directional insets. Message text and confirmation argument values take their direction from the first strong character, so Arabic text still reads right-to-left when the surrounding locale is left-to-right.
