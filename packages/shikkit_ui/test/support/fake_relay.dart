@@ -32,6 +32,9 @@ class FakeRelay {
   /// The list the default `/allowances` answer carries.
   List<String> actionsOff = const [];
 
+  /// The `usage` object the default `/allowances` answer carries, if any.
+  Map<String, Object?>? usage;
+
   /// Every `/allowances` request received, in order.
   final List<http.Request> allowanceRequests = [];
 
@@ -94,7 +97,10 @@ class FakeRelay {
       final answer = onAllowances;
       if (answer != null) return answer();
       return http.Response(
-        jsonEncode({'actions_off': actionsOff}),
+        jsonEncode({
+          'actions_off': actionsOff,
+          if (usage != null) 'usage': usage,
+        }),
         200,
         headers: const {'content-type': 'application/json'},
       );

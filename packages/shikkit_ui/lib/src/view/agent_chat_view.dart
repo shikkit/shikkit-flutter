@@ -18,6 +18,8 @@ import 'message_bubble.dart' show EnterMotion;
 import 'message_list.dart';
 import 'quick_reply_bar.dart';
 import 'status_banner.dart';
+import 'usage_indicator.dart';
+import 'usage_tracker.dart';
 
 /// Embedded chat. Does not own or dispose [controller].
 class AgentChatView extends StatefulWidget {
@@ -33,6 +35,7 @@ class AgentChatView extends StatefulWidget {
     this.emptyState,
     this.showStopButton = true,
     this.unavailableQuickReplies = UnavailableQuickReply.hide,
+    this.usageIndicator = UsageIndicator.hidden,
   });
 
   /// Transcript and run controller. The host disposes it.
@@ -66,6 +69,12 @@ class AgentChatView extends StatefulWidget {
   /// When false, the composer never replaces send with stop.
   final bool showStopButton;
 
+  /// Whether and when the composer shows how much of the usage limit is left.
+  ///
+  /// The default, [UsageIndicator.hidden], shows no ring and sends no request
+  /// for the usage.
+  final UsageIndicator usageIndicator;
+
   @override
   State<AgentChatView> createState() => _AgentChatViewState();
 }
@@ -74,6 +83,7 @@ class _AgentChatViewState extends State<AgentChatView> {
   final Set<String> _announcedReplies = {};
   final List<AssistantMessageEntry> _watchedReplies = [];
   Set<String> _registeredBarActions = {};
+  UsageTracker? _usageTracker;
 
   @override
   void initState() {
@@ -81,6 +91,7 @@ class _AgentChatViewState extends State<AgentChatView> {
     widget.controller.attach();
     widget.controller.addListener(_onController);
     _syncBarActions();
+    _syncUsageTracker();
   }
 
   @override
@@ -95,7 +106,11 @@ class _AgentChatViewState extends State<AgentChatView> {
   @override
   void didUpdateWidget(AgentChatView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
+    final controllerChanged = !identical(
+      oldWidget.controller,
+      widget.controller,
+    );
+    if (controllerChanged) {
       if (!oldWidget.controller.isDisposed) {
         oldWidget.controller.removeListener(_onController);
         oldWidget.controller.detach();
@@ -109,6 +124,26 @@ class _AgentChatViewState extends State<AgentChatView> {
     }
     _syncBarActions();
     _registerPresentations();
+    if (controllerChanged ||
+        oldWidget.usageIndicator != widget.usageIndicator) {
+      _syncUsageTracker(controllerChanged: controllerChanged);
+    }
+  }
+
+  void _syncUsageTracker({bool controllerChanged = false}) {
+    if (widget.usageIndicator == UsageIndicator.hidden) {
+      _usageTracker?.dispose();
+      _usageTracker = null;
+      return;
+    }
+    if (!controllerChanged && _usageTracker != null) return;
+    _usageTracker?.dispose();
+    final tracker = UsageTracker(
+      controller: widget.controller,
+      conversation: chatConversationOf(widget.controller),
+    );
+    _usageTracker = tracker;
+    tracker.start();
   }
 
   /// Hands the actions map and its resolved labels to the controller, for
@@ -129,6 +164,8 @@ class _AgentChatViewState extends State<AgentChatView> {
 
   @override
   void dispose() {
+    _usageTracker?.dispose();
+    _usageTracker = null;
     _stopWatchingReplies();
     if (!widget.controller.isDisposed) {
       widget.controller.removeListener(_onController);
@@ -283,6 +320,8 @@ class _AgentChatViewState extends State<AgentChatView> {
             Composer(
               controller: controller,
               showStopButton: widget.showStopButton,
+              tracker: _usageTracker,
+              usageIndicator: widget.usageIndicator,
             ),
           ],
         ),

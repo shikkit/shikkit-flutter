@@ -178,8 +178,25 @@
     let state = o.state || (o.value ? 'ready' : 'empty');
     if (locked) state = 'hidden';
     const ph = locked === 'budget' ? t('lockedBudget') : locked === 'auth' ? t('lockedAuth') : t('placeholder');
+    const endIcon = o.endIcon ? `<span class="ak-field-end" aria-hidden="true">${ic(o.endIcon)}</span>` : '';
+    let usage = '';
+    if (o.usage) {
+      const left = Math.max(0, Math.min(100, Number(o.usage.left) || 0));
+      const text = o.usage.text || '';
+      const label = o.usage.label || text;
+      const fill = left > 0
+        ? `<circle class="ak-usage-fill" cx="10" cy="10" r="8.5" pathLength="100" stroke-dasharray="${left} 100"/>`
+        : '';
+      usage = `<div class="ak-usage-wrap">
+        <button class="ak-usage ak-reset" data-ak="usage" data-od-id="usage-ring" aria-label="${esc(label)}" aria-expanded="${o.usage.open ? 'true' : 'false'}">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle class="ak-usage-track" cx="10" cy="10" r="8.5"/>${fill}</svg>
+        </button>
+        ${text ? `<div class="ak-usage-bubble" role="tooltip" data-od-id="usage-bubble" ${o.usage.open ? '' : 'hidden'}>${esc(text)}</div>` : ''}
+      </div>`;
+    }
     return `<div class="ak-field ${locked ? 'is-locked' : ''}" data-od-id="composer-field">
       <textarea class="ak-input" rows="${o.rows || 1}" placeholder="${esc(ph)}" aria-label="${esc(t('placeholder'))}" ${locked ? 'disabled' : ''} data-ak="input">${esc(o.value || '')}</textarea>
+      ${endIcon}${usage}
       <button class="ak-send ak-reset" data-ak="send" data-state="${state}" data-od-id="send-button" aria-label="${esc(state === 'running' ? t('stop') : t('send'))}" ${state === 'empty' ? 'disabled' : ''} title="${esc(state === 'running' ? t('stop') : t('send'))}">
         <span class="ak-send-disc d-send">${ic('arrow-up')}</span><span class="ak-send-disc d-stop">${ic('stop')}</span>
       </button>
@@ -255,6 +272,14 @@
       } else if (kind === 'jump') {
         const tr = el.closest('.ak-tw').querySelector('.ak-transcript');
         tr.scrollTo({ top: tr.scrollHeight, behavior: AK.state.motion === 'reduced' ? 'auto' : 'smooth' });
+      } else if (kind === 'usage') {
+        const wrap = el.closest('.ak-usage-wrap');
+        const bub = wrap && wrap.querySelector('.ak-usage-bubble');
+        if (bub) {
+          const open = bub.hasAttribute('hidden');
+          if (open) bub.removeAttribute('hidden'); else bub.setAttribute('hidden', '');
+          el.setAttribute('aria-expanded', String(open));
+        }
       } else if (kind === 'approve' || kind === 'reject') {
         AK.resolve(el.closest('.ak-confirm'), kind === 'approve' ? 'approved' : 'rejected');
       }

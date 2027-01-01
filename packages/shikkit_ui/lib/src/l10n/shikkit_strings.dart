@@ -36,6 +36,10 @@ class ShikKitStrings {
     required this.budgetExceeded,
     required this.limitReached,
     required String limitReachedUntil,
+    required String usageLeftIn,
+    required String usageLeftUntil,
+    required String durationHoursMinutes,
+    required String durationMinutes,
     required String actionDoneNoReply,
     required String confirmationTitle,
     required this.confirmationBody,
@@ -65,6 +69,10 @@ class ShikKitStrings {
   }) : _runningAction = runningAction,
        _confirmationTitle = confirmationTitle,
        _limitReachedUntil = limitReachedUntil,
+       _usageLeftIn = usageLeftIn,
+       _usageLeftUntil = usageLeftUntil,
+       _durationHoursMinutes = durationHoursMinutes,
+       _durationMinutes = durationMinutes,
        _actionDoneNoReply = actionDoneNoReply,
        _actionRunning = actionRunning,
        _actionDone = actionDone,
@@ -158,6 +166,33 @@ class ShikKitStrings {
   /// reported when the limit resets.
   String limitReachedUntil(String time) =>
       _limitReachedUntil.replaceAll('{time}', time);
+
+  final String _usageLeftIn;
+
+  /// Share of the usage limit left, renewing in [time].
+  String usageLeftIn(int percent, String time) => _usageLeftIn
+      .replaceAll('{percent}', '$percent')
+      .replaceAll('{time}', time);
+
+  final String _usageLeftUntil;
+
+  /// Share of the usage limit left, renewing at the given [time].
+  String usageLeftUntil(int percent, String time) => _usageLeftUntil
+      .replaceAll('{percent}', '$percent')
+      .replaceAll('{time}', time);
+
+  final String _durationHoursMinutes;
+
+  /// A duration in [hours] and [minutes], such as `1h 20m`.
+  String durationHoursMinutes(int hours, int minutes) => _durationHoursMinutes
+      .replaceAll('{hours}', '$hours')
+      .replaceAll('{minutes}', '$minutes');
+
+  final String _durationMinutes;
+
+  /// A duration in [minutes], such as `45m`.
+  String durationMinutes(int minutes) =>
+      _durationMinutes.replaceAll('{minutes}', '$minutes');
 
   final String _actionDoneNoReply;
 
@@ -259,9 +294,10 @@ class ShikKitStrings {
   /// Returns a copy with the given values replaced.
   ///
   /// [runningAction], [confirmationTitle], [limitReachedUntil],
-  /// [actionDoneNoReply], [actionRunning], [actionDone], [actionFailed],
-  /// [actionDeclined], [semanticsStatusChanged], and [pastActionRow] replace
-  /// the pattern, not a single filled-in sentence.
+  /// [usageLeftIn], [usageLeftUntil], [durationHoursMinutes],
+  /// [durationMinutes], [actionDoneNoReply], [actionRunning], [actionDone],
+  /// [actionFailed], [actionDeclined], [semanticsStatusChanged], and
+  /// [pastActionRow] replace the pattern, not a single filled-in sentence.
   ShikKitStrings copyWith({
     String? inputHint,
     String? sendLabel,
@@ -287,6 +323,10 @@ class ShikKitStrings {
     String? budgetExceeded,
     String? limitReached,
     String? limitReachedUntil,
+    String? usageLeftIn,
+    String? usageLeftUntil,
+    String? durationHoursMinutes,
+    String? durationMinutes,
     String? actionDoneNoReply,
     String? confirmationTitle,
     String? confirmationBody,
@@ -340,6 +380,10 @@ class ShikKitStrings {
       budgetExceeded: budgetExceeded ?? this.budgetExceeded,
       limitReached: limitReached ?? this.limitReached,
       limitReachedUntil: limitReachedUntil ?? _limitReachedUntil,
+      usageLeftIn: usageLeftIn ?? _usageLeftIn,
+      usageLeftUntil: usageLeftUntil ?? _usageLeftUntil,
+      durationHoursMinutes: durationHoursMinutes ?? _durationHoursMinutes,
+      durationMinutes: durationMinutes ?? _durationMinutes,
       actionDoneNoReply: actionDoneNoReply ?? _actionDoneNoReply,
       confirmationTitle: confirmationTitle ?? _confirmationTitle,
       confirmationBody: confirmationBody ?? this.confirmationBody,
@@ -398,6 +442,10 @@ class ShikKitStrings {
         budgetExceeded == other.budgetExceeded &&
         limitReached == other.limitReached &&
         _limitReachedUntil == other._limitReachedUntil &&
+        _usageLeftIn == other._usageLeftIn &&
+        _usageLeftUntil == other._usageLeftUntil &&
+        _durationHoursMinutes == other._durationHoursMinutes &&
+        _durationMinutes == other._durationMinutes &&
         _actionDoneNoReply == other._actionDoneNoReply &&
         _confirmationTitle == other._confirmationTitle &&
         confirmationBody == other.confirmationBody &&
@@ -452,6 +500,10 @@ class ShikKitStrings {
     budgetExceeded,
     limitReached,
     _limitReachedUntil,
+    _usageLeftIn,
+    _usageLeftUntil,
+    _durationHoursMinutes,
+    _durationMinutes,
     _actionDoneNoReply,
     _confirmationTitle,
     confirmationBody,

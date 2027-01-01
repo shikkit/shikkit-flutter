@@ -30,6 +30,10 @@ const ShikKitStrings _shikKitStringsEn = ShikKitStrings(
   limitReached: "You've reached your usage limit. Try again later.",
   limitReachedUntil:
       "You've reached your usage limit. You can continue after {time}.",
+  usageLeftIn: '{percent}% of your usage limit left · renews in {time}',
+  usageLeftUntil: '{percent}% of your usage limit left · renews {time}',
+  durationHoursMinutes: '{hours}h {minutes}m',
+  durationMinutes: '{minutes}m',
   actionDoneNoReply:
       "{label} is done, but the assistant can't reply right now.",
   confirmationTitle: 'Confirm {label}',

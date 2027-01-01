@@ -275,6 +275,15 @@
 .ak-send[data-state="empty"] { cursor: default; }
 .ak-send[data-state="hidden"] { display: none; }
 .ak[data-motion="reduced"] .ak-send-disc { transform: none; }
+.ak-field-end { flex: none; width: var(--ak-target); height: var(--ak-target); display: grid; place-items: center; color: var(--ak-fg-muted); }
+.ak-usage-wrap { position: relative; flex: none; width: var(--ak-target); height: var(--ak-target); display: grid; place-items: center; }
+.ak-usage { width: var(--ak-target); height: var(--ak-target); display: grid; place-items: center; border-radius: 50%; cursor: pointer; }
+.ak-usage svg { width: 20px; height: 20px; transform: rotate(-90deg); transform-origin: center; overflow: visible; }
+.ak[dir="rtl"] .ak-usage svg { transform: scaleX(-1) rotate(-90deg); }
+.ak-usage-track { fill: none; stroke: var(--md-outline); stroke-width: 1.5; }
+.ak-usage-fill { fill: none; stroke: var(--md-primary); stroke-width: 3; stroke-linecap: round; }
+.ak-usage-bubble { position: absolute; bottom: calc(100% + 8px); inset-inline-end: 0; z-index: 4; width: max-content; max-width: 240px; padding: 8px 12px; border-radius: var(--ak-r-inner); background: var(--md-surface-container-highest); color: var(--ak-fg); box-shadow: var(--ak-shadow-2), inset 0 0 0 1px var(--ak-hairline); font: 400 var(--ak-caption-size)/var(--ak-caption-line) var(--ak-font); letter-spacing: var(--ak-caption-track); text-align: start; }
+.ak-usage-bubble[hidden] { display: none; }
 .ak-kbd { display: flex; flex-wrap: wrap; gap: var(--ak-sp-1) var(--ak-sp-4); padding-inline: var(--ak-sp-5); font-size: var(--ak-caption-size); line-height: var(--ak-caption-line); letter-spacing: var(--ak-caption-track); color: var(--ak-fg-muted); }
 .ak-kbd kbd { display: inline-block; min-width: 20px; margin-inline-end: 4px; padding: 0 5px; border-radius: 5px; font: 500 11px/18px var(--ak-mono); text-align: center; color: var(--ak-fg); background: var(--ak-code-bg); box-shadow: inset 0 0 0 1px var(--ak-hairline), 0 1px 0 var(--ak-hairline); }
 

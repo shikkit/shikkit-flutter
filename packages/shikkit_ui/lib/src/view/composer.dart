@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,9 @@ import '../controller/chat_phase.dart';
 import '../l10n/shikkit_localizations.dart';
 import '../theme/agent_chat_theme.dart';
 import 'message_bubble.dart';
+import 'usage_indicator.dart';
+import 'usage_ring.dart';
+import 'usage_tracker.dart';
 
 /// Diameter of the send/stop disc — the visible part of the action slot.
 const double _actionDiscSize = 40;
@@ -15,6 +19,9 @@ const double _actionDiscSize = 40;
 /// The action slot: disc plus inset, a fixed 48 dp target that never shifts
 /// when the control it holds swaps.
 const double _actionSlotSize = 48;
+
+/// The most lines the writing field grows to.
+const int _composerMaxLines = 4;
 
 /// Multiline field with a send control, or a stop control while a reply runs.
 ///
@@ -28,6 +35,8 @@ class Composer extends StatefulWidget {
     super.key,
     required this.controller,
     this.showStopButton = true,
+    this.tracker,
+    this.usageIndicator = UsageIndicator.hidden,
   });
 
   /// Send, stop, and phase source.
@@ -35,6 +44,12 @@ class Composer extends StatefulWidget {
 
   /// When false, the stop control stays hidden.
   final bool showStopButton;
+
+  /// The held usage share, when the indicator is shown.
+  final UsageTracker? tracker;
+
+  /// Whether and when the usage ring is shown.
+  final UsageIndicator usageIndicator;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -58,12 +73,17 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onController);
+    widget.tracker?.addListener(_onTracker);
     _text.addListener(_onText);
   }
 
   @override
   void didUpdateWidget(Composer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.tracker, widget.tracker)) {
+      oldWidget.tracker?.removeListener(_onTracker);
+      widget.tracker?.addListener(_onTracker);
+    }
     if (identical(oldWidget.controller, widget.controller)) return;
     _sent = null;
     if (!oldWidget.controller.isDisposed) {
@@ -74,12 +94,18 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    widget.tracker?.removeListener(_onTracker);
     if (!widget.controller.isDisposed) {
       widget.controller.removeListener(_onController);
     }
     _text.removeListener(_onText);
     _text.dispose();
     super.dispose();
+  }
+
+  void _onTracker() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   void _onController() {
@@ -137,6 +163,15 @@ class _ComposerState extends State<Composer> {
     final showStop = widget.showStopButton && controller.canStop;
     final hideSend = controller.phase == ChatPhase.budgetExceeded;
     final canSubmit = controller.canSend && _text.text.trim().isNotEmpty;
+    final held = widget.tracker?.usage;
+    final now = usageClock();
+    final showRing =
+        held != null &&
+        held.resetsAt.isAfter(now) &&
+        usageIndicatorShows(widget.usageIndicator, held.usedPercent);
+    final baseDecoration = theme.composerDecoration?.copyWith(
+      hintText: strings.inputHint,
+    );
 
     return Padding(
       padding: theme.composerPadding!,
@@ -144,13 +179,77 @@ class _ComposerState extends State<Composer> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
-            child: TextField(
-              controller: _text,
-              minLines: 1,
-              maxLines: 4,
-              decoration: theme.composerDecoration?.copyWith(
-                hintText: strings.inputHint,
-              ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                InputDecoration? decoration = baseDecoration;
+                if (showRing && baseDecoration != null) {
+                  final resolved = baseDecoration.applyDefaults(
+                    Theme.of(context).inputDecorationTheme,
+                  );
+                  final placeholder = const SizedBox(
+                    width: usageRingTargetSize,
+                    height: 0,
+                  );
+                  final hostIcon = resolved.suffixIcon;
+                  final Widget suffix = hostIcon == null
+                      ? placeholder
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [hostIcon, placeholder],
+                        );
+                  BoxConstraints? suffixConstraints;
+                  if (hostIcon == null) {
+                    suffixConstraints = const BoxConstraints(
+                      minWidth: usageRingTargetSize,
+                      minHeight: 0,
+                    );
+                  } else {
+                    final hostConstraints = resolved.suffixIconConstraints;
+                    if (hostConstraints != null &&
+                        hostConstraints.maxWidth.isFinite) {
+                      suffixConstraints = hostConstraints.copyWith(
+                        maxWidth:
+                            hostConstraints.maxWidth + usageRingTargetSize,
+                      );
+                    } else {
+                      suffixConstraints = hostConstraints;
+                    }
+                  }
+                  decoration = baseDecoration.copyWith(
+                    suffixIcon: suffix,
+                    suffixIconConstraints: suffixConstraints,
+                    hintMaxLines: _hintMaxLines(
+                      context,
+                      baseDecoration,
+                      resolved,
+                      constraints.maxWidth,
+                    ),
+                  );
+                }
+                return Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    TextField(
+                      controller: _text,
+                      minLines: 1,
+                      maxLines: _composerMaxLines,
+                      decoration: decoration,
+                    ),
+                    if (showRing)
+                      PositionedDirectional(
+                        top: 0,
+                        bottom: 0,
+                        end: 0,
+                        width: usageRingTargetSize,
+                        child: Align(
+                          alignment: AlignmentDirectional.bottomEnd,
+                          child: UsageRing(usage: held),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
           if (showStop || !hideSend) ...[
@@ -186,6 +285,120 @@ class _ComposerState extends State<Composer> {
         ],
       ),
     );
+  }
+
+  int? _hintMaxLines(
+    BuildContext context,
+    InputDecoration base,
+    InputDecoration resolved,
+    double fieldWidth,
+  ) {
+    final hint = base.hintText;
+    if (hint == null || hint.isEmpty) return null;
+    final theme = Theme.of(context);
+    final style = (theme.textTheme.bodyLarge ?? const TextStyle())
+        .merge(resolved.hintStyle)
+        .copyWith(overflow: null);
+    final padding = _contentPadding(context, resolved);
+    final gap = _inputGap(context, resolved);
+    final textDirection = Directionality.of(context);
+    final resolvedPadding = padding.resolve(textDirection);
+    var available =
+        fieldWidth - resolvedPadding.left - resolvedPadding.right - gap * 2;
+    final hostIcon = resolved.suffixIcon;
+    if (hostIcon != null) {
+      final suffixWidth = _hostSuffixWidth(context, resolved, hostIcon);
+      available =
+          fieldWidth -
+          (resolvedPadding.left + gap) -
+          suffixWidth -
+          (theme.useMaterial3 ? 4.0 : 0.0);
+    }
+    if (available <= 0) return 1;
+    final painter = TextPainter(
+      text: TextSpan(text: hint, style: style),
+      textDirection: textDirection,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: null,
+    )..layout(maxWidth: available);
+    // Without the ring, the host's own limit applies, or else the field's.
+    final lines = math.min(
+      resolved.hintMaxLines ?? _composerMaxLines,
+      math.max(1, painter.computeLineMetrics().length),
+    );
+    painter.dispose();
+    return lines;
+  }
+
+  EdgeInsetsGeometry _contentPadding(
+    BuildContext context,
+    InputDecoration resolved,
+  ) {
+    final explicit = resolved.contentPadding;
+    if (explicit != null) return explicit;
+    if (resolved.isCollapsed ?? false) return EdgeInsets.zero;
+    final isOutline =
+        (resolved.border ?? const UnderlineInputBorder()).isOutline;
+    final dense = resolved.isDense ?? false;
+    final filled = resolved.filled ?? false;
+    final m3 = Theme.of(context).useMaterial3;
+    if (isOutline) {
+      if (m3) {
+        return dense
+            ? const EdgeInsetsDirectional.fromSTEB(12, 16, 12, 8)
+            : const EdgeInsetsDirectional.fromSTEB(12, 20, 12, 12);
+      }
+      return dense
+          ? const EdgeInsetsDirectional.fromSTEB(12, 20, 12, 12)
+          : const EdgeInsetsDirectional.fromSTEB(12, 24, 12, 16);
+    }
+    if (filled) {
+      if (m3) {
+        return dense
+            ? const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 4)
+            : const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8);
+      }
+      return dense
+          ? const EdgeInsetsDirectional.fromSTEB(12, 8, 12, 8)
+          : const EdgeInsetsDirectional.fromSTEB(12, 12, 12, 12);
+    }
+    if (m3) {
+      return dense
+          ? const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 4)
+          : const EdgeInsetsDirectional.fromSTEB(0, 8, 0, 8);
+    }
+    return dense
+        ? const EdgeInsetsDirectional.fromSTEB(0, 8, 0, 8)
+        : const EdgeInsetsDirectional.fromSTEB(0, 12, 0, 12);
+  }
+
+  double _inputGap(BuildContext context, InputDecoration resolved) {
+    if (!Theme.of(context).useMaterial3) return 0;
+    final border = resolved.border;
+    if (border is OutlineInputBorder) return border.gapPadding;
+    if ((border?.isOutline ?? false) || (resolved.filled ?? false)) return 4;
+    return 0;
+  }
+
+  double _hostSuffixWidth(
+    BuildContext context,
+    InputDecoration resolved,
+    Widget icon,
+  ) {
+    double width = 24;
+    if (icon is Icon) {
+      width = icon.size ?? IconTheme.of(context).size ?? 24;
+    } else if (icon is SizedBox && icon.width != null) {
+      width = icon.width!;
+    }
+    final constraints =
+        resolved.suffixIconConstraints ??
+        const BoxConstraints(minWidth: 48, minHeight: 48);
+    if (width < constraints.minWidth) width = constraints.minWidth;
+    if (constraints.maxWidth.isFinite && width > constraints.maxWidth) {
+      width = constraints.maxWidth;
+    }
+    return width;
   }
 }
 

@@ -53,6 +53,8 @@
     ['Jump badge',                  'on-primary', 'primary', 4.5],
     ['Stop button glyph',           'on-inverse-surface', 'inverse-surface', 3],
     ['Typing dots / caret',         'primary', 'surface-container-high', 3],
+    ['Usage ring fill',             'primary', 'surface-container-high', 3],
+    ['Usage ring track',            'outline', 'surface-container-high', 3],
     ['Inline notice',               'on-surface-variant', 'surface', 4.5]
   ];
 

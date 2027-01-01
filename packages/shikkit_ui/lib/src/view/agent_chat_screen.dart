@@ -10,6 +10,7 @@ import '../presentation/action_presentation.dart';
 import '../theme/agent_chat_theme.dart';
 import 'agent_chat_view.dart';
 import 'quick_reply_bar.dart';
+import 'usage_indicator.dart';
 
 /// Full-screen chat with an app bar.
 class AgentChatScreen extends StatelessWidget {
@@ -25,6 +26,7 @@ class AgentChatScreen extends StatelessWidget {
     this.emptyState,
     this.showStopButton = true,
     this.unavailableQuickReplies = UnavailableQuickReply.hide,
+    this.usageIndicator = UsageIndicator.hidden,
   });
 
   /// Transcript and run controller. The host disposes it.
@@ -57,6 +59,13 @@ class AgentChatScreen extends StatelessWidget {
   /// them disabled instead. Passed through to the embedded [AgentChatView].
   final UnavailableQuickReply unavailableQuickReplies;
 
+  /// Whether and when the composer shows how much of the usage limit is left.
+  ///
+  /// Passed through to the embedded [AgentChatView]. The default,
+  /// [UsageIndicator.hidden], shows no ring and sends no request for the
+  /// usage.
+  final UsageIndicator usageIndicator;
+
   @override
   Widget build(BuildContext context) {
     final mode = chatRestoreMode(controller);
@@ -80,6 +89,7 @@ class AgentChatScreen extends StatelessWidget {
         emptyState: emptyState,
         showStopButton: showStopButton,
         unavailableQuickReplies: unavailableQuickReplies,
+        usageIndicator: usageIndicator,
       ),
     );
   }
