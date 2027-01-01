@@ -199,7 +199,9 @@ class AgentChatController extends ChangeNotifier {
   final _SendSignal _sendSignal = _SendSignal();
   final _SendSignal _usageTurnEndedSignal = _SendSignal();
   final _SendSignal _usageDroppedSignal = _SendSignal();
+  final _SendSignal _usageNewChatSignal = _SendSignal();
   var _usageEpoch = 0;
+  var _usageNewChatPending = false;
 
   var _id = 0;
   var _releaseOutcomesAfterRun = false;
@@ -718,6 +720,7 @@ class AgentChatController extends ChangeNotifier {
     _sendSignal.dispose();
     _usageTurnEndedSignal.dispose();
     _usageDroppedSignal.dispose();
+    _usageNewChatSignal.dispose();
     super.dispose();
   }
 
@@ -732,7 +735,9 @@ class AgentChatController extends ChangeNotifier {
   /// phase becomes [ChatPhase.idle], while [ChatPhase.signedOut] and
   /// [ChatPhase.budgetExceeded] stay: usage totals and the budget guard are
   /// never reset by a new chat. Without persistence, or at
-  /// [ConversationRestore.off], the store sees no call at all.
+  /// [ConversationRestore.off], the store sees no call at all. When the usage
+  /// indicator is shown and the user is signed in, the usage is read once
+  /// when the new chat is ready.
   ///
   /// The new chat is another user's chat as far as activity reports go: the
   /// reports of the chat before end here at once. Events still waiting are
@@ -747,6 +752,7 @@ class AgentChatController extends ChangeNotifier {
     // ignore: invalid_use_of_internal_member
     endConversationActivityReports(_conversation);
     if (_disposed) return;
+    _usageNewChatPending = true;
     _chatGeneration++;
     final generation = _chatGeneration;
     _rejectPendingConfirmations();
@@ -816,6 +822,7 @@ class AgentChatController extends ChangeNotifier {
       // A newer New chat owns the store now.
       return;
     }
+    _fireNewChatReady();
     _fireWaitingRun();
   }
 
@@ -857,6 +864,8 @@ class AgentChatController extends ChangeNotifier {
   /// start again with the next new chat or restored chat.
   Future<void> forgetConversation() {
     _dropUsage();
+    // A sign-out cancels a new chat's read that has not started.
+    _usageNewChatPending = false;
     // ignore: invalid_use_of_internal_member
     endConversationActivityReports(_conversation);
     final persistence = _persistence;
@@ -867,6 +876,20 @@ class AgentChatController extends ChangeNotifier {
         _reportDiagnostic(error, stackTrace);
       },
     );
+  }
+
+  /// Fires the usage signal once a new chat is ready.
+  void _fireNewChatReady() {
+    if (_disposed ||
+        !_usageNewChatPending ||
+        _restoreLoading ||
+        _newChatDrain != null) {
+      return;
+    }
+    _usageNewChatPending = false;
+    if (_phase != ChatPhase.signedOut) {
+      _usageNewChatSignal.fire();
+    }
   }
 
   /// Starts the one waiting run once loading and any history clear have
@@ -952,6 +975,7 @@ class AgentChatController extends ChangeNotifier {
     if (valid != null && _chatGeneration == generation) {
       _insertRestoredRows(valid);
     }
+    _fireNewChatReady();
     _notify();
     if (_newChatDrain == null) {
       final run = _waitingRun;
@@ -2031,6 +2055,13 @@ Listenable chatUsageDropped(AgentChatController controller) {
   return controller._usageDroppedSignal;
 }
 
+/// Fires once when a new chat is ready and its usage may be read.
+///
+/// Hidden from the package export: [UsageTracker] listens to it.
+Listenable chatUsageNewChat(AgentChatController controller) {
+  return controller._usageNewChatSignal;
+}
+
 /// The conversation behind [controller].
 ///
 /// Hidden from the package export: the view and tracker read the usage from it.
@@ -2038,11 +2069,13 @@ AgentConversation chatConversationOf(AgentChatController controller) {
   return controller._conversation;
 }
 
-/// Whether [controller] is loading a saved chat or clearing for a new one.
+/// Whether [controller] is loading a saved chat or a new chat is not ready.
 ///
 /// Hidden from the package export: a first usage read waits while true.
 bool chatUsageAwaitsHistory(AgentChatController controller) {
-  return controller._restoreLoading || controller._newChatDrain != null;
+  return controller._restoreLoading ||
+      controller._newChatDrain != null ||
+      controller._usageNewChatPending;
 }
 
 /// Ids of restored user messages with no reply or action after them.

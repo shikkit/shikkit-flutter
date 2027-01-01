@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 
 import '../controller/agent_chat_controller.dart';
+import '../controller/chat_phase.dart';
 
 /// Clock the usage indicator reads for its text and its timer.
 ///
@@ -21,8 +22,10 @@ class UsageTracker extends ChangeNotifier {
   UsageTracker({required this.controller, required this.conversation}) {
     _turnEnded = chatUsageTurnEnded(controller);
     _dropped = chatUsageDropped(controller);
+    _newChat = chatUsageNewChat(controller);
     _turnEnded.addListener(_onTurnEnded);
     _dropped.addListener(_onDropped);
+    _newChat.addListener(_onNewChat);
   }
 
   /// The controller whose turn ends and chat changes this tracker follows.
@@ -33,6 +36,7 @@ class UsageTracker extends ChangeNotifier {
 
   late final Listenable _turnEnded;
   late final Listenable _dropped;
+  late final Listenable _newChat;
 
   RelayUsage? _usage;
 
@@ -87,6 +91,34 @@ class UsageTracker extends ChangeNotifier {
     _generation++;
     _again = false;
     _notify();
+  }
+
+  void _onNewChat() {
+    if (_disposed || !_started) return;
+    if (_waitingForHistory) {
+      controller.removeListener(_onController);
+      _waitingForHistory = false;
+    }
+    final generation = _generation;
+    unawaited(() async {
+      bool signedIn;
+      try {
+        signedIn = await conversation.isSignedIn();
+      } catch (_) {
+        signedIn = false;
+      }
+      if (_disposed ||
+          _generation != generation ||
+          !signedIn ||
+          controller.phase == ChatPhase.signedOut) {
+        return;
+      }
+      if (_inFlight) {
+        _again = true;
+        return;
+      }
+      _startRead();
+    }());
   }
 
   void _startRead() {
@@ -184,6 +216,7 @@ class UsageTracker extends ChangeNotifier {
     _timer = null;
     _turnEnded.removeListener(_onTurnEnded);
     _dropped.removeListener(_onDropped);
+    _newChat.removeListener(_onNewChat);
     if (_waitingForHistory) {
       controller.removeListener(_onController);
       _waitingForHistory = false;
