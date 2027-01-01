@@ -5,7 +5,7 @@ import 'dart:io';
 import 'usage_store.dart';
 
 /// JSON [UsageStore] written to a temp file and renamed into place.
-final class FileUsageStore implements UsageStore {
+final class FileUsageStore implements UsageStore, UsageReader {
   /// Loads [path] when it exists.
   ///
   /// Throws when the file is corrupt or the parent directory cannot be written.
@@ -94,6 +94,17 @@ final class FileUsageStore implements UsageStore {
       _ledger.release(userId);
       await _persist();
     });
+  }
+
+  @override
+  Future<int> usedTokens(
+    String userId,
+    DateTime now, {
+    required Duration window,
+  }) {
+    return _serialized(
+      () async => usedTokensInLedger(_ledger, userId, now, window: window),
+    );
   }
 
   Future<T> _serialized<T>(Future<T> Function() action) {

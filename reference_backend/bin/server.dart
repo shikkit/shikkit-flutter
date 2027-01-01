@@ -17,7 +17,7 @@ Future<void> main() async {
 
   stdout.writeln(config.startupBanner());
 
-  final store = config.usageStore == 'file'
+  final UsageStore store = config.usageStore == 'file'
       ? FileUsageStore(config.usageStorePath!)
       : MemoryUsageStore();
   final server = await startServer(

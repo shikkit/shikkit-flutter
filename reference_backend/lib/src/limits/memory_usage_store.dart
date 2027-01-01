@@ -2,7 +2,7 @@ import 'usage_store.dart';
 
 /// Process-local [UsageStore]. One isolate; admissions update synchronously
 /// before the returned future completes.
-final class MemoryUsageStore implements UsageStore {
+final class MemoryUsageStore implements UsageStore, UsageReader {
   /// Empty counters.
   MemoryUsageStore();
 
@@ -42,5 +42,16 @@ final class MemoryUsageStore implements UsageStore {
   Future<void> release(String userId) {
     _ledger.release(userId);
     return Future<void>.value();
+  }
+
+  @override
+  Future<int> usedTokens(
+    String userId,
+    DateTime now, {
+    required Duration window,
+  }) {
+    return Future<int>.value(
+      usedTokensInLedger(_ledger, userId, now, window: window),
+    );
   }
 }

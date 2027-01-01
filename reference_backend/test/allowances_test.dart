@@ -111,7 +111,11 @@ void main() {
         expect(response.statusCode, 200);
         expect(response.headers['content-type'], contains('application/json'));
         expect(response.headers['cache-control'], 'no-store');
-        expect(jsonDecode(response.body), {'actions_off': []});
+        final body = jsonDecode(response.body) as Map<String, Object?>;
+        expect(body['actions_off'], isEmpty);
+        final usage = body['usage'] as Map<String, Object?>;
+        expect(usage['used_percent'], 0);
+        expect(DateTime.tryParse(usage['resets_at'] as String)?.isUtc, isTrue);
         final id = response.headers['x-shikkit-request-id'];
         expect(id, isNotNull);
         expect(RegExp(r'^[0-9a-f]{24}$').hasMatch(id!), isTrue);
@@ -146,9 +150,9 @@ void main() {
         expect(response.statusCode, 200);
         expect(response.headers['content-type'], contains('application/json'));
         expect(response.headers['cache-control'], 'no-store');
-        expect(jsonDecode(response.body), {
-          'actions_off': ['submit_order', 'lookup_status'],
-        });
+        final body = jsonDecode(response.body) as Map<String, Object?>;
+        expect(body['actions_off'], ['submit_order', 'lookup_status']);
+        expect(body['usage'], isA<Map<String, Object?>>());
       } finally {
         await session.close();
       }
@@ -311,7 +315,10 @@ void main() {
             headers: const {'authorization': 'Bearer $_token'},
           );
           expect(response.statusCode, 200);
-          expect(jsonDecode(response.body), {'actions_off': []});
+          final body = jsonDecode(response.body) as Map<String, Object?>;
+          expect(body['actions_off'], isEmpty);
+          final usage = body['usage'] as Map<String, Object?>;
+          expect(usage['used_percent'], 100);
           final outcome = session.outcomeFor(response);
           expect(outcome['status'], 200);
           expect(outcome, endedAs('completed'));
@@ -345,9 +352,10 @@ void main() {
               headers: const {'authorization': 'Bearer $_token'},
             );
             expect(response.statusCode, 200, reason: path);
-            expect(jsonDecode(response.body), {
-              'actions_off': ['lookup_status'],
-            });
+            final body = jsonDecode(response.body) as Map<String, Object?>;
+            expect(body['actions_off'], ['lookup_status']);
+            final usage = body['usage'] as Map<String, Object?>;
+            expect(usage['used_percent'], 0);
           }
           final atRoot = await session.get(
             _allowances,

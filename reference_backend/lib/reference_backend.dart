@@ -16,7 +16,7 @@ export 'src/auth/token_verifier.dart';
 export 'src/config.dart';
 export 'src/limits/allowlist.dart';
 export 'src/limits/kill_switch.dart';
-export 'src/limits/usage_store.dart';
+export 'src/limits/usage_store.dart' hide usedTokensInLedger;
 
 /// A running reference backend.
 final class BackendServer {
@@ -56,6 +56,7 @@ Future<BackendServer> startServer(
   void Function(String line)? logger,
   UpstreamClient? upstream,
   InternetAddress? address,
+  DateTime Function()? clock,
 }) async {
   final client =
       upstream ??
@@ -74,6 +75,7 @@ Future<BackendServer> startServer(
       allowlist: allowlist ?? ConfigAllowlist.forIds(config.allowlist),
       upstream: client,
       logger: logger,
+      clock: clock,
     ),
     address ?? InternetAddress.loopbackIPv4,
     config.port,

@@ -419,12 +419,15 @@ final class UpstreamClient {
             armIdle();
             pending.addAll(chunk);
             _drainEvents(pending, (frame) {
-              // Nothing after a provider error is read or forwarded.
-              if (providerFailed) return;
+              // Nothing after a provider error or the end marker is read or
+              // forwarded.
+              if (providerFailed || sawDone) return;
               final payloads = _payloads(frame);
+              var doneInFrame = false;
               for (final payload in payloads) {
                 if (payload == '[DONE]') {
                   sawDone = true;
+                  doneInFrame = true;
                   continue;
                 }
                 final object = _jsonObject(payload);
@@ -454,6 +457,7 @@ final class UpstreamClient {
               }
               forwarded = true;
               if (!frames.isClosed) frames.add(frame);
+              if (doneInFrame) stopReading();
             });
           } catch (_) {
             broke();

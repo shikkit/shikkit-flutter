@@ -139,11 +139,32 @@ Handler createHandler({
         if (!allowlist.admits(user.id)) {
           return outcome.answered(assistantDisabled());
         }
+        Map<String, Object?>? usage;
+        if (store case final UsageReader reader) {
+          final now = (clock ?? DateTime.now)().toUtc();
+          try {
+            final used = await reader.usedTokens(
+              user.id,
+              now,
+              window: config.window,
+            );
+            usage = {
+              'used_percent': min(100, used * 100 ~/ config.limitTokens),
+              'resets_at': windowStart(
+                now,
+                config.window,
+              ).add(config.window).toIso8601String(),
+            };
+          } catch (_) {
+            // A store that cannot read its usage answers without the field.
+          }
+        }
         return outcome.answered(
           Response(
             200,
             body: jsonEncode({
               'actions_off': [...config.actionsOff],
+              'usage': ?usage,
             }),
             headers: const {
               'content-type': 'application/json',
@@ -401,6 +422,8 @@ Handler createHandler({
       final controller = StreamController<List<int>>();
       late final StreamSubscription<String> subscription;
       var finishing = false;
+      var sawDone = false;
+      var clientGone = false;
       Future<void> finish() async {
         if (finishing) return;
         finishing = true;
@@ -422,13 +445,21 @@ Handler createHandler({
             ..status = 200
             ..end = const RequestEnd.failed(FailureReason.relayError);
         }
+        if (sawDone && !clientGone && !controller.isClosed) {
+          controller.add(utf8.encode(_doneFrame));
+        }
         _log(logger, outcome, started);
         if (!controller.isClosed) await controller.close();
       }
 
       subscription = relay.frames.listen(
         (frame) {
-          if (!controller.isClosed) controller.add(utf8.encode(frame));
+          final held = _holdDoneMarker(frame);
+          if (held.sawDone) sawDone = true;
+          final remaining = held.remaining;
+          if (remaining != null && !controller.isClosed) {
+            controller.add(utf8.encode(remaining));
+          }
         },
         onError: (Object _, StackTrace _) {
           unawaited(finish());
@@ -439,6 +470,7 @@ Handler createHandler({
         cancelOnError: true,
       );
       controller.onCancel = () async {
+        clientGone = true;
         await subscription.cancel();
         await finish();
       };
@@ -823,6 +855,53 @@ void _log(
       // The line is lost; the answer and the request line are not.
     }
   }
+}
+
+/// The end marker of a stream, as a frame.
+const String _doneFrame = 'data: [DONE]\n\n';
+
+/// Removes the `data: [DONE]` line from [frame], keeping any other lines of
+/// the same frame.
+({String? remaining, bool sawDone}) _holdDoneMarker(String frame) {
+  var sawDone = false;
+  final buffer = StringBuffer();
+  var start = 0;
+  while (start < frame.length) {
+    var end = start;
+    while (end < frame.length && frame[end] != '\n' && frame[end] != '\r') {
+      end++;
+    }
+    final line = frame.substring(start, end);
+    var next = end;
+    if (next < frame.length) {
+      if (frame[next] == '\r' &&
+          next + 1 < frame.length &&
+          frame[next + 1] == '\n') {
+        next += 2;
+      } else {
+        next += 1;
+      }
+    }
+    final terminator = frame.substring(end, next);
+    final colon = line.indexOf(':');
+    final field = colon < 0 ? line : line.substring(0, colon);
+    var value = colon < 0 ? '' : line.substring(colon + 1);
+    if (value.startsWith(' ')) value = value.substring(1);
+    final isDone =
+        !line.startsWith(':') && field == 'data' && value == '[DONE]';
+    if (isDone) {
+      sawDone = true;
+    } else {
+      buffer
+        ..write(line)
+        ..write(terminator);
+    }
+    start = next;
+  }
+  if (!sawDone) return (remaining: frame, sawDone: false);
+  final remaining = buffer.toString();
+  if (remaining.trim().isEmpty) return (remaining: null, sawDone: true);
+  return (remaining: remaining, sawDone: true);
 }
 
 /// How a stream ended for the client, from what the relay's client stopped
