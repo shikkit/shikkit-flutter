@@ -448,10 +448,10 @@ AgentChatView(
 There are three choices:
 
 - `UsageIndicator.hidden` (the default): no ring and no request. An app that sets nothing is unchanged.
-- `UsageIndicator.always`: after each turn, a small ring inside the writing field shows the share of the limit left. Tap, hover or focus it to see the share left and when it renews.
+- `UsageIndicator.always`: a small ring inside the writing field shows the share of the limit left. The number is read when the chat is shown, after each turn and after a new chat. Tap, hover or focus it to see the share left and when it renews.
 - `UsageIndicator.nearLimit({int percentLeft = 25})`: the same ring, shown only when the share left is at or below `percentLeft` percent (25 by default). The value must be from 0 to 100.
 
-The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` shows no indicator.
+The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` shows no indicator. Calling `forgetConversation()` at sign-out removes the ring and does not bring it back.
 
 ### Arabic and right-to-left layout
 

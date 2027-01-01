@@ -10,7 +10,7 @@ Build the conversation in the host app first. See `https://github.com/shikkit/sh
 
 ```yaml
 dependencies:
-  shikkit_ui: ^0.13.0
+  shikkit_ui: ^0.14.0
 ```
 
 ## Create the controller
@@ -85,7 +85,7 @@ Navigator.of(context).push(
 The chat can show how much of the user's usage limit is left next to the send control. It reads the share from your relay's `/allowances` answer, so it needs proxy mode and a relay that sends `usage`. There are three choices:
 
 - `UsageIndicator.hidden` (the default): no ring and no request. An app that sets nothing is unchanged.
-- `UsageIndicator.always`: after each turn, a small ring inside the writing field shows the share left. Tap, hover or focus it to see the share left and when it renews.
+- `UsageIndicator.always`: a small ring inside the writing field shows the share left. The number is read when the chat is shown, after each turn and after a new chat. Tap, hover or focus it to see the share left and when it renews.
 - `UsageIndicator.nearLimit()`: the same ring, only when the share left is 25% or lower. Pass `percentLeft:` to change the threshold, for example `UsageIndicator.nearLimit(percentLeft: 10)`.
 
 ```dart
@@ -95,7 +95,7 @@ AgentChatView(
 )
 ```
 
-The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` simply shows no indicator.
+The ring never delays a message, an action or a reply. When the relay has no usable answer, or the renewal time has passed, no ring is shown. A relay that does not send `usage` simply shows no indicator. Calling `forgetConversation()` at sign-out removes the ring and does not bring it back.
 
 ## Formatted replies
 

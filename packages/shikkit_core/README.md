@@ -9,7 +9,7 @@ Add `shikkit_annotations` and `shikkit_core` to the host app. For the codegen pa
 ```yaml
 dependencies:
   shikkit_annotations: ^1.0.0
-  shikkit_core: ^1.18.0
+  shikkit_core: ^1.19.0
 
 dev_dependencies:
   shikkit_generator: ^1.0.0
