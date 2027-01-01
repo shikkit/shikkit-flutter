@@ -6,6 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+// Risk is declared in shikkit_annotations and is not exported by
+// shikkit_core. This package does not depend on annotations directly.
+// ignore: depend_on_referenced_packages
+import 'package:shikkit_annotations/shikkit_annotations.dart';
 import 'package:shikkit_core/shikkit_core.dart';
 // The allowance clock and budget are internal test seams.
 // ignore: implementation_imports
@@ -169,6 +173,45 @@ void main() {
       ),
     );
     return paint.painter! as UsageRingPainter;
+  }
+
+  AgentConversation conversationWithAuth(
+    FakeRelay relay,
+    FutureOr<bool> Function() isAuthenticated, {
+    List<AgentTool>? tools,
+    bool relaySwitchesActions = false,
+  }) {
+    return AgentConversation(
+      provider: relay.provider,
+      tools: AgentToolRegistry()..addAll(tools ?? [lookupStatusTool()]),
+      isAuthenticated: isAuthenticated,
+      activityReports: const ActivityReports(),
+      relaySwitchesActions: relaySwitchesActions,
+    );
+  }
+
+  AgentTool slowTool(Completer<void> started, Completer<void> release) {
+    return AgentTool(
+      name: 'slow',
+      description: 'Runs slow.',
+      params: const [],
+      risk: Risk.read,
+      handler: (args, _) async {
+        if (!started.isCompleted) started.complete();
+        await release.future;
+        return {'ok': true};
+      },
+    );
+  }
+
+  Future<void> settleWithoutRead(WidgetTester tester) async {
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    await tester.pump(const Duration(milliseconds: 50));
   }
 
   group('US1 the ring', () {
@@ -1153,10 +1196,23 @@ void main() {
         expect(find.byType(UsageRing), findsNothing);
         expect(relay.allowanceReads, 2);
 
+        final later = Completer<http.Response>();
+        relay.onAllowances = () => later.future;
         pending.complete(allowanceResponse(usageFor(90)));
+        await waitFor(tester, () => relay.allowanceReads == 3, 'one more read');
         await tester.pump(const Duration(milliseconds: 50));
         expect(find.byType(UsageRing), findsNothing);
-        expect(relay.allowanceReads, 2);
+        expect(relay.allowanceReads, 3);
+
+        later.complete(allowanceResponse(usageFor(55)));
+        await waitFor(
+          tester,
+          () =>
+              find.byType(UsageRing).evaluate().isNotEmpty &&
+              ring(tester).usage.usedPercent == 55,
+          'ring from the later read',
+        );
+        expect(relay.allowanceReads, 3);
 
         final forgetRelay = FakeRelay()..usage = usageFor(38);
         final forgetController = await pumpUsageChat(
@@ -1302,6 +1358,982 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
     });
+  });
+
+  group('new chat', () {
+    testWidgets('new chat drops the ring and reads once when ready', (
+      tester,
+    ) async {
+      final relay = FakeRelay()..usage = usageFor(38);
+      final controller = await pumpUsageChat(tester, relay: relay);
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(ring(tester).usage.usedPercent, 38);
+
+      final pending = Completer<http.Response>();
+      relay.onAllowances = () => pending.future;
+      await controller.startNewChat();
+      await tester.pump();
+      expect(find.byType(UsageRing), findsNothing);
+      await waitFor(tester, () => relay.allowanceReads == 2, 'new chat read');
+      expect(find.byType(UsageRing), findsNothing);
+      expect(relay.allowanceReads, 2);
+
+      pending.complete(allowanceResponse(usageFor(62)));
+      await waitFor(
+        tester,
+        () =>
+            find.byType(UsageRing).evaluate().isNotEmpty &&
+            ring(tester).usage.usedPercent == 62,
+        'ring returns with the new number',
+      );
+      expect(relay.allowanceReads, 2);
+    });
+
+    testWidgets(
+      'nearLimit after a new chat shows the ring at 20% left and hides it at 60% left',
+      (tester) async {
+        for (final usedPercent in [80, 40]) {
+          final relay = FakeRelay()..usage = usageFor(90);
+          final controller = await pumpUsageChat(
+            tester,
+            relay: relay,
+            usageIndicator: const UsageIndicator.nearLimit(),
+          );
+          await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+          expect(find.byType(UsageRing), findsOneWidget);
+
+          relay.usage = usageFor(usedPercent);
+          await controller.startNewChat();
+          await waitFor(
+            tester,
+            () => relay.allowanceReads == 2,
+            'new chat read',
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          if (usedPercent == 80) {
+            await waitFor(
+              tester,
+              () => find.byType(UsageRing).evaluate().isNotEmpty,
+              'ring shown at 20% left',
+            );
+            expect(ring(tester).usage.usedPercent, 80);
+          } else {
+            expect(find.byType(UsageRing), findsNothing);
+          }
+          expect(relay.allowanceReads, 2);
+        }
+      },
+    );
+
+    testWidgets('a new chat reads even when no ring was shown', (tester) async {
+      final noUsageRelay = FakeRelay();
+      final noUsageController = await pumpUsageChat(
+        tester,
+        relay: noUsageRelay,
+      );
+      await waitFor(
+        tester,
+        () => noUsageRelay.allowanceReads == 1,
+        'shown read',
+      );
+      expect(find.byType(UsageRing), findsNothing);
+      noUsageRelay.usage = usageFor(38);
+      await noUsageController.startNewChat();
+      await waitFor(
+        tester,
+        () => noUsageRelay.allowanceReads == 2,
+        'new chat read after no usage',
+      );
+      await waitFor(
+        tester,
+        () => find.byType(UsageRing).evaluate().isNotEmpty,
+        'ring after no usage',
+      );
+      expect(ring(tester).usage.usedPercent, 38);
+
+      final aboveRelay = FakeRelay()..usage = usageFor(40);
+      final aboveController = await pumpUsageChat(
+        tester,
+        relay: aboveRelay,
+        usageIndicator: const UsageIndicator.nearLimit(),
+      );
+      await waitFor(tester, () => aboveRelay.allowanceReads == 1, 'shown read');
+      expect(find.byType(UsageRing), findsNothing);
+      aboveRelay.usage = usageFor(80);
+      await aboveController.startNewChat();
+      await waitFor(
+        tester,
+        () => aboveRelay.allowanceReads == 2,
+        'new chat read above threshold',
+      );
+      await waitFor(
+        tester,
+        () => find.byType(UsageRing).evaluate().isNotEmpty,
+        'ring after above threshold',
+      );
+      expect(ring(tester).usage.usedPercent, 80);
+    });
+
+    testWidgets(
+      'a message sent while the new chat read is held is not delayed',
+      (tester) async {
+        final relay = FakeRelay(chat: [relayText('Done.')])
+          ..usage = usageFor(38);
+        final controller = await pumpUsageChat(tester, relay: relay);
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+
+        final pending = Completer<http.Response>();
+        var reads = 0;
+        relay.onAllowances = () {
+          reads++;
+          if (reads == 1) return pending.future;
+          return Future.value(allowanceResponse(usageFor(60)));
+        };
+        await controller.startNewChat();
+        await waitFor(tester, () => relay.allowanceReads == 2, 'new chat read');
+
+        await sendAndWait(tester, controller, 'Hello');
+        expect(relay.chatRequests, hasLength(1));
+        expect(
+          controller.entries.whereType<AssistantMessageEntry>().single.text,
+          'Done.',
+        );
+        expect(relay.allowanceReads, 2);
+        expect(find.byType(UsageRing), findsNothing);
+
+        pending.complete(allowanceResponse(usageFor(70)));
+        await waitFor(tester, () => relay.allowanceReads == 3, 'one more read');
+        await waitFor(
+          tester,
+          () =>
+              find.byType(UsageRing).evaluate().isNotEmpty &&
+              ring(tester).usage.usedPercent == 60,
+          'ring from the newest read',
+        );
+        expect(relay.allowanceReads, 3);
+      },
+    );
+
+    testWidgets(
+      'an unusable new chat answer shows no ring and does not repeat',
+      (tester) async {
+        final noUsageRelay = FakeRelay()..usage = usageFor(38);
+        final noUsageController = await pumpUsageChat(
+          tester,
+          relay: noUsageRelay,
+        );
+        await waitFor(
+          tester,
+          () => noUsageRelay.allowanceReads == 1,
+          'shown read',
+        );
+        expect(find.byType(UsageRing), findsOneWidget);
+        noUsageRelay.usage = null;
+        await noUsageController.startNewChat();
+        await waitFor(
+          tester,
+          () => noUsageRelay.allowanceReads == 2,
+          'new chat read',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(UsageRing), findsNothing);
+        expect(noUsageRelay.allowanceReads, 2);
+        expect(tester.takeException(), isNull);
+
+        final errorRelay = FakeRelay()..usage = usageFor(38);
+        final errorController = await pumpUsageChat(tester, relay: errorRelay);
+        await waitFor(
+          tester,
+          () => errorRelay.allowanceReads == 1,
+          'shown read',
+        );
+        expect(find.byType(UsageRing), findsOneWidget);
+        errorRelay.onAllowances = () async => http.Response('{}', 500);
+        await errorController.startNewChat();
+        await waitFor(
+          tester,
+          () => errorRelay.allowanceReads == 2,
+          'new chat read',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(UsageRing), findsNothing);
+        expect(errorRelay.allowanceReads, 2);
+        expect(tester.takeException(), isNull);
+
+        final notFoundRelay = FakeRelay(chat: [relayText('Done.')])
+          ..usage = usageFor(38);
+        final notFoundController = await pumpUsageChat(
+          tester,
+          relay: notFoundRelay,
+        );
+        await waitFor(
+          tester,
+          () => notFoundRelay.allowanceReads == 1,
+          'shown read',
+        );
+        expect(find.byType(UsageRing), findsOneWidget);
+        notFoundRelay.onAllowances = () async => http.Response('', 404);
+        await notFoundController.startNewChat();
+        await waitFor(
+          tester,
+          () => notFoundRelay.allowanceReads == 2,
+          'new chat read',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(UsageRing), findsNothing);
+        expect(notFoundRelay.allowanceReads, 2);
+        expect(tester.takeException(), isNull);
+
+        await sendAndWait(tester, notFoundController, 'Hello');
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(notFoundRelay.allowanceReads, 2);
+        expect(find.byType(UsageRing), findsNothing);
+
+        await notFoundController.startNewChat();
+        await waitFor(
+          tester,
+          () => notFoundRelay.allowanceReads == 3,
+          'next new chat read',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(notFoundRelay.allowanceReads, 3);
+        expect(find.byType(UsageRing), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('a new chat in direct mode shows no ring and throws nothing', (
+      tester,
+    ) async {
+      final fixture = ChatFixture(
+        responses: [
+          ScriptedStreamResponse(
+            response: const ModelResponse(content: 'Hi', finishReason: 'stop'),
+          ),
+        ],
+      );
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        controller.dispose();
+      });
+      await pumpChat(
+        tester,
+        controller: controller,
+        usageIndicator: UsageIndicator.always,
+      );
+      await tester.pump();
+      await controller.startNewChat();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(UsageRing), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a new chat during a held reply reads once when the run unwinds',
+      (tester) async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final relay = FakeRelay(chat: [relayCall('call_1', 'slow')])
+          ..usage = usageFor(38);
+        final conversation = relayConversation(
+          relay,
+          tools: [
+            AgentTool(
+              name: 'slow',
+              description: 'Runs slow.',
+              params: const [],
+              risk: Risk.read,
+              handler: (args, _) async {
+                if (!started.isCompleted) started.complete();
+                await release.future;
+                return {'ok': true};
+              },
+            ),
+          ],
+        );
+        final controller = await pumpUsageChat(
+          tester,
+          relay: relay,
+          conversation: conversation,
+        );
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+        expect(find.byType(UsageRing), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField), 'Hello');
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel(strings.sendLabel));
+        await tester.pump();
+        await waitFor(tester, () => started.isCompleted, 'action running');
+        expect(controller.phase, ChatPhase.runningAction);
+
+        relay.usage = usageFor(55);
+        unawaited(controller.startNewChat());
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(relay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+
+        release.complete();
+        await waitFor(
+          tester,
+          () => relay.allowanceReads == 2,
+          'one read after unwind',
+        );
+        await waitFor(
+          tester,
+          () =>
+              find.byType(UsageRing).evaluate().isNotEmpty &&
+              ring(tester).usage.usedPercent == 55,
+          'ring after unwind',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(relay.allowanceReads, 2);
+      },
+    );
+
+    testWidgets('two new chats in a row read once and show the last answer', (
+      tester,
+    ) async {
+      final relay = FakeRelay()..usage = usageFor(38);
+      final controller = await pumpUsageChat(tester, relay: relay);
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(ring(tester).usage.usedPercent, 38);
+
+      var open = 0;
+      var maxOpen = 0;
+      final pending = <Completer<http.Response>>[];
+      relay.onAllowances = () {
+        open++;
+        if (open > maxOpen) maxOpen = open;
+        final completer = Completer<http.Response>();
+        pending.add(completer);
+        return completer.future.whenComplete(() => open--);
+      };
+
+      unawaited(controller.startNewChat());
+      unawaited(controller.startNewChat());
+      await waitFor(
+        tester,
+        () => relay.allowanceReads == 2,
+        'one read after two new chats',
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(relay.allowanceReads, 2);
+      expect(maxOpen, lessThanOrEqualTo(1));
+      expect(pending, hasLength(1));
+      expect(find.byType(UsageRing), findsNothing);
+
+      pending.single.complete(allowanceResponse(usageFor(55)));
+      await waitFor(
+        tester,
+        () =>
+            find.byType(UsageRing).evaluate().isNotEmpty &&
+            ring(tester).usage.usedPercent == 55,
+        'ring shows the last answer',
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(relay.allowanceReads, 2);
+      expect(maxOpen, lessThanOrEqualTo(1));
+    });
+
+    testWidgets(
+      'two new chats with a read held ignore it and read once after',
+      (tester) async {
+        final relay = FakeRelay()..usage = usageFor(38);
+        final controller = await pumpUsageChat(tester, relay: relay);
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+
+        final held = Completer<http.Response>();
+        final later = Completer<http.Response>();
+        var calls = 0;
+        var open = 0;
+        var maxOpen = 0;
+        relay.onAllowances = () {
+          calls++;
+          open++;
+          if (open > maxOpen) maxOpen = open;
+          if (calls == 1) {
+            return held.future.whenComplete(() => open--);
+          }
+          return later.future.whenComplete(() => open--);
+        };
+
+        await sendAndWait(tester, controller, 'Hello');
+        await waitFor(
+          tester,
+          () => relay.allowanceReads == 2,
+          'turn read held',
+        );
+        expect(open, 1);
+
+        unawaited(controller.startNewChat());
+        unawaited(controller.startNewChat());
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(relay.allowanceReads, 2);
+        expect(find.byType(UsageRing), findsNothing);
+
+        held.complete(allowanceResponse(usageFor(90)));
+        await waitFor(
+          tester,
+          () => relay.allowanceReads == 3,
+          'one read after the held one',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(relay.allowanceReads, 3);
+        expect(find.byType(UsageRing), findsNothing);
+        expect(maxOpen, lessThanOrEqualTo(1));
+
+        later.complete(allowanceResponse(usageFor(60)));
+        await waitFor(
+          tester,
+          () =>
+              find.byType(UsageRing).evaluate().isNotEmpty &&
+              ring(tester).usage.usedPercent == 60,
+          'ring shows the later read',
+        );
+        expect(relay.allowanceReads, 3);
+        expect(maxOpen, lessThanOrEqualTo(1));
+      },
+    );
+
+    testWidgets(
+      'a new chat while a saved chat loads reads once after loading',
+      (tester) async {
+        for (final mode in [
+          ConversationRestore.show,
+          ConversationRestore.resume,
+        ]) {
+          final relay = FakeRelay()..usage = usageFor(38);
+          final store = FakeConversationStore();
+          final gate = Completer<void>();
+          store.loadGate = gate;
+          final controller = AgentChatController(
+            conversation: relayConversation(relay),
+            persistence: ChatPersistence(store: store, key: 'u1', mode: mode),
+          );
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox());
+            controller.dispose();
+          });
+          await pumpChat(
+            tester,
+            controller: controller,
+            usageIndicator: UsageIndicator.always,
+          );
+          await tester.pump();
+          expect(relay.allowanceReads, 0);
+          expect(find.byType(UsageRing), findsNothing);
+
+          unawaited(controller.startNewChat());
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(relay.allowanceReads, 0);
+          expect(find.byType(UsageRing), findsNothing);
+
+          gate.complete();
+          await waitFor(
+            tester,
+            () => relay.allowanceReads == 1,
+            'one read after loading',
+          );
+          await waitFor(
+            tester,
+            () =>
+                find.byType(UsageRing).evaluate().isNotEmpty &&
+                ring(tester).usage.usedPercent == 38,
+            'ring after loading',
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(relay.allowanceReads, 1);
+          expect(ring(tester).usage.usedPercent, 38);
+          await tester.pumpWidget(const SizedBox());
+        }
+      },
+    );
+
+    testWidgets(
+      'a view opened or shown during a new chat reads once when it is ready',
+      (tester) async {
+        Future<void> run({required bool startHidden}) async {
+          final started = Completer<void>();
+          final release = Completer<void>();
+          final relay = FakeRelay(chat: [relayCall('call_1', 'slow')])
+            ..usage = usageFor(38);
+          final conversation = relayConversation(
+            relay,
+            tools: [
+              AgentTool(
+                name: 'slow',
+                description: 'Runs slow.',
+                params: const [],
+                risk: Risk.read,
+                handler: (args, _) async {
+                  if (!started.isCompleted) started.complete();
+                  await release.future;
+                  return {'ok': true};
+                },
+              ),
+            ],
+          );
+          final controller = AgentChatController(conversation: conversation);
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox());
+            controller.dispose();
+          });
+          unawaited(controller.send('Go'));
+          await waitFor(tester, () => started.isCompleted, 'action running');
+
+          unawaited(controller.startNewChat());
+          await tester.pump(const Duration(milliseconds: 20));
+
+          if (startHidden) {
+            await pumpChat(
+              tester,
+              controller: controller,
+              usageIndicator: UsageIndicator.hidden,
+            );
+            await tester.pump();
+            expect(relay.allowanceReads, 0);
+            await pumpChat(
+              tester,
+              controller: controller,
+              usageIndicator: UsageIndicator.always,
+            );
+          } else {
+            await pumpChat(
+              tester,
+              controller: controller,
+              usageIndicator: UsageIndicator.always,
+            );
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(relay.allowanceReads, 0);
+
+          release.complete();
+          await waitFor(
+            tester,
+            () => relay.allowanceReads == 1,
+            'one read once ready',
+          );
+          await waitFor(
+            tester,
+            () =>
+                find.byType(UsageRing).evaluate().isNotEmpty &&
+                ring(tester).usage.usedPercent == 38,
+            'ring once ready',
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(relay.allowanceReads, 1);
+        }
+
+        await run(startHidden: false);
+        await tester.pumpWidget(const SizedBox());
+        await run(startHidden: true);
+      },
+    );
+
+    testWidgets('forgetConversation alone makes no read and leaves no ring', (
+      tester,
+    ) async {
+      final relay = FakeRelay()..usage = usageFor(38);
+      final controller = await pumpUsageChat(tester, relay: relay);
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(find.byType(UsageRing), findsOneWidget);
+
+      await controller.forgetConversation();
+      await settleWithoutRead(tester);
+      expect(relay.allowanceReads, 1);
+      expect(find.byType(UsageRing), findsNothing);
+    });
+
+    testWidgets('sign-out before the new chat is ready makes no read', (
+      tester,
+    ) async {
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final relay = FakeRelay(chat: [relayCall('call_1', 'slow')])
+        ..usage = usageFor(38);
+      final controller = await pumpUsageChat(
+        tester,
+        relay: relay,
+        conversation: relayConversation(
+          relay,
+          tools: [slowTool(started, release)],
+        ),
+      );
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(find.byType(UsageRing), findsOneWidget);
+
+      unawaited(controller.send('Hello'));
+      await waitFor(tester, () => started.isCompleted, 'action running');
+      expect(controller.phase, ChatPhase.runningAction);
+
+      var ready = false;
+      final newChat = controller.startNewChat();
+      unawaited(newChat.then((_) => ready = true));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(relay.allowanceReads, 1);
+      await controller.forgetConversation();
+      await tester.pump();
+
+      release.complete();
+      await waitFor(tester, () => ready, 'new chat ready');
+      await settleWithoutRead(tester);
+      expect(relay.allowanceReads, 1);
+      expect(find.byType(UsageRing), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'forgetConversation while the sign-in check is held makes no read',
+      (tester) async {
+        final relay = FakeRelay()..usage = usageFor(38);
+        final checkStarted = Completer<void>();
+        final checkAnswer = Completer<bool>();
+        var holdCheck = false;
+        final conversation = conversationWithAuth(relay, () {
+          if (holdCheck) {
+            if (!checkStarted.isCompleted) checkStarted.complete();
+            return checkAnswer.future;
+          }
+          return true;
+        });
+        final controller = await pumpUsageChat(
+          tester,
+          relay: relay,
+          conversation: conversation,
+        );
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+        expect(find.byType(UsageRing), findsOneWidget);
+
+        holdCheck = true;
+        await controller.startNewChat();
+        await waitFor(tester, () => checkStarted.isCompleted, 'sign-in check');
+        await controller.forgetConversation();
+        await tester.pump();
+        checkAnswer.complete(true);
+        await settleWithoutRead(tester);
+        expect(relay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'forgetConversation while the new chat read is held ignores it',
+      (tester) async {
+        final relay = FakeRelay()..usage = usageFor(38);
+        final controller = await pumpUsageChat(tester, relay: relay);
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+
+        final pending = Completer<http.Response>();
+        relay.onAllowances = () => pending.future;
+        await controller.startNewChat();
+        await waitFor(
+          tester,
+          () => relay.allowanceReads == 2,
+          'new chat read held',
+        );
+        await controller.forgetConversation();
+        await tester.pump();
+        pending.complete(allowanceResponse(usageFor(62)));
+        await settleWithoutRead(tester);
+        expect(relay.allowanceReads, 2);
+        expect(find.byType(UsageRing), findsNothing);
+      },
+    );
+
+    testWidgets('a new chat makes no read when the sign-in check is false', (
+      tester,
+    ) async {
+      final relay = FakeRelay()..usage = usageFor(38);
+      var signedIn = true;
+      final conversation = conversationWithAuth(relay, () => signedIn);
+      final controller = await pumpUsageChat(
+        tester,
+        relay: relay,
+        conversation: conversation,
+      );
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(find.byType(UsageRing), findsOneWidget);
+
+      signedIn = false;
+      await controller.startNewChat();
+      await settleWithoutRead(tester);
+      expect(relay.allowanceReads, 1);
+      expect(find.byType(UsageRing), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a new chat makes no read when the sign-in check turns false before it is ready',
+      (tester) async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final relay = FakeRelay(chat: [relayCall('call_1', 'slow')])
+          ..usage = usageFor(38);
+        var signedIn = true;
+        final conversation = conversationWithAuth(
+          relay,
+          () => signedIn,
+          tools: [slowTool(started, release)],
+        );
+        final controller = await pumpUsageChat(
+          tester,
+          relay: relay,
+          conversation: conversation,
+        );
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+        expect(find.byType(UsageRing), findsOneWidget);
+
+        unawaited(controller.send('Hello'));
+        await waitFor(tester, () => started.isCompleted, 'action running');
+        var ready = false;
+        final newChat = controller.startNewChat();
+        unawaited(newChat.then((_) => ready = true));
+        await tester.pump(const Duration(milliseconds: 20));
+        signedIn = false;
+        release.complete();
+        await waitFor(tester, () => ready, 'new chat ready');
+        await settleWithoutRead(tester);
+        expect(relay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('a new chat makes no read when the sign-in check throws', (
+      tester,
+    ) async {
+      final relay = FakeRelay()..usage = usageFor(38);
+      var shouldThrow = false;
+      final conversation = conversationWithAuth(relay, () {
+        if (shouldThrow) throw StateError('sign-in check failed');
+        return true;
+      });
+      final controller = await pumpUsageChat(
+        tester,
+        relay: relay,
+        conversation: conversation,
+      );
+      await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+      expect(find.byType(UsageRing), findsOneWidget);
+
+      shouldThrow = true;
+      await controller.startNewChat();
+      await settleWithoutRead(tester);
+      expect(relay.allowanceReads, 1);
+      expect(find.byType(UsageRing), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a new chat makes no read in the signed-out phase even when the sign-in check says true',
+      (tester) async {
+        final relay = FakeRelay()..usage = usageFor(38);
+        var signedIn = false;
+        final conversation = conversationWithAuth(relay, () => signedIn);
+        final controller = await pumpUsageChat(
+          tester,
+          relay: relay,
+          conversation: conversation,
+        );
+        await waitFor(
+          tester,
+          () => controller.phase == ChatPhase.signedOut,
+          'signed-out phase',
+        );
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+
+        signedIn = true;
+        await controller.startNewChat();
+        await settleWithoutRead(tester);
+        expect(relay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a new chat after forgetConversation with a signed-in user reads once and shows the ring',
+      (tester) async {
+        final relay = FakeRelay()..usage = usageFor(38);
+        final controller = await pumpUsageChat(tester, relay: relay);
+        await waitFor(tester, () => relay.allowanceReads == 1, 'shown read');
+        expect(ring(tester).usage.usedPercent, 38);
+
+        await controller.forgetConversation();
+        await tester.pump();
+        expect(relay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+
+        relay.usage = usageFor(55);
+        await controller.startNewChat();
+        await waitFor(
+          tester,
+          () => relay.allowanceReads == 2,
+          'one read for the new chat',
+        );
+        await waitFor(
+          tester,
+          () =>
+              find.byType(UsageRing).evaluate().isNotEmpty &&
+              ring(tester).usage.usedPercent == 55,
+          'ring returns with the new number',
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(relay.allowanceReads, 2);
+      },
+    );
+
+    testWidgets(
+      'a new chat with the ring hidden or the view closed sends no request',
+      (tester) async {
+        final hiddenRelay = FakeRelay()..usage = usageFor(38);
+        final hiddenController = await pumpUsageChat(
+          tester,
+          relay: hiddenRelay,
+          usageIndicator: UsageIndicator.hidden,
+        );
+        await tester.pump();
+        await hiddenController.startNewChat();
+        await settleWithoutRead(tester);
+        expect(hiddenRelay.allowanceReads, 0);
+        expect(find.byType(UsageRing), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+
+        final closedRelay = FakeRelay()..usage = usageFor(38);
+        final closedController = await pumpUsageChat(
+          tester,
+          relay: closedRelay,
+        );
+        await waitFor(
+          tester,
+          () => closedRelay.allowanceReads == 1,
+          'shown read',
+        );
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        await closedController.startNewChat();
+        await settleWithoutRead(tester);
+        expect(closedRelay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final pendingRelay = FakeRelay(chat: [relayCall('call_1', 'slow')])
+          ..usage = usageFor(38);
+        final pendingController = await pumpUsageChat(
+          tester,
+          relay: pendingRelay,
+          conversation: relayConversation(
+            pendingRelay,
+            tools: [slowTool(started, release)],
+          ),
+        );
+        await waitFor(
+          tester,
+          () => pendingRelay.allowanceReads == 1,
+          'shown read',
+        );
+        unawaited(pendingController.send('Hello'));
+        await waitFor(tester, () => started.isCompleted, 'action running');
+        var ready = false;
+        final newChat = pendingController.startNewChat();
+        unawaited(newChat.then((_) => ready = true));
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        release.complete();
+        await waitFor(tester, () => ready, 'new chat ready');
+        await settleWithoutRead(tester);
+        expect(pendingRelay.allowanceReads, 1);
+        expect(find.byType(UsageRing), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a new chat with relay switches adds one ring read only when shown',
+      (tester) async {
+        final deltas = <UsageIndicator, ({int whileHeld, int afterHeld})>{};
+        for (final indicator in [
+          UsageIndicator.hidden,
+          UsageIndicator.always,
+        ]) {
+          final relay = FakeRelay(chat: [relayText('Done.')])
+            ..usage = usageFor(38);
+          final checkStarted = Completer<void>();
+          final checkAnswer = Completer<bool>();
+          var holdCheck = false;
+          final conversation = conversationWithAuth(relay, () {
+            if (holdCheck) {
+              if (!checkStarted.isCompleted) checkStarted.complete();
+              return checkAnswer.future;
+            }
+            return true;
+          }, relaySwitchesActions: true);
+          final controller = AgentChatController(conversation: conversation);
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox());
+            controller.dispose();
+          });
+          await pumpChat(
+            tester,
+            controller: controller,
+            usageIndicator: indicator,
+            quickReplies: const [lookupReply],
+          );
+          await tester.pump();
+          await waitFor(
+            tester,
+            () =>
+                relay.allowanceReads >=
+                (indicator == UsageIndicator.hidden ? 1 : 2),
+            'shown requests',
+          );
+          await sendAndWait(tester, controller, 'Hello');
+          if (indicator == UsageIndicator.always) {
+            await waitFor(tester, () => relay.allowanceReads >= 3, 'turn read');
+          }
+          await settleWithoutRead(tester);
+          expect(
+            relay.allowanceReads,
+            indicator == UsageIndicator.hidden ? 1 : 3,
+          );
+          final before = relay.allowanceReads;
+
+          holdCheck = true;
+          await controller.startNewChat();
+          await waitFor(
+            tester,
+            () => relay.allowanceReads >= before + 1,
+            'list read after new chat',
+          );
+          if (indicator == UsageIndicator.always) {
+            await waitFor(
+              tester,
+              () => checkStarted.isCompleted,
+              'sign-in check held',
+            );
+          }
+          await settleWithoutRead(tester);
+          final whileHeld = relay.allowanceReads - before;
+
+          checkAnswer.complete(true);
+          await settleWithoutRead(tester);
+          final afterHeld = relay.allowanceReads - before;
+          deltas[indicator] = (whileHeld: whileHeld, afterHeld: afterHeld);
+          await tester.pumpWidget(const SizedBox());
+        }
+        final hidden = deltas[UsageIndicator.hidden]!;
+        final always = deltas[UsageIndicator.always]!;
+        expect(always.whileHeld, hidden.whileHeld);
+        expect(always.afterHeld, hidden.afterHeld + 1);
+      },
+    );
   });
 
   group('US5 host readUsage', () {

@@ -17,6 +17,7 @@ export 'src/controller/agent_chat_controller.dart'
         chatSendSignal,
         chatUsageTurnEnded,
         chatUsageDropped,
+        chatUsageNewChat,
         chatConversationOf,
         chatUsageAwaitsHistory,
         chatRestoredNoReplyIds,
