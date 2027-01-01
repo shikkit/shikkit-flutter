@@ -1,3 +1,9 @@
+## 1.18.0
+
+- Added (CR-0048): `ProviderFailure.emptyReply` (`EmptyReplyReason?`, null by default) and `EmptyReplyReason` (`cut`, `filtered`, `other`). On a turn that ended on an empty reply, `cut` means the reply ended by the length limit, `filtered` means the provider blocked it, and `other` is any other end or none given. Every other failure leaves it null.
+- Changed (CR-0048): an empty reply's `userMessage` is now `The assistant couldn't finish its reply. Please try again.` for `cut` and `other`, and `The assistant can't answer this message. Try asking in a different way.` for `filtered`, instead of the general unavailable message. The stop reason, failure kind, detail and retry behaviour do not change.
+- For relay operators (CR-0048): since 1.17.0, in proxy mode a request names no reply limit unless the app set `maxResponseTokens`. A relay must apply its own ceiling then, and one that passes the body through leaves the length of the reply to the provider.
+
 ## 1.17.0
 
 - Changed (CR-0047): a reply with no action call and no text (or only white space) now ends the turn as `providerError` with `The assistant service is unavailable right now. Please try again later.` and Retry, instead of ending as a silent success. History is unchanged, usage is counted, and `failure.kind` is `unavailable` with the response's `relayRequestId`. `continueTurn` asks again without running a finished action. White space alone is never shown as text, and leading white space of a streamed reply is sent with the first other text.

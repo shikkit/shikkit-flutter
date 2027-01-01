@@ -7,8 +7,10 @@ import 'package:test/test.dart';
 import 'support/scripted_provider.dart' as plain;
 import 'support/scripted_streaming_provider.dart';
 
-const _unavailableMessage =
-    'The assistant service is unavailable right now. Please try again later.';
+const _unfinishedMessage =
+    "The assistant couldn't finish its reply. Please try again.";
+const _filteredMessage =
+    "The assistant can't answer this message. Try asking in a different way.";
 const _truncationNote =
     '\n\n[Response truncated: the model hit its output token limit.]';
 const _whitespace = '  \n ';
@@ -92,7 +94,13 @@ Future<(List<AgentEvent>, TurnResult)> _continueStream(
 
 void main() {
   final blankContents = <String?>[null, '', '   ', _whitespace];
-  final finishReasons = <String?>['stop', 'length', null];
+  final finishReasons = <String?>[
+    'stop',
+    'length',
+    'content_filter',
+    'something_new',
+    null,
+  ];
 
   group('an empty reply ends the turn as a provider error', () {
     for (final mode in _Mode.values) {
@@ -156,7 +164,18 @@ void main() {
             if (finishReason != null) {
               expect(failure.detail, contains(finishReason));
             }
-            expect(result.userMessage, _unavailableMessage);
+            final reason = switch (finishReason) {
+              'length' => EmptyReplyReason.cut,
+              'content_filter' => EmptyReplyReason.filtered,
+              _ => EmptyReplyReason.other,
+            };
+            expect(failure.emptyReply, reason);
+            expect(
+              result.userMessage,
+              reason == EmptyReplyReason.filtered
+                  ? _filteredMessage
+                  : _unfinishedMessage,
+            );
             expect(result.calls, hasLength(1));
             expect(usageCalls, 1);
             expect(reportedTurn, isNotNull);
@@ -221,6 +240,8 @@ void main() {
 
         final (_, failed) = await _sendStream(conversation, 'Find it');
         expect(failed.stopReason, TurnStopReason.providerError);
+        expect(failed.failure!.emptyReply, EmptyReplyReason.other);
+        expect(failed.userMessage, _unfinishedMessage);
         expect(runs, 1);
         expect(_requests(built.provider), hasLength(2));
         expect(conversation.exportHistory().last.role, MessageRole.tool);
@@ -263,7 +284,46 @@ void main() {
 
         expect(result.stopReason, TurnStopReason.providerError);
         expect(result.stopReason, isNot(TurnStopReason.maxSteps));
-        expect(result.userMessage, _unavailableMessage);
+        expect(result.failure!.emptyReply, EmptyReplyReason.other);
+        expect(result.userMessage, _unfinishedMessage);
+        expect(runs, 1);
+      });
+
+      test('closing call with a length empty reply says cut', () async {
+        var runs = 0;
+        final built = _provider(mode, [
+          _Reply(
+            response: const ModelResponse(
+              toolCalls: [
+                ToolCall(
+                  id: 'call-1',
+                  name: 'lookup_record',
+                  argumentsJson: '{}',
+                ),
+              ],
+              finishReason: 'tool_calls',
+            ),
+          ),
+          _Reply(
+            chunks: const [],
+            response: const ModelResponse(
+              content: null,
+              finishReason: 'length',
+            ),
+          ),
+        ]);
+        final conversation = _conversation(
+          built.provider,
+          tools: AgentToolRegistry()..add(_lookupTool(() => runs++)),
+          limits: const AgentLimits(maxSteps: 2),
+        );
+
+        final (_, result) = await _sendStream(conversation, 'Find it');
+
+        expect(result.stopReason, TurnStopReason.providerError);
+        expect(result.stopReason, isNot(TurnStopReason.maxSteps));
+        expect(result.failure!.emptyReply, EmptyReplyReason.cut);
+        expect(result.userMessage, _unfinishedMessage);
         expect(runs, 1);
       });
 
@@ -282,6 +342,7 @@ void main() {
         final (events, result) = await _sendStream(conversation, 'Explain');
 
         expect(result.stopReason, TurnStopReason.completed);
+        expect(result.failure, isNull);
         expect(result.finalText, 'Partial answer$_truncationNote');
         final completed = events.whereType<TextCompleted>().single;
         expect(completed.text, 'Partial answer');
