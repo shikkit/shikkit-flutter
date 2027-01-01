@@ -200,7 +200,7 @@ The routine status row (thinking, responding, running action, waiting for confir
 
 ### 10.5 Moving from the old settings
 
-Each old setting below is deprecated and removed in 0.12.0:
+Each old setting below is deprecated and removed in a later release:
 
 | Old setting | Replacement |
 |---|---|
