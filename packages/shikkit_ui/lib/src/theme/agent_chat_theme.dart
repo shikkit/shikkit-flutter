@@ -415,15 +415,15 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.assistantBubbleColor,
     this.assistantTextColor,
     @Deprecated(
-      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
     )
     this.cardColor,
     @Deprecated(
-      'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+      'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
     )
     this.acceptColor,
     @Deprecated(
-      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
     )
     this.rejectColor,
     this.thinkingColor,
@@ -435,7 +435,7 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.captionStyle,
     this.bubbleShape,
     @Deprecated(
-      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
     )
     this.cardShape,
     this.chipShape,
@@ -457,13 +457,15 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     this.jumpOn,
     this.tailRadius,
     @Deprecated(
-      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
     )
     this.confirmationShape,
     this.statusShape,
     this.actionTileShape,
     this.bubblePadding,
-    @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
+    @Deprecated(
+      'Use confirmationBlock.padding instead; removed in a later release.',
+    )
     this.cardPadding,
     this.chipPadding,
     this.composerPadding,
@@ -504,19 +506,19 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
 
   /// Surface of action and confirmation cards.
   @Deprecated(
-    'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+    'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
   )
   final Color? cardColor;
 
   /// Color of the accept control.
   @Deprecated(
-    'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+    'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
   )
   final Color? acceptColor;
 
   /// Color of the reject control.
   @Deprecated(
-    'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+    'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
   )
   final Color? rejectColor;
 
@@ -551,7 +553,7 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
 
   /// Shape of cards.
   @Deprecated(
-    'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
   )
   final ShapeBorder? cardShape;
 
@@ -611,7 +613,7 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
 
   /// Shape of the confirmation card.
   @Deprecated(
-    'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+    'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
   )
   final ShapeBorder? confirmationShape;
 
@@ -625,7 +627,9 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
   final EdgeInsetsGeometry? bubblePadding;
 
   /// Padding inside a card.
-  @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
+  @Deprecated(
+    'Use confirmationBlock.padding instead; removed in a later release.',
+  )
   final EdgeInsetsGeometry? cardPadding;
 
   /// Padding inside a quick-reply chip.
@@ -722,15 +726,15 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? assistantBubbleColor,
     Color? assistantTextColor,
     @Deprecated(
-      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in 0.12.0.',
+      'Use actionBlock.backgroundColor, confirmationBlock.backgroundColor or statusWaitingSurface instead; removed in a later release.',
     )
     Color? cardColor,
     @Deprecated(
-      'Use confirmationButtons.accept or statusRunningSurface instead; removed in 0.12.0.',
+      'Use confirmationButtons.accept or statusRunningSurface instead; removed in a later release.',
     )
     Color? acceptColor,
     @Deprecated(
-      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in 0.12.0.',
+      'Use confirmationButtons.reject or statusWaitingSurface instead; removed in a later release.',
     )
     Color? rejectColor,
     Color? thinkingColor,
@@ -742,7 +746,7 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     TextStyle? captionStyle,
     ShapeBorder? bubbleShape,
     @Deprecated(
-      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+      'Use actionBlock.borderColor, actionBlock.borderRadius, confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
     )
     ShapeBorder? cardShape,
     ShapeBorder? chipShape,
@@ -764,13 +768,15 @@ class AgentChatTheme extends ThemeExtension<AgentChatTheme> {
     Color? jumpOn,
     double? tailRadius,
     @Deprecated(
-      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in 0.12.0.',
+      'Use confirmationBlock.borderColor or confirmationBlock.borderRadius instead; removed in a later release.',
     )
     ShapeBorder? confirmationShape,
     ShapeBorder? statusShape,
     ShapeBorder? actionTileShape,
     EdgeInsetsGeometry? bubblePadding,
-    @Deprecated('Use confirmationBlock.padding instead; removed in 0.12.0.')
+    @Deprecated(
+      'Use confirmationBlock.padding instead; removed in a later release.',
+    )
     EdgeInsetsGeometry? cardPadding,
     EdgeInsetsGeometry? chipPadding,
     EdgeInsetsGeometry? composerPadding,

@@ -1,3 +1,9 @@
+## 0.12.0
+
+- Added (CR-0048): two new banner messages, `replyUnfinished` ("The assistant couldn't finish its reply. Please try again." / "لم يتمكن المساعد من إكمال الرد. حاول مرة أخرى.") and `replyFiltered` ("The assistant can't answer this message. Try asking in a different way." / "لا يستطيع المساعد الرد على هذه الرسالة. حاول صياغتها بطريقة أخرى."), in English and Arabic and replaceable like the kit's other texts. An empty reply shows `replyUnfinished` when it was cut by the length limit or ended another way, and `replyFiltered` when the provider blocked it, with Retry; it no longer shows the general error text, even in an app that replaced only `errorGeneric`. A finished action keeps its action-done message. Two new required `ShikKitStrings` parameters, `replyUnfinished` and `replyFiltered` (50 keys in all), also in `copyWith`, `==` and `hashCode`. Breaking for hosts that call the `ShikKitStrings` constructor directly. Migration: build on `ShikKitStrings.en`/`.ar` with `copyWith`, or pass translations.
+- Changed (CR-0048): the six theme settings deprecated in 0.11.0 still work in 0.12.0 and will be removed in a later release.
+- Requires `shikkit_core: ^1.18.0`.
+
 ## 0.11.0
 
 - Added (CR-0045): `actionBlock` and `confirmationBlock` (`ChatBlockStyle`) style the action block (live action group, restored past-action row and restored result card) and the confirmation card with a background, a 1 dp border, a corner radius and padding, or no container at all with `ChatBlockStyle.plain`. Content is not clipped to rounded corners.

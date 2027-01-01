@@ -126,6 +126,64 @@ void main() {
       );
     },
   );
+
+  group('empty reply cause', () {
+    const cases = [
+      (
+        'length',
+        ModelResponse(content: '', finishReason: 'length'),
+        EmptyReplyReason.cut,
+      ),
+      (
+        'content_filter',
+        ModelResponse(content: '', finishReason: 'content_filter'),
+        EmptyReplyReason.filtered,
+      ),
+      (
+        'stop',
+        ModelResponse(content: '', finishReason: 'stop'),
+        EmptyReplyReason.other,
+      ),
+      ('none', ModelResponse(content: ''), EmptyReplyReason.other),
+    ];
+
+    for (final (name, response, expected) in cases) {
+      test('$name is read as ${expected.name}', () async {
+        final fixture = ChatFixture(
+          responses: [ScriptedStreamResponse(response: response)],
+        );
+        final controller = AgentChatController(
+          conversation: fixture.conversation,
+        );
+        addTearDown(controller.dispose);
+        await phase(controller, ChatPhase.idle);
+
+        await controller.send('Hi');
+        await phase(controller, ChatPhase.error);
+
+        expect(controller.lastStop!.failure!.emptyReply, expected);
+        expect(controller.canRetry, isTrue);
+      });
+    }
+
+    test('ChatStopDetails differs when only failure.emptyReply differs', () {
+      const cut = ChatStopDetails(
+        reason: TurnStopReason.providerError,
+        failure: ProviderFailure(
+          ProviderFailureKind.unavailable,
+          emptyReply: EmptyReplyReason.cut,
+        ),
+      );
+      const filtered = ChatStopDetails(
+        reason: TurnStopReason.providerError,
+        failure: ProviderFailure(
+          ProviderFailureKind.unavailable,
+          emptyReply: EmptyReplyReason.filtered,
+        ),
+      );
+      expect(cut, isNot(filtered));
+    });
+  });
 }
 
 Future<void> phase(AgentChatController controller, ChatPhase phase) async {

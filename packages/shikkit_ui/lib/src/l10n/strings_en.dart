@@ -19,6 +19,9 @@ const ShikKitStrings _shikKitStringsEn = ShikKitStrings(
   connectionFailed:
       "Couldn't reach the assistant. Check your internet connection and try again.",
   noReply: 'No reply arrived',
+  replyUnfinished: "The assistant couldn't finish its reply. Please try again.",
+  replyFiltered:
+      "The assistant can't answer this message. Try asking in a different way.",
   errorRetryLabel: 'Try again',
   stepLimitReached: 'This reply reached its step limit.',
   signInRequired: 'Sign in to send messages.',

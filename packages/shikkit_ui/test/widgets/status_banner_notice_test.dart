@@ -641,6 +641,243 @@ void main() {
       expect(base, isNot(flagged));
     });
   });
+
+  group('empty reply banner', () {
+    ScriptedStreamResponse emptyReplyTurn([String? finishReason]) {
+      return ScriptedStreamResponse(
+        response: ModelResponse(content: '', finishReason: finishReason),
+      );
+    }
+
+    const lookupCall = ScriptedStreamResponse(
+      response: ModelResponse(
+        toolCalls: [
+          ToolCall(
+            id: 'call-1',
+            name: 'lookup_status',
+            argumentsJson: '{"id": "1"}',
+          ),
+        ],
+        finishReason: 'tool_calls',
+      ),
+    );
+
+    Future<ChatFixture> pumpEmptyReply(
+      WidgetTester tester,
+      String? finishReason,
+    ) async {
+      final chat = await pumpChat(
+        tester,
+        fixture: ChatFixture(responses: [emptyReplyTurn(finishReason)]),
+      );
+      addTearDown(chat.controller!.dispose);
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(chat.controller!, ChatPhase.error);
+      await tester.pump();
+      return chat;
+    }
+
+    Future<AgentChatController> pumpEmptyReplyWithStrings(
+      WidgetTester tester,
+      String? finishReason,
+      ShikKitStrings custom,
+    ) async {
+      final fixture = ChatFixture(responses: [emptyReplyTurn(finishReason)]);
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+      );
+      fixture.controller = controller;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) =>
+                AgentChatView(controller: controller, strings: custom),
+          ),
+        ),
+      );
+      await typeAndSend(tester, 'Hi');
+      await untilPhase(controller, ChatPhase.error);
+      await tester.pump();
+      return controller;
+    }
+
+    Future<AgentChatController> pumpArabicEmptyReply(
+      WidgetTester tester,
+      String? finishReason,
+    ) async {
+      final fixture = ChatFixture(responses: [emptyReplyTurn(finishReason)]);
+      final controller = AgentChatController(
+        conversation: fixture.conversation,
+      );
+      fixture.controller = controller;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            _PermissiveMaterialDelegate(),
+            _PermissiveCupertinoDelegate(),
+          ],
+          debugShowCheckedModeBanner: false,
+          home: Builder(
+            builder: (context) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: AgentChatView(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await typeAndSendArabic(tester);
+      await untilPhase(controller, ChatPhase.error);
+      await tester.pump();
+      return controller;
+    }
+
+    testWidgets('cut and other show the unfinished message with Retry', (
+      tester,
+    ) async {
+      for (final finishReason in ['length', 'stop', null]) {
+        final chat = await pumpEmptyReply(tester, finishReason);
+
+        expect(
+          find.descendant(
+            of: find.byType(StatusBanner),
+            matching: find.text(strings.replyUnfinished),
+          ),
+          findsOneWidget,
+          reason: 'finish reason $finishReason',
+        );
+        expect(find.text(strings.errorGeneric), findsNothing);
+        expect(retryControl(), findsOneWidget);
+        expect(chat.controller!.canRetry, isTrue);
+      }
+    });
+
+    testWidgets('filtered shows the cannot-answer message with Retry', (
+      tester,
+    ) async {
+      final chat = await pumpEmptyReply(tester, 'content_filter');
+
+      expect(
+        find.descendant(
+          of: find.byType(StatusBanner),
+          matching: find.text(strings.replyFiltered),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(strings.errorGeneric), findsNothing);
+      expect(retryControl(), findsOneWidget);
+      expect(chat.controller!.canRetry, isTrue);
+    });
+
+    testWidgets('Arabic shows the new messages with Retry', (tester) async {
+      final ar = ShikKitStrings.ar;
+      await pumpArabicEmptyReply(tester, 'length');
+      expect(find.text(ar.replyUnfinished), findsOneWidget);
+      expect(find.text(ar.errorGeneric), findsNothing);
+      expect(find.bySemanticsLabel(ar.errorRetryLabel), findsOneWidget);
+
+      await pumpArabicEmptyReply(tester, 'content_filter');
+      expect(find.text(ar.replyFiltered), findsOneWidget);
+      expect(find.text(ar.errorGeneric), findsNothing);
+      expect(find.bySemanticsLabel(ar.errorRetryLabel), findsOneWidget);
+    });
+
+    testWidgets('replacing errorGeneric alone still shows the new text', (
+      tester,
+    ) async {
+      await pumpEmptyReplyWithStrings(
+        tester,
+        'length',
+        ShikKitStrings.en.copyWith(errorGeneric: 'Custom general error'),
+      );
+
+      expect(find.text('Custom general error'), findsNothing);
+      expect(find.text(strings.replyUnfinished), findsOneWidget);
+      expect(retryControl(), findsOneWidget);
+    });
+
+    testWidgets('the app can replace both new messages', (tester) async {
+      final custom = ShikKitStrings.en.copyWith(
+        replyUnfinished: 'Custom unfinished',
+        replyFiltered: 'Custom filtered',
+      );
+
+      await pumpEmptyReplyWithStrings(tester, 'length', custom);
+      expect(find.text('Custom unfinished'), findsOneWidget);
+      expect(find.text(strings.replyUnfinished), findsNothing);
+
+      await pumpEmptyReplyWithStrings(tester, 'content_filter', custom);
+      expect(find.text('Custom filtered'), findsOneWidget);
+      expect(find.text(strings.replyFiltered), findsNothing);
+    });
+
+    testWidgets(
+      'an empty reply after a succeeded action keeps the done message and '
+      'Retry does not run the action again',
+      (tester) async {
+        final chat = await pumpChat(
+          tester,
+          fixture: ChatFixture(
+            responses: [
+              lookupCall,
+              emptyReplyTurn('length'),
+              const ScriptedStreamResponse(
+                chunks: ['Recovered'],
+                response: ModelResponse(
+                  content: 'Recovered',
+                  finishReason: 'stop',
+                ),
+              ),
+            ],
+          ),
+        );
+        addTearDown(chat.controller!.dispose);
+        await typeAndSend(tester, 'Look it up');
+        await untilPhase(chat.controller!, ChatPhase.error);
+        await tester.pump();
+
+        final notice = strings.actionDoneNoReply('Lookup status');
+        expect(
+          find.descendant(
+            of: find.byType(StatusBanner),
+            matching: find.text(notice),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(strings.replyUnfinished), findsNothing);
+        expect(find.text(strings.errorGeneric), findsNothing);
+        expect(retryControl(), findsOneWidget);
+
+        await tester.tap(retryControl());
+        await tester.pump();
+        await untilPhase(chat.controller!, ChatPhase.idle);
+        await tester.pump();
+
+        expect(chat.controller!.entries.whereType<ActionEntry>(), hasLength(1));
+        expect(chat.provider.requests, hasLength(3));
+        expect(find.text('Recovered'), findsOneWidget);
+      },
+    );
+
+    testWidgets('the new messages carry no status-prefix semantics label', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpEmptyReply(tester, 'length');
+
+      expect(find.bySemanticsLabel(strings.replyUnfinished), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(
+          strings.semanticsStatusChanged(strings.replyUnfinished),
+        ),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+  });
 }
 
 Future<void> typeAndSend(WidgetTester tester, String text) async {

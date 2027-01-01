@@ -20,6 +20,9 @@ const ShikKitStrings _shikKitStringsAr = ShikKitStrings(
   connectionFailed:
       'تعذّر الوصول إلى المساعد. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.',
   noReply: 'لم يصل رد',
+  replyUnfinished: 'لم يتمكن المساعد من إكمال الرد. حاول مرة أخرى.',
+  replyFiltered:
+      'لا يستطيع المساعد الرد على هذه الرسالة. حاول صياغتها بطريقة أخرى.',
   errorRetryLabel: 'أعد المحاولة',
   stepLimitReached: 'وصل هذا الرد إلى الحد الأقصى للخطوات.',
   signInRequired: 'سجّل الدخول لإرسال الرسائل.',

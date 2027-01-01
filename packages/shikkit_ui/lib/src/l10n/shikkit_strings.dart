@@ -28,6 +28,8 @@ class ShikKitStrings {
     required this.errorGeneric,
     required this.connectionFailed,
     required this.noReply,
+    required this.replyUnfinished,
+    required this.replyFiltered,
     required this.errorRetryLabel,
     required this.stepLimitReached,
     required this.signInRequired,
@@ -126,6 +128,12 @@ class ShikKitStrings {
 
   /// Caption under a restored message that has no reply.
   final String noReply;
+
+  /// Message shown when the assistant's reply was cut off or empty.
+  final String replyUnfinished;
+
+  /// Message shown when the provider blocked the assistant's reply.
+  final String replyFiltered;
 
   /// Label for the retry control.
   final String errorRetryLabel;
@@ -271,6 +279,8 @@ class ShikKitStrings {
     String? errorGeneric,
     String? connectionFailed,
     String? noReply,
+    String? replyUnfinished,
+    String? replyFiltered,
     String? errorRetryLabel,
     String? stepLimitReached,
     String? signInRequired,
@@ -322,6 +332,8 @@ class ShikKitStrings {
       errorGeneric: errorGeneric ?? this.errorGeneric,
       connectionFailed: connectionFailed ?? this.connectionFailed,
       noReply: noReply ?? this.noReply,
+      replyUnfinished: replyUnfinished ?? this.replyUnfinished,
+      replyFiltered: replyFiltered ?? this.replyFiltered,
       errorRetryLabel: errorRetryLabel ?? this.errorRetryLabel,
       stepLimitReached: stepLimitReached ?? this.stepLimitReached,
       signInRequired: signInRequired ?? this.signInRequired,
@@ -378,6 +390,8 @@ class ShikKitStrings {
         errorGeneric == other.errorGeneric &&
         connectionFailed == other.connectionFailed &&
         noReply == other.noReply &&
+        replyUnfinished == other.replyUnfinished &&
+        replyFiltered == other.replyFiltered &&
         errorRetryLabel == other.errorRetryLabel &&
         stepLimitReached == other.stepLimitReached &&
         signInRequired == other.signInRequired &&
@@ -430,6 +444,8 @@ class ShikKitStrings {
     errorGeneric,
     connectionFailed,
     noReply,
+    replyUnfinished,
+    replyFiltered,
     errorRetryLabel,
     stepLimitReached,
     signInRequired,

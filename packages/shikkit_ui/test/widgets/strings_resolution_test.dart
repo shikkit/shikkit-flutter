@@ -151,8 +151,8 @@ void main() {
   });
 
   test('every English and Arabic member is non-empty', () {
-    expect(_resolved(ShikKitStrings.en), hasLength(48));
-    expect(_resolved(ShikKitStrings.ar), hasLength(48));
+    expect(_resolved(ShikKitStrings.en), hasLength(50));
+    expect(_resolved(ShikKitStrings.ar), hasLength(50));
 
     for (final strings in [ShikKitStrings.en, ShikKitStrings.ar]) {
       for (final member in _resolved(strings)) {
@@ -284,6 +284,8 @@ List<({String name, String value})> _resolved(ShikKitStrings strings) {
     (name: 'errorGeneric', value: strings.errorGeneric),
     (name: 'connectionFailed', value: strings.connectionFailed),
     (name: 'noReply', value: strings.noReply),
+    (name: 'replyUnfinished', value: strings.replyUnfinished),
+    (name: 'replyFiltered', value: strings.replyFiltered),
     (name: 'errorRetryLabel', value: strings.errorRetryLabel),
     (name: 'stepLimitReached', value: strings.stepLimitReached),
     (name: 'signInRequired', value: strings.signInRequired),
